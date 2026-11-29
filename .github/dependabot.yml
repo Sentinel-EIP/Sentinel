@@ -1,16 +1,10 @@
-# Mises a jour proposees par PR vers dev, une fois par semaine et groupees par
-# ecosysteme : au plus une PR par ecosysteme et par semaine, et aucune quand
-# rien n'a bouge. Les correctifs de securite arrivent, eux, des qu'ils sont
-# publies (alertes Dependabot).
-#
-# Titres et commits : « chore(deps): Bump ... ». Le sujet commence par une
-# majuscule que commitlint refuse : commitlint.config.cjs ignore ces messages.
+# Mises a jour des dependances proposees par PR vers dev, chaque lundi, une PR
+# groupee par ecosysteme (aucune si rien n'a bouge).
 version: 2
 
 updates:
-  # Verrous pip-tools (scripts/lock-deps.sh) : Dependabot reconnait l'en-tete
-  # de pip-compile et met a jour requirements.txt et requirements-dev.txt.
-  - package-ecosystem: pip
+  # Dependances Python verrouillees dans backend/uv.lock et ml/uv.lock.
+  - package-ecosystem: uv
     directories: ["/backend", "/ml"]
     target-branch: dev
     schedule: { interval: weekly, day: monday }

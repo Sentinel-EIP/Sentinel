@@ -1,0 +1,41 @@
+name: Copie vers le depot de l'ecole
+
+# A chaque push sur main, copie toutes les branches et tous les tags vers le
+# depot de l'ecole. --force aligne la copie sur Sentinel ; rien n'est supprime
+# cote ecole. Pas de `git push --mirror` : il pousse aussi les refs/pull/*,
+# que GitHub refuse.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:   # relance a la main si une copie a echoue
+
+permissions:
+  contents: read
+
+concurrency:
+  group: copie-ecole
+  cancel-in-progress: false
+
+jobs:
+  copie:
+    name: Copie des branches et des tags
+    if: github.repository == 'Sentinel-EIP/Sentinel'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      # TOKEN : acces en ecriture au depot de l'ecole, passe par un en-tete HTTP
+      # (jamais dans une URL ni dans la configuration git).
+      - name: Pousser vers le depot de l'ecole
+        env:
+          TOKEN: ${{ secrets.TOKEN }}
+          CIBLE: https://github.com/EpitechPGE3-2025/G-EIP-601-ALL-6-1-eip-91.git
+        run: |
+          set -euo pipefail
+          [ -n "$TOKEN" ] || { echo "::error::Secret TOKEN absent."; exit 1; }
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git remote set-head origin --delete 2>/dev/null || true   # pas de branche « HEAD »
+          git -c http.extraheader="AUTHORIZATION: basic $auth" push --force "$CIBLE" \
+            'refs/remotes/origin/*:refs/heads/*' 'refs/tags/*:refs/tags/*'

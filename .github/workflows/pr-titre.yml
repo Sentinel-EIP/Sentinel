@@ -1,9 +1,8 @@
 name: Titre de PR
 
-# Squash merge (dossier, 4.2) : le titre de la PR devient le commit de dev et
-# de main. Workflow separe pour etre relance au renommage (`edited`) sans
-# rejouer toute la CI ; `pull_request` seul ne se declenche pas sur `edited`,
-# et relancer un run rejoue l'ancien titre.
+# Le titre de la PR devient le commit du squash merge sur dev : il doit suivre
+# Conventional Commits (commitlint.config.cjs). Workflow a part pour etre
+# relance quand le titre change (`edited`), sans relancer toute la CI.
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
@@ -30,6 +29,5 @@ jobs:
           @commitlint/cli@19.8.1 @commitlint/config-conventional@19.8.1
       - name: Titre (futur commit du squash merge)
         env:
-          VERIFIER_NATIVE: "1"
           PR_TITLE: ${{ github.event.pull_request.title }}
-        run: scripts/verifier.sh titre "$PR_TITLE"
+        run: printf '%s\n' "$PR_TITLE" | npx --no-install commitlint --verbose
