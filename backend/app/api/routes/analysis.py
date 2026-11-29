@@ -46,6 +46,10 @@ class AiResultOut(BaseModel):
 def run_volatility(body: VolatilityRequest, user: CurrentUser, session: SessionDep) -> AiResult:
     """Cone de volatilite sur les dernieres bougies stockees, enregistre."""
     candles = read_candles(session, body.symbol, body.timeframe, HISTORY)
+    if not candles:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, f"Aucune bougie {body.timeframe} pour {body.symbol}"
+        )
     if len(candles) < MIN_CANDLES:
         raise HTTPException(
             status.HTTP_409_CONFLICT,

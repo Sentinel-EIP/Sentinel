@@ -3,14 +3,14 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlmodel import col
 
 from app.api.deps import CurrentUser, SessionDep
 from app.models import Candle
-from app.services.market import as_utc, read_candles
+from app.services.market import as_utc, last_ts, read_candles
 
 router = APIRouter(prefix="/market", tags=["market"])
 
@@ -59,10 +59,17 @@ def candles(
     limit: int = Query(500, ge=1, le=1000),
     end: datetime | None = None,
 ) -> list[CandleOut]:
-    """Les `limit` dernieres bougies (avant `end` si fourni), ordre chronologique."""
+    """Les `limit` dernieres bougies (avant `end` si fourni), ordre chronologique.
+
+    404 si le symbole n'a jamais ete collecte dans cette unite de temps. Une
+    liste vide reste possible si `end` precede la premiere bougie.
+    """
+    rows = read_candles(session, symbol, timeframe, limit, end)
+    if not rows and last_ts(session, symbol, timeframe) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Aucune bougie {timeframe} pour {symbol}")
     return [
         CandleOut(
             ts=as_utc(c.ts), **c.model_dump(include={"open", "high", "low", "close", "volume"})
         )
-        for c in read_candles(session, symbol, timeframe, limit, end)
+        for c in rows
     ]

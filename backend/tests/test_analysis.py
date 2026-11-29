@@ -138,6 +138,12 @@ def test_historique_insuffisant(
     assert "10 bougies" in r.json()["error"]["message"]
 
 
+def test_symbole_jamais_collecte(client: TestClient, auth_headers: dict[str, str]) -> None:
+    r = client.post("/analysis/volatility", json=BODY, headers=auth_headers)
+    assert r.status_code == 404
+    assert r.json()["error"]["code"] == "not_found"
+
+
 @pytest.mark.parametrize(
     ("handler", "code"),
     [
