@@ -1,0 +1,98 @@
+name: Securite hebdomadaire
+
+# Ce qui ne depend pas du contenu d'une PR, donc sorti de la CI :
+# - les images tierces (base, redis, stack cloud), utilisees telles quelles ;
+# - l'audit des dependances verrouillees : une faille publiee cette semaine
+#   touche des versions qu'aucune PR n'a changees.
+# Un run rouge previent par mail ; il ne bloque aucune PR.
+#
+# Les workflows planifies tournent depuis la branche par defaut du depot.
+on:
+  schedule:
+    - cron: "17 5 * * 1"   # lundi, 5 h 17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inventaire:
+    name: Inventaire — images tierces (derive de la compose)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      third_party: ${{ steps.inv.outputs.third_party }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - id: inv
+        run: python3 scripts/ci/compose_inventory.py --github-output "$GITHUB_OUTPUT"
+
+  # Non bloquant tant que les ecarts connus ne sont pas traites (docs/ECARTS.md,
+  # E3) : le resultat part dans le resume du run, avec un avertissement.
+  images-tierces:
+    name: Images tierces — ${{ matrix.image }}
+    needs: inventaire
+    if: needs.inventaire.outputs.third_party != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.inventaire.outputs.third_party) }}
+    steps:
+      - name: Trivy — ${{ matrix.image }}
+        id: scan
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.70.0
+          image-ref: ${{ matrix.image }}
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          ignore-unfixed: true
+          format: table
+          output: trivy.txt
+      - name: Resume du run
+        if: always()
+        env:
+          IMAGE: ${{ matrix.image }}
+          USED_BY: ${{ matrix.used_by }}
+          OUTCOME: ${{ steps.scan.outcome }}
+        run: |
+          if [ "$OUTCOME" = failure ]; then
+            echo "::warning title=Image tierce::$IMAGE : HIGH/CRITICAL corrigeables ou scan impossible (docs/ECARTS.md)"
+          fi
+          {
+            echo "### $IMAGE"
+            echo "Utilisee par : $USED_BY"
+            echo '```'
+            cat trivy.txt 2>/dev/null || echo "scan impossible (image introuvable ?)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Bloquant : un run rouge signale une faille dans ce qui part en prod.
+  dependances:
+    name: Dependances — pip-audit et npm audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with: { python-version: "3.11" }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with: { node-version: "22" }
+      - run: pip install -c backend/requirements-dev.txt pip-audit
+      - name: pip-audit (dependances runtime verrouillees)
+        run: |
+          status=0
+          for svc in backend ml; do
+            echo "== $svc"
+            pip-audit --no-deps --disable-pip -r "$svc/requirements.txt" || status=1
+          done
+          exit "$status"
+      # --omit=dev : seulement ce qui part dans l'image (le build de prod).
+      - name: npm audit (dependances de prod du frontend)
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high

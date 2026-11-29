@@ -1,20 +1,66 @@
 name: CI
 
+# Une PR ne lance que les jobs des parties qu'elle touche
+# (scripts/ci/changed_areas.py) : une PR de documentation ne reconstruit pas les
+# images. Toucher la CI elle-meme (workflows, scripts/) relance tout.
+#
+# Un seul check a rendre obligatoire dans les rulesets : « CI — ok », qui
+# echoue si un job echoue ou est annule, et accepte les jobs sautes.
+#
+# Les scans des images tierces et l'audit planifie des dependances vivent dans
+# securite-hebdo.yml : ils ne dependent pas du contenu d'une PR.
 on:
   pull_request:
   push:
-    branches: [main, dev]
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Une PR : seul le dernier push compte. dev et main : chaque merge est valide.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
 
-  # --------------------------------------------------- PR : lint + unitaires
+  # ------------------------------------------------ parties touchees
+  changes:
+    name: Zones modifiees
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.zones.outputs.backend }}
+      ml: ${{ steps.zones.outputs.ml }}
+      frontend: ${{ steps.zones.outputs.frontend }}
+      stack: ${{ steps.zones.outputs.stack }}
+      tooling: ${{ steps.zones.outputs.tooling }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Zones touchees par la PR ou le push
+        id: zones
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          case "$EVENT" in
+            pull_request) args=("$PR_BASE" "$PR_HEAD") ;;
+            push) args=("$PUSH_BEFORE" "$PUSH_AFTER") ;;
+            *) args=(--all) ;;
+          esac
+          python3 scripts/ci/changed_areas.py "${args[@]}" --github-output "$GITHUB_OUTPUT"
+
+  # ------------------------------------------------ lint + unitaires
   backend:
     name: Backend — lint, types, tests
-    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
       postgres:
@@ -37,6 +83,7 @@ jobs:
       run: { working-directory: backend }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.11"
@@ -64,20 +111,24 @@ jobs:
           ruff check --config pyproject.toml ../scripts
           ruff format --check --config pyproject.toml ../scripts
           mypy ../scripts
-      # Meta-test de scripts/verifier.sh : un test rouge doit le faire echouer.
+      # Meta-test de scripts/verifier.sh : seulement quand l'outillage change.
       - name: Meta-test de verifier.sh (test rouge)
+        if: needs.changes.outputs.tooling == 'true'
         env:
           VERIFIER_NATIVE: "1"
         run: ../scripts/verifier-autotest.sh backend
 
   ml:
     name: ML — lint et tests
-    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.ml == 'true'
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
       run: { working-directory: ml }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.11"
@@ -95,12 +146,15 @@ jobs:
 
   frontend:
     name: Frontend — lint et tests
-    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
       run: { working-directory: frontend }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with: { node-version: "22", cache: npm, cache-dependency-path: frontend/package-lock.json }
       - run: npm ci
@@ -108,48 +162,41 @@ jobs:
       - run: npx tsc -b
       - run: npm run test
 
-  # --------------------------------------------- commits de la PR (commitlint)
-  # Meme script qu'en local (scripts/verifier.sh commits) : ce que la CI verifie,
-  # chacun peut le verifier avant de pousser. Le titre de la PR, qui devient le
-  # commit du squash merge, a son propre workflow (pr-titre.yml), relance a
-  # chaque renommage.
-  commits:
-    name: Commits — Conventional Commits, scope obligatoire
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+  # --------------------------------- outillage (quand la CI elle-meme change)
+  # Les commits ne sont plus controles un par un : le squash est impose sur dev
+  # (ruleset), seul le titre de la PR devient un commit (pr-titre.yml). Reste
+  # le meta-test : un message hors convention doit faire echouer verifier.sh.
+  outillage:
+    name: Outillage — meta-test commitlint
+    needs: changes
+    if: needs.changes.outputs.tooling == 'true'
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0 }
+        with: { persist-credentials: false }
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with: { node-version: "22" }
       - run: >-
           npm install --no-save --no-package-lock --no-audit --no-fund
           @commitlint/cli@19.8.1 @commitlint/config-conventional@19.8.1
-      # Meta-test : un message hors convention doit faire echouer verifier.sh.
       - run: scripts/verifier-autotest.sh message
         env:
           VERIFIER_NATIVE: "1"
-      - name: Chaque commit de la PR
-        env:
-          VERIFIER_NATIVE: "1"
-          VERIFIER_BASE: ${{ github.event.pull_request.base.sha }}
-          VERIFIER_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: scripts/verifier.sh commits
 
-  # ------------------------------------------------------- securite (PR)
+  # ------------------------------------------------ securite (toujours)
   security:
-    name: Securite — secrets, deps, code
-    runs-on: ubuntu-latest
+    name: Securite — secrets, deps, code, ports
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0 }
+        with: { fetch-depth: 0, persist-credentials: false }
       # Binaire officiel (licence MIT) plutot que gitleaks-action, qui n'est plus
       # sous MIT et exige une cle de licence pour un depot d'organisation.
       # Analyse volontairement tout l'historique recupere, toutes branches
       # comprises : un secret pousse n'importe ou dans un depot public est un
-      # incident, meme hors de la PR.
+      # incident, meme hors de la PR. Quelques secondes : le depot est petit.
       - name: Gitleaks — aucun secret dans l'historique
         env:
           GITLEAKS_VERSION: 8.30.1
@@ -192,129 +239,71 @@ jobs:
             pip-audit --no-deps --disable-pip -r "$svc/requirements.txt" || status=1
           done
           exit "$status"
+      # Derive de `docker compose config` sur chaque fichier compose suivi par
+      # git : un service ajoute est controle d'office.
+      - name: Ports publies sur 127.0.0.1 uniquement
+        run: python3 scripts/ci/compose_inventory.py
 
-  # ------------------------------ inventaire derive de la configuration
-  # Les images a construire, les images tierces et les ports publies viennent
-  # de `docker compose config` sur chaque fichier compose suivi par git : aucune
-  # liste tenue a la main, un service ajoute est controle d'office.
-  inventaire:
-    name: Inventaire — images et ports (derives de la compose)
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      images: ${{ steps.inv.outputs.images }}
-      third_party: ${{ steps.inv.outputs.third_party }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Ports publies sur 127.0.0.1 uniquement ; listes d'images
-        id: inv
-        run: python3 scripts/ci/compose_inventory.py --github-output "$GITHUB_OUTPUT"
-
-  # ------------------------------------------- build + scan de nos images
-  build:
-    name: Build et scan — ${{ matrix.name }}
-    needs: [inventaire, backend, ml, frontend, security]
-    if: needs.inventaire.outputs.images != '[]'
-    runs-on: ubuntu-latest
+  # ------------------------- images : un seul build, Trivy, puis smoke
+  # Chaque image est construite UNE fois (bake, cache gha), scannee, puis
+  # demarree telle quelle par la compose (--no-build) : plus de second build.
+  smoke:
+    name: Images et smoke — build, Trivy, la stack demarre
+    needs: changes
+    if: needs.changes.outputs.stack == 'true'
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.inventaire.outputs.images) }}
+    env:
+      # Noms d'image attendus par la compose : sentinel-<service>.
+      COMPOSE_PROJECT_NAME: sentinel
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Build ${{ matrix.name }}
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: ${{ matrix.file }}
-          target: ${{ matrix.target }}
-          push: false
-          load: true
-          tags: sentinel-${{ matrix.name }}:ci
-          # Etape qui applique des correctifs systeme (apk upgrade) : toujours
-          # reconstruite, sinon le cache fige le correctif du premier build.
-          no-cache-filters: ${{ matrix.no_cache }}
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
-      - name: Trivy — vulnerabilites de l'image
-        # Epingle par SHA : les tags d'origine (dont 0.28.0) ont ete reecrits vers
-        # du code malveillant en mars 2026 (GHSA-69fq-xp46-6x23), puis supprimes.
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          version: v0.70.0   # binaire fige ; v0.69.4 a v0.69.6 etaient compromises
-          image-ref: sentinel-${{ matrix.name }}:ci
-          severity: CRITICAL,HIGH
-          exit-code: "1"
-          ignore-unfixed: true
-
-  # ------------------------------------ images tierces : rapport, voir ECARTS
-  # Images utilisees telles quelles (base, redis, stack cloud). Non bloquant tant
-  # que les ecarts connus ne sont pas traites (docs/ECARTS.md) : le resultat part
-  # dans le resume du run, l'etape apparait en echec sans faire echouer la CI.
-  images-tierces:
-    name: Images tierces — ${{ matrix.image }}
-    needs: [inventaire]
-    if: needs.inventaire.outputs.third_party != '[]'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.inventaire.outputs.third_party) }}
-    steps:
-      - name: Trivy — ${{ matrix.image }}
-        id: scan
-        continue-on-error: true
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          version: v0.70.0
-          image-ref: ${{ matrix.image }}
-          severity: CRITICAL,HIGH
-          exit-code: "1"
-          ignore-unfixed: true
-          format: table
-          output: trivy.txt
-      - name: Resume du run
-        if: always()
-        env:
-          IMAGE: ${{ matrix.image }}
-          USED_BY: ${{ matrix.used_by }}
-          OUTCOME: ${{ steps.scan.outcome }}
-        run: |
-          if [ "$OUTCOME" = failure ]; then
-            echo "::warning title=Image tierce::$IMAGE : HIGH/CRITICAL corrigeables ou scan impossible (docs/ECARTS.md)"
-          fi
-          {
-            echo "### $IMAGE"
-            echo "Utilisee par : $USED_BY"
-            echo '```'
-            cat trivy.txt 2>/dev/null || echo "scan impossible (image introuvable ?)"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  # ----------------------------------- demarrage de la stack complete
-  compose:
-    name: Smoke — la stack demarre
-    needs: [build]
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      # Secrets jetables, exiges par la compose.
       - name: Preparer le .env
         run: |
           cp .env.example .env
           for v in POSTGRES_PASSWORD APP_DB_PASSWORD REDIS_PASSWORD API_SECRET_KEY; do
             sed -i "s/^$v=.*/$v=$(openssl rand -hex 32)/" .env
           done
-      # La compose de base ne publie aucun port (seul le proxy, sur 127.0.0.1) :
-      # les sondes passent par docker compose exec, depuis les conteneurs.
-      # --wait attend chaque healthcheck : db (TCP, apres l'init), redis, api, ml,
-      # worker (ping Celery via le broker), frontend et proxy (nginx non-root).
-      # Aucune sonde ne part avant. Ce sont les images PROD qui demarrent ici.
+      # Images a construire derivees de la compose, aucune liste tenue a la main :
+      # une cible par image (api, worker et scheduler partagent celle du backend),
+      # nommee comme la compose l'attend, avec son cache gha ; l'etape de
+      # correctifs systeme (apk/apt upgrade) est toujours reconstruite.
+      - name: Inventaire des images a construire
+        id: inv
+        run: |
+          python3 scripts/ci/compose_inventory.py \
+            --bake-file "$RUNNER_TEMP/bake-ci.json" --github-output "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build des images (une fois chacune)
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        with:
+          source: .
+          files: ${{ runner.temp }}/bake-ci.json
+          load: true
+      # Meme version que trivy-action v0.36.0 (setup-trivy v0.2.6, epingle par
+      # SHA) : les tags de trivy-action ont ete reecrits vers du code malveillant
+      # en mars 2026 (GHSA-69fq-xp46-6x23). Binaire fige en v0.70.0 : v0.69.4 a
+      # v0.69.6 etaient compromises.
+      - uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+        with: { version: v0.70.0 }
+      - name: Trivy — vulnerabilites de chaque image construite (bloquant)
+        env:
+          IMAGES: ${{ steps.inv.outputs.images }}
+        run: |
+          status=0
+          for tag in $(jq -r '.[].tags[0]' <<< "$IMAGES"); do
+            echo "== $tag"
+            trivy image --quiet --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 "$tag" \
+              || status=1
+          done
+          exit "$status"
+      # --no-build : la compose demarre les images construites et scannees
+      # ci-dessus. --wait attend chaque healthcheck : db (TCP, apres l'init),
+      # redis, api, ml, worker (ping Celery), frontend et proxy (nginx non-root).
       - name: Demarrer et attendre les healthchecks
-        run: docker compose up -d --build --wait --wait-timeout 300
+        run: docker compose up -d --no-build --wait --wait-timeout 300
       # Role applicatif (env.py refuse le superutilisateur), image prod.
       # alembic check : les modeles SQLModel et les migrations concordent.
       - name: Migrations Alembic
@@ -382,3 +371,28 @@ jobs:
       - name: Arreter
         if: always()
         run: docker compose down -v --remove-orphans
+
+  # ------------------------------------------------ check unique requis
+  ok:
+    name: CI — ok
+    needs: [changes, backend, ml, frontend, outillage, security, smoke]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Aucun job en echec ou annule (sauter un job est normal)
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, sys
+          needs = json.loads(os.environ["NEEDS"])
+          bad = {job: n["result"] for job, n in needs.items() if n["result"] not in ("success", "skipped")}
+          for job, n in needs.items():
+              print(f"{job:10} {n['result']}")
+          if needs["changes"]["result"] != "success":
+              bad.setdefault("changes", needs["changes"]["result"])
+          if bad:
+              print(f"::error::Jobs en echec ou annules : {bad}")
+              sys.exit(1)
+          EOF
