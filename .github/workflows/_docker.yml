@@ -1,0 +1,96 @@
+name: Docker
+
+# Brique appelee par ci.yml : construit les 4 images une fois (docker-bake.hcl),
+# les scanne avec Trivy, puis demarre toute la stack avec ces memes images et
+# verifie qu'elle fonctionne (smoke test).
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Build, Trivy, la stack demarre
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      COMPOSE_PROJECT_NAME: sentinel   # images sentinel-<service>, voir docker-bake.hcl
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build des images
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        with:
+          source: .
+          files: docker-bake.hcl
+          load: true
+
+      # setup-trivy epingle comme dans trivy-action v0.36.0 ; binaire v0.70.0
+      # (les tags de trivy-action et Trivy v0.69.4 a v0.69.6 ont ete compromis).
+      - uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+        with: { version: v0.70.0 }
+      - name: Trivy, failles HIGH et CRITICAL corrigeables (bloquant)
+        run: |
+          status=0
+          for image in sentinel-api sentinel-ml sentinel-frontend sentinel-proxy; do
+            echo "== $image"
+            trivy image --quiet --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 "$image" \
+              || status=1
+          done
+          exit "$status"
+
+      - name: Preparer le .env (secrets jetables)
+        run: |
+          cp .env.example .env
+          for v in POSTGRES_PASSWORD APP_DB_PASSWORD REDIS_PASSWORD API_SECRET_KEY; do
+            sed -i "s/^$v=.*/$v=$(openssl rand -hex 32)/" .env
+          done
+      # --no-build : demarre les images construites et scannees ci-dessus.
+      # --wait : attend le healthcheck de chaque service.
+      - name: Demarrer la stack
+        run: docker compose up -d --no-build --wait --wait-timeout 300
+      - name: Migrations Alembic a jour avec les modeles
+        run: |
+          docker compose exec -T api alembic upgrade head
+          docker compose exec -T api alembic check
+      - name: Dependances runtime importables (images prod)
+        run: |
+          for svc in api worker ml; do
+            echo "== $svc"
+            docker compose exec -T "$svc" python - < scripts/ci/import_runtime_deps.py
+          done
+      - name: Proxy vers frontend et API (seul port publie, 127.0.0.1:8080)
+        run: |
+          curl -fsS http://127.0.0.1:8080/ | grep -q '<div id="root">'
+          curl -fsS http://127.0.0.1:8080/api/health/ready \
+            | python3 -c "import json, sys; r = json.load(sys.stdin); print(r); sys.exit(r['status'] != 'ok')"
+      - name: Inscription, connexion et routes protegees via le proxy
+        run: |
+          api=http://127.0.0.1:8080/api
+          creds='{"username":"smoke","password":"mot-de-passe-smoke"}'
+          test "$(curl -s -o /dev/null -w '%{http_code}' $api/users/me)" = 401
+          curl -fsS -H 'Content-Type: application/json' -d "$creds" $api/auth/register > /dev/null
+          token=$(curl -fsS -H 'Content-Type: application/json' -d "$creds" $api/auth/login \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])')
+          for path in /users/me /users/me/activity /market/symbols /alerts /analysis/results; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" "$api$path")
+            echo "$path -> $code"
+            test "$code" = 200
+          done
+      - name: Metriques exposees en interne, jamais publiees par le proxy
+        run: |
+          for path in /api/metrics /api/metrics/ /api//metrics /api/%6detrics; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8080$path")
+            echo "$path -> $code"
+            test "$code" = 404
+          done
+          docker compose exec -T api python -c "import urllib.request, sys; \
+            sys.exit(b'http_requests_total' not in urllib.request.urlopen('http://localhost:8000/metrics').read())"
+      - name: Journaux en cas d'echec
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Arreter
+        if: always()
+        run: docker compose down -v --remove-orphans

@@ -1,398 +1,106 @@
 name: CI
 
-# Une PR ne lance que les jobs des parties qu'elle touche
-# (scripts/ci/changed_areas.py) : une PR de documentation ne reconstruit pas les
-# images. Toucher la CI elle-meme (workflows, scripts/) relance tout.
-#
-# Un seul check a rendre obligatoire dans les rulesets : « CI — ok », qui
-# echoue si un job echoue ou est annule, et accepte les jobs sautes.
-#
-# Les scans des images tierces et l'audit planifie des dependances vivent dans
-# securite-hebdo.yml : ils ne dependent pas du contenu d'une PR.
+# Chef d'orchestre : repere les parties modifiees, lance la brique de chacune
+# (fichiers _*.yml), puis rend un verdict unique, « CI — ok », seul check
+# obligatoire des rulesets. Modifier un workflow relance toutes les briques.
 on:
   pull_request:
   push:
     branches: [dev, main]
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  # Une PR : seul le dernier push compte. dev et main : chaque merge est valide.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-
-  # ------------------------------------------------ parties touchees
-  changes:
-    name: Zones modifiees
+  zones:
+    name: Parties modifiees
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
-      backend: ${{ steps.zones.outputs.backend }}
-      ml: ${{ steps.zones.outputs.ml }}
-      frontend: ${{ steps.zones.outputs.frontend }}
-      stack: ${{ steps.zones.outputs.stack }}
-      tooling: ${{ steps.zones.outputs.tooling }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0, persist-credentials: false }
-      - name: Zones touchees par la PR ou le push
-        id: zones
-        env:
-          EVENT: ${{ github.event_name }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
-          PUSH_AFTER: ${{ github.sha }}
-        run: |
-          case "$EVENT" in
-            pull_request) args=("$PR_BASE" "$PR_HEAD") ;;
-            push) args=("$PUSH_BEFORE" "$PUSH_AFTER") ;;
-            *) args=(--all) ;;
-          esac
-          python3 scripts/ci/changed_areas.py "${args[@]}" --github-output "$GITHUB_OUTPUT"
-
-  # ------------------------------------------------ lint + unitaires
-  backend:
-    name: Backend — lint, types, tests
-    needs: changes
-    if: needs.changes.outputs.backend == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: sentinel
-          POSTGRES_PASSWORD: sentinel
-          POSTGRES_DB: sentinel_test
-        options: >-
-          --health-cmd "pg_isready -U sentinel"
-          --health-interval 10s --health-timeout 5s --health-retries 5
-        ports: ["5432:5432"]
-      redis:
-        image: redis:7-alpine
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s --health-timeout 5s --health-retries 5
-        ports: ["6379:6379"]
-    defaults:
-      run: { working-directory: backend }
+      backend: ${{ steps.filtre.outputs.backend }}
+      ml: ${{ steps.filtre.outputs.ml }}
+      frontend: ${{ steps.filtre.outputs.frontend }}
+      docker: ${{ steps.filtre.outputs.docker }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filtre
         with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: backend/requirements-dev.txt
-      # Versions verrouillees (scripts/lock-deps.sh), les memes que l'image.
-      - run: pip install -c requirements-dev.txt -e ".[dev]" && pip check
-      - name: Ruff
-        run: ruff check . && ruff format --check .
-      - name: Mypy
-        run: mypy app
-      - name: Tests + couverture (seuil 70 %)
-        env:
-          POSTGRES_HOST: localhost
-          POSTGRES_USER: sentinel
-          POSTGRES_DB: sentinel_test
-          POSTGRES_PASSWORD: sentinel
-          REDIS_HOST: localhost
-        run: pytest
-      # Paquets critiques (risque, execution) : 90 %, liste dans pyproject.toml.
-      - name: Couverture des paquets critiques (seuil 90 %)
-        run: python ../scripts/ci/critical_coverage.py
-      - name: Scripts CI (ruff, format, mypy ; config du backend)
-        run: |
-          ruff check --config pyproject.toml ../scripts
-          ruff format --check --config pyproject.toml ../scripts
-          mypy ../scripts
-      # Meta-test de scripts/verifier.sh : seulement quand l'outillage change.
-      - name: Meta-test de verifier.sh (test rouge)
-        if: needs.changes.outputs.tooling == 'true'
-        env:
-          VERIFIER_NATIVE: "1"
-        run: ../scripts/verifier-autotest.sh backend
+          filters: |
+            ci: &ci
+              - .github/workflows/**
+            backend:
+              - *ci
+              - backend/**
+            ml:
+              - *ci
+              - ml/**
+            frontend:
+              - *ci
+              - frontend/**
+            docker:
+              - *ci
+              - backend/**
+              - ml/**
+              - frontend/**
+              - infra/docker/**
+              - infra/nginx/**
+              - infra/db/**
+              - docker-compose*.yml
+              - docker-bake.hcl
+              - .dockerignore
+              - .env.example
+
+  backend:
+    name: Backend
+    needs: zones
+    if: needs.zones.outputs.backend == 'true'
+    uses: ./.github/workflows/_backend.yml
 
   ml:
-    name: ML — lint et tests
-    needs: changes
-    if: needs.changes.outputs.ml == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    defaults:
-      run: { working-directory: ml }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: ml/requirements-dev.txt
-      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
-      # Versions verrouillees (scripts/lock-deps.sh), les memes que l'image.
-      - run: pip install -c requirements-dev.txt -e ".[dev]" && pip check
-      - name: Ruff
-        run: ruff check . && ruff format --check .
-      - name: Mypy
-        run: mypy app
-      - name: Tests + couverture (seuil dans pyproject.toml)
-        run: pytest
+    name: ML
+    needs: zones
+    if: needs.zones.outputs.ml == 'true'
+    uses: ./.github/workflows/_ml.yml
 
   frontend:
-    name: Frontend — lint et tests
-    needs: changes
-    if: needs.changes.outputs.frontend == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    defaults:
-      run: { working-directory: frontend }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with: { node-version: "22", cache: npm, cache-dependency-path: frontend/package-lock.json }
-      - run: npm ci
-      - run: npm run lint
-      - run: npx tsc -b
-      - run: npm run test
+    name: Frontend
+    needs: zones
+    if: needs.zones.outputs.frontend == 'true'
+    uses: ./.github/workflows/_frontend.yml
 
-  # --------------------------------- outillage (quand la CI elle-meme change)
-  # Les commits ne sont plus controles un par un : le squash est impose sur dev
-  # (ruleset), seul le titre de la PR devient un commit (pr-titre.yml). Reste
-  # le meta-test : un message hors convention doit faire echouer verifier.sh.
-  outillage:
-    name: Outillage — meta-test commitlint
-    needs: changes
-    if: needs.changes.outputs.tooling == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with: { node-version: "22" }
-      - run: >-
-          npm install --no-save --no-package-lock --no-audit --no-fund
-          @commitlint/cli@19.8.1 @commitlint/config-conventional@19.8.1
-      - run: scripts/verifier-autotest.sh message
-        env:
-          VERIFIER_NATIVE: "1"
+  docker:
+    name: Docker
+    needs: zones
+    if: needs.zones.outputs.docker == 'true'
+    uses: ./.github/workflows/_docker.yml
 
-  # ------------------------------------------------ securite (toujours)
-  security:
-    name: Securite — secrets, deps, code, ports
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0, persist-credentials: false }
-      # Binaire officiel (licence MIT) plutot que gitleaks-action, qui n'est plus
-      # sous MIT et exige une cle de licence pour un depot d'organisation.
-      # Analyse volontairement tout l'historique recupere, toutes branches
-      # comprises : un secret pousse n'importe ou dans un depot public est un
-      # incident, meme hors de la PR. Quelques secondes : le depot est petit.
-      - name: Gitleaks — aucun secret dans l'historique
-        env:
-          GITLEAKS_VERSION: 8.30.1
-          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-        run: |
-          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          curl -fsSL -o "$RUNNER_TEMP/$archive" \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$archive"
-          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
-          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --verbose --exit-code 1 .
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with: { python-version: "3.11" }
-      # Outils aux versions verrouillees du backend ; pip-tools a celle du script.
-      - run: pip install -c backend/requirements-dev.txt bandit pip-audit "pip-tools==7.7.0"
-      - name: Verrous Python a jour avec pyproject.toml
-        run: scripts/lock-deps.sh --check
-      # Tout le Python suivi par git, hors tests : un nouveau service est
-      # analyse sans qu'il faille l'ajouter a une liste.
-      - name: Bandit
-        run: git ls-files -z '*.py' ':!:**/tests/**' | xargs -0 bandit -ll
-      # Chaque fichier Python doit relever d'un job qui le lint et le type :
-      # un nouveau dossier fait echouer la CI tant qu'il n'est pas rattache.
-      - name: Aucun Python hors des perimetres lintes
-        run: |
-          outside=$(git ls-files '*.py' | grep -vE '^(backend|ml|scripts)/' || true)
-          if [ -n "$outside" ]; then
-            echo "::error::Python hors de backend/, ml/ et scripts/ : a rattacher a un job de lint"
-            echo "$outside"
-            exit 1
-          fi
-      # Dependances runtime verrouillees : exactement celles des images prod.
-      # Bloquant. pip et setuptools n'y figurent pas : ils sont retires des
-      # images prod. torch (non declare) : voir ECARTS, E6.
-      - name: pip-audit (dependances runtime)
-        run: |
-          status=0
-          for svc in backend ml; do
-            echo "== $svc"
-            pip-audit --no-deps --disable-pip -r "$svc/requirements.txt" || status=1
-          done
-          exit "$status"
-      # Derive de `docker compose config` sur chaque fichier compose suivi par
-      # git : un service ajoute est controle d'office.
-      - name: Ports publies sur 127.0.0.1 uniquement
-        run: python3 scripts/ci/compose_inventory.py
+  securite:
+    name: Securite
+    uses: ./.github/workflows/_securite.yml
 
-  # ------------------------- images : un seul build, Trivy, puis smoke
-  # Chaque image est construite UNE fois (bake, cache gha), scannee, puis
-  # demarree telle quelle par la compose (--no-build) : plus de second build.
-  smoke:
-    name: Images et smoke — build, Trivy, la stack demarre
-    needs: changes
-    if: needs.changes.outputs.stack == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      # Noms d'image attendus par la compose : sentinel-<service>.
-      COMPOSE_PROJECT_NAME: sentinel
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      # Secrets jetables, exiges par la compose.
-      - name: Preparer le .env
-        run: |
-          cp .env.example .env
-          for v in POSTGRES_PASSWORD APP_DB_PASSWORD REDIS_PASSWORD API_SECRET_KEY; do
-            sed -i "s/^$v=.*/$v=$(openssl rand -hex 32)/" .env
-          done
-      # Images a construire derivees de la compose, aucune liste tenue a la main :
-      # une cible par image (api, worker et scheduler partagent celle du backend),
-      # nommee comme la compose l'attend, avec son cache gha ; l'etape de
-      # correctifs systeme (apk/apt upgrade) est toujours reconstruite.
-      - name: Inventaire des images a construire
-        id: inv
-        run: |
-          python3 scripts/ci/compose_inventory.py \
-            --bake-file "$RUNNER_TEMP/bake-ci.json" --github-output "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Build des images (une fois chacune)
-        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
-        with:
-          source: .
-          files: ${{ runner.temp }}/bake-ci.json
-          load: true
-      # Meme version que trivy-action v0.36.0 (setup-trivy v0.2.6, epingle par
-      # SHA) : les tags de trivy-action ont ete reecrits vers du code malveillant
-      # en mars 2026 (GHSA-69fq-xp46-6x23). Binaire fige en v0.70.0 : v0.69.4 a
-      # v0.69.6 etaient compromises.
-      - uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
-        with: { version: v0.70.0 }
-      - name: Trivy — vulnerabilites de chaque image construite (bloquant)
-        env:
-          IMAGES: ${{ steps.inv.outputs.images }}
-        run: |
-          status=0
-          for tag in $(jq -r '.[].tags[0]' <<< "$IMAGES"); do
-            echo "== $tag"
-            trivy image --quiet --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 "$tag" \
-              || status=1
-          done
-          exit "$status"
-      # --no-build : la compose demarre les images construites et scannees
-      # ci-dessus. --wait attend chaque healthcheck : db (TCP, apres l'init),
-      # redis, api, ml, worker (ping Celery), frontend et proxy (nginx non-root).
-      - name: Demarrer et attendre les healthchecks
-        run: docker compose up -d --no-build --wait --wait-timeout 300
-      # Role applicatif (env.py refuse le superutilisateur), image prod.
-      # alembic check : les modeles SQLModel et les migrations concordent.
-      - name: Migrations Alembic
-        run: |
-          docker compose exec -T api alembic upgrade head
-          docker compose exec -T api alembic check
-      - name: API prete (base et ML joignables)
-        run: |
-          docker compose exec -T api python -c "
-          import json, urllib.request
-          r = json.load(urllib.request.urlopen('http://localhost:8000/health/ready', timeout=10))
-          print(r)
-          raise SystemExit(r['status'] != 'ok')
-          "
-      # Images prod sans pip ni setuptools : chaque dependance runtime declaree
-      # (liste derivee du pyproject.toml) doit s'importer, pas seulement le code
-      # que les healthchecks touchent.
-      - name: Dependances runtime importables (images prod)
-        run: |
-          for svc in api worker ml; do
-            echo "== $svc"
-            docker compose exec -T "$svc" python - < scripts/ci/import_runtime_deps.py
-          done
-      - name: Proxy -> frontend et API (seul port publie, 127.0.0.1:8080)
-        run: |
-          curl -fsS http://127.0.0.1:8080/ | grep -q '<div id="root">'
-          curl -fsS http://127.0.0.1:8080/api/health/ready | python3 -c "
-          import json, sys
-          r = json.load(sys.stdin)
-          print(r)
-          raise SystemExit(r['status'] != 'ok')
-          "
-      # Inscription, connexion, routes protegees : via le proxy, base reelle
-      # (TimescaleDB, role applicatif, migrations appliquees ci-dessus). Sans
-      # appel a Binance : la CI ne depend d'aucun service externe.
-      - name: Parcours authentifie via le proxy
-        run: |
-          api=http://127.0.0.1:8080/api
-          creds='{"username":"smoke","password":"mot-de-passe-smoke"}'
-          test "$(curl -s -o /dev/null -w '%{http_code}' $api/users/me)" = 401
-          curl -fsS -H 'Content-Type: application/json' -d "$creds" $api/auth/register > /dev/null
-          token=$(curl -fsS -H 'Content-Type: application/json' -d "$creds" $api/auth/login \
-            | python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])')
-          for path in /users/me /users/me/activity /market/symbols /alerts /analysis/results; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" "$api$path")
-            echo "$path -> $code"
-            test "$code" = 200
-          done
-      # Regle : metriques scrapees en interne, jamais publiees par le proxy.
-      - name: Metriques internes, invisibles depuis le proxy
-        run: |
-          for path in /api/metrics /api/metrics/ /api//metrics /api/%6detrics; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8080$path")
-            echo "$path -> $code"
-            test "$code" = 404
-          done
-          docker compose exec -T api python -c "
-          import urllib.request
-          body = urllib.request.urlopen('http://localhost:8000/metrics', timeout=10).read()
-          raise SystemExit(b'http_requests_total' not in body)
-          "
-      - name: Journaux en cas d'echec
-        if: failure()
-        run: docker compose logs --no-color
-      - name: Arreter
-        if: always()
-        run: docker compose down -v --remove-orphans
-
-  # ------------------------------------------------ check unique requis
   ok:
     name: CI — ok
-    needs: [changes, backend, ml, frontend, outillage, security, smoke]
+    needs: [zones, backend, ml, frontend, docker, securite]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - name: Aucun job en echec ou annule (sauter un job est normal)
+      - name: Aucun job en echec ou annule (un job saute est normal)
         env:
-          NEEDS: ${{ toJSON(needs) }}
+          RESULTATS: ${{ join(needs.*.result, ' ') }}
+          ZONES: ${{ needs.zones.result }}
         run: |
-          python3 - <<'EOF'
-          import json, os, sys
-          needs = json.loads(os.environ["NEEDS"])
-          bad = {job: n["result"] for job, n in needs.items() if n["result"] not in ("success", "skipped")}
-          for job, n in needs.items():
-              print(f"{job:10} {n['result']}")
-          if needs["changes"]["result"] != "success":
-              bad.setdefault("changes", needs["changes"]["result"])
-          if bad:
-              print(f"::error::Jobs en echec ou annules : {bad}")
-              sys.exit(1)
-          EOF
+          echo "zones : $ZONES | jobs : $RESULTATS"
+          if [ "$ZONES" != success ]; then exit 1; fi
+          for r in $RESULTATS; do
+            case "$r" in success|skipped) ;; *) exit 1 ;; esac
+          done
