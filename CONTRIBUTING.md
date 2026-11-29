@@ -76,9 +76,31 @@ avec deux adaptations assumees, a reporter dans le dossier (voir
 - `release/*` — preparation de version (SemVer, tags `-rc`)
 - `staging/*` — pre-production
 
-Regles de PR (dossier, 4.2) : au moins une review, CI verte, squash merge sur
-`dev` et `main`. Ces regles ne sont **pas encore imposees** par GitHub : `main`
-et `dev` ne sont pas protegees (ECARTS, E8).
+Regles de PR, imposees par les rulesets `protection-dev` et `protection-main` :
+
+- PR obligatoire, avec l'approbation d'un code owner de chaque zone touchee
+  (`.github/CODEOWNERS`) et les conversations resolues ; ni push direct, ni
+  force-push, ni suppression de `dev` ou `main` ;
+- `dev` : **squash merge** seul. Le titre de la PR devient le commit : il est
+  controle par commitlint (check `Titre de PR`) ;
+- `main` : **merge commit** seul, pour les livraisons `dev -> main`. Un squash
+  recreerait une divergence entre les deux branches ;
+- checks requis : `CI — ok` et `Titre de PR — Conventional Commits` ;
+- le lead dev (equipe `lead`) peut merger une PR sans attendre ces conditions,
+  jamais pousser directement.
+
+Une pile de PR (chacune basee sur la precedente) se merge en merge commit dans
+les branches de la pile ; apres un squash sur `dev`, la PR suivante se rebase.
+
+## La CI
+
+- **Par PR**, seuls les jobs des parties touchees tournent
+  (`scripts/ci/changed_areas.py`) : une PR de documentation ne lance que la
+  securite. Toucher la CI (`.github/workflows/`, `scripts/`) relance tout.
+- **Images** : construites une fois chacune (liste derivee de la compose),
+  scannees par Trivy (bloquant), puis demarrees telles quelles pour le smoke.
+- **Chaque semaine** (`securite-hebdo.yml`) : scan des images tierces et audit
+  des dependances verrouillees, pour les failles publiees depuis.
 
 ## Verifier avant de commiter et de pousser
 
@@ -96,7 +118,8 @@ chaque partie en vert ou en rouge, et sort en echec si une seule echoue :
 jamais filtrer sa sortie avant le `&&` (`... | tail -1 && git commit`) : le
 filtre rendrait son propre code. Une partie seulement : `scripts/verifier.sh
 backend frontend`. Tout tourne dans des conteneurs, depot en lecture seule.
-Son meta-test, `scripts/verifier-autotest.sh`, tourne en CI.
+Son meta-test, `scripts/verifier-autotest.sh`, tourne en CI quand la CI ou ses
+scripts changent.
 
 ## Commits
 

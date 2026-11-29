@@ -42,9 +42,9 @@ Dernière revue : 2026-10-04.
   dans `libexpat`.
 - **Exposition** : faible. La base n'est sur aucun reseau publie (`data` est
   `internal`) ; ces binaires servent a l'initialisation ou sont inutilises.
-- **Controle** : le job CI `images-tierces` scanne toutes les images tierces
-  (liste derivee de la compose) et publie le resultat dans le resume du run,
-  **sans bloquer** : on ne bloque pas la CI sur des binaires embarques dans une
+- **Controle** : chaque semaine, `securite-hebdo.yml` (job `images-tierces`)
+  scanne toutes les images tierces (liste derivee de la compose) et publie le
+  resultat dans le resume du run, **sans bloquer** : on ne bloque pas la CI sur des binaires embarques dans une
   image officielle qu'on ne controle pas.
 - **Pour rendre le scan bloquant un jour** :
   1. Image derivee `infra/docker/Dockerfile.db`, `FROM` un tag precis
@@ -146,15 +146,16 @@ publique depuis septembre 2026). Reste a la deployer pour de vrai.
   `wagoid/commitlint-github-action:6.2.1`, referencee par tag. La CI des PR n'en
   depend plus : elle lance `scripts/verifier.sh commits`, commitlint 19.8.1.
 
-## E8 — Branches `main` et `dev` non protegees
+## E8 — Branches `main` et `dev` : protegees (resolu le 2026-11-29)
 
-- Les regles de PR du dossier (review obligatoire, CI verte avant merge) ne
-  sont pas imposees : l'API GitHub renvoie `protected: false` pour `main` et
-  `dev`, et `main` a deja ete reecrite (force-push).
-- Le squash merge n'est pas impose non plus : c'est pourquoi la CI verifie a
-  la fois le titre de la PR et chacun de ses commits.
-- **Correctif** (administrateur du depot) : regle de protection ou ruleset sur
-  `main` et `dev`, avec review requise, jobs de CI requis et squash merge seul.
+- Rulesets `protection-dev` et `protection-main` : PR obligatoire, approbation
+  d'un code owner, conversations resolues, ni force-push ni suppression ;
+  squash seul sur `dev`, merge commit seul sur `main` ; checks requis
+  `CI — ok` et `Titre de PR`. Detail dans CONTRIBUTING.
+- Le squash etant impose, la CI ne controle plus chaque commit d'une PR : seul
+  le titre devient un commit.
+- Ecart restant : le lead dev (equipe `lead`) peut merger sans approbation, par
+  decision d'equipe ; il ne peut pas pousser directement.
 
 ## E9 — Dossier technique a mettre a jour
 
@@ -167,10 +168,9 @@ suivre, ou le depot revenir en arriere :
 - regles d'equipe 5 et 6 de CONTRIBUTING (fiabilite historique mesuree,
   assouplissement d'une regle de risque differe de 24 h) ;
 - build des images, scan Trivy et smoke **en PR** (dossier : au merge sur
-  develop, `sentinel_testing_policy.md` 4.2) : la chaine de PR depasse les
-  15 min visees (`sentinel_deployment_cicd_plan.md` section 10), et l'image ML
-  est construite deux fois (build puis smoke). Piste : le smoke reutilise les
-  images du build (cache gha), ou le build repasse au merge.
+  develop, `sentinel_testing_policy.md` 4.2), mais seulement quand la PR touche
+  les images ou leur assemblage, et avec un seul build par image (cache gha,
+  reutilise par le smoke).
 
 ## E10 — Signal d'achat ou non : tranché, en attente de validation
 

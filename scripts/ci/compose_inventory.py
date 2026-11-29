@@ -11,11 +11,18 @@ Controles bloquants, dans chaque fichier compose et chaque base + surcharge :
   - aucun service en `network_mode: host` (il ecouterait sur toutes les
     interfaces de l'hote sans aucune publication visible).
 
-Sorties pour la CI (--github-output) :
-  - images      : images construites par le depot (matrice build + Trivy)
-  - third_party : images tierces utilisees telles quelles (scan)
+Sorties pour la CI :
+  --github-output FICHIER
+    - images      : images construites par le depot (build + Trivy bloquant)
+    - third_party : images tierces utilisees telles quelles (scan hebdomadaire)
+  --bake-file FICHIER
+    fichier docker buildx bake (JSON) : une cible par image construite, avec les
+    noms que la compose attend (<projet>-<service>), un cache gha par image et
+    l'etape de correctifs systeme reconstruite sans cache. Chaque image n'est
+    construite qu'une fois, meme si plusieurs services l'utilisent.
 
 Usage : python3 scripts/ci/compose_inventory.py [--github-output FICHIER]
+          [--bake-file FICHIER] [--project NOM]
 """
 
 import argparse
@@ -109,13 +116,39 @@ def image_name(dockerfile: str, taken: set[str]) -> str:
     return candidate
 
 
+def bake_definition(images: list[dict[str, Any]]) -> dict[str, Any]:
+    """Une cible bake par image : noms attendus par la compose, cache gha propre a
+    l'image, etape de correctifs systeme toujours reconstruite."""
+    targets: dict[str, dict[str, Any]] = {}
+    for i in images:
+        t: dict[str, Any] = {
+            "context": i["context"],
+            "dockerfile": i["file"],
+            "tags": i["tags"],
+            "cache-from": [f"type=gha,scope={i['name']}"],
+            "cache-to": [f"type=gha,mode=max,scope={i['name']}"],
+        }
+        if i["target"]:
+            t["target"] = i["target"]
+        if i["no_cache"]:
+            t["no-cache-filter"] = [i["no_cache"]]
+        targets[i["name"]] = t
+    return {"group": {"default": {"targets": sorted(targets)}}, "target": targets}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--github-output", help="fichier $GITHUB_OUTPUT")
+    parser.add_argument("--bake-file", help="fichier bake JSON a ecrire")
+    parser.add_argument(
+        "--project",
+        default=os.environ.get("COMPOSE_PROJECT_NAME") or ROOT.name.lower(),
+        help="nom du projet compose (prefixe des images), defaut : COMPOSE_PROJECT_NAME",
+    )
     args = parser.parse_args()
 
     violations: list[str] = []
-    built: dict[tuple[str, str], set[str]] = {}
+    built: dict[tuple[str, str, str], set[str]] = {}
     third_party: dict[str, set[str]] = {}
     for combo in combinations(compose_files()):
         label = " + ".join(str(f.relative_to(ROOT)) for f in combo)
@@ -132,10 +165,13 @@ def main() -> int:
                 violations.append(f"{label} : {name} est en network_mode: host")
             if "build" in svc:
                 b = svc["build"]
-                dockerfile = (Path(b["context"]) / b.get("dockerfile", "Dockerfile")).resolve()
+                context = Path(b["context"]).resolve()
+                dockerfile = (context / b.get("dockerfile", "Dockerfile")).resolve()
                 target = b.get("target", "")
                 if len(combo) == 1:  # images de reference : cibles de la base, pas du dev
-                    built.setdefault((str(dockerfile.relative_to(ROOT)), target), set()).add(name)
+                    rel = (dockerfile.relative_to(ROOT), context.relative_to(ROOT))
+                    key = (str(rel[0]), target, str(rel[1]))
+                    built.setdefault(key, set()).add(name)
                 origin = f"build {dockerfile.relative_to(ROOT)}{':' + target if target else ''}"
             else:
                 third_party.setdefault(svc["image"], set()).add(f"{label}:{name}")
@@ -153,10 +189,12 @@ def main() -> int:
             "name": image_name(dockerfile, taken),
             "file": dockerfile,
             "target": target,
+            "context": context,
             "no_cache": no_cache_stage(ROOT / dockerfile, target),
             "services": ",".join(sorted(services)),
+            "tags": [f"{args.project}-{svc}" for svc in sorted(services)],
         }
-        for (dockerfile, target), services in sorted(built.items())
+        for (dockerfile, target, context), services in sorted(built.items())
     ]
     tiers = [
         {"image": img, "used_by": ", ".join(sorted(u))} for img, u in sorted(third_party.items())
@@ -169,6 +207,10 @@ def main() -> int:
     print("== Images tierces (scan)")
     for t in tiers:
         print(f"   {t['image']:40} {t['used_by']}")
+
+    if args.bake_file:
+        Path(args.bake_file).write_text(json.dumps(bake_definition(images), indent=2) + "\n")
+        print(f"\n== Fichier bake : {args.bake_file} ({len(images)} cible(s))")
 
     if args.github_output:
         with open(args.github_output, "a") as out:

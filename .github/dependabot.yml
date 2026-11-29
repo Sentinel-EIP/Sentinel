@@ -1,4 +1,4 @@
-# Mises a jour proposees par PR, une fois par semaine et groupees par
+# Mises a jour proposees par PR vers dev, une fois par semaine et groupees par
 # ecosysteme : au plus une PR par ecosysteme et par semaine, et aucune quand
 # rien n'a bouge. Les correctifs de securite arrivent, eux, des qu'ils sont
 # publies (alertes Dependabot).
@@ -12,6 +12,7 @@ updates:
   # de pip-compile et met a jour requirements.txt et requirements-dev.txt.
   - package-ecosystem: pip
     directories: ["/backend", "/ml"]
+    target-branch: dev
     schedule: { interval: weekly, day: monday }
     commit-message: { prefix: "chore(deps)" }
     groups:
@@ -20,6 +21,7 @@ updates:
 
   - package-ecosystem: npm
     directory: /frontend
+    target-branch: dev
     schedule: { interval: weekly, day: monday }
     commit-message: { prefix: "chore(deps)" }
     groups:
@@ -30,6 +32,7 @@ updates:
   # Python et de Node se changent a la main : elles touchent aussi la CI.
   - package-ecosystem: docker
     directory: /infra/docker
+    target-branch: dev
     schedule: { interval: weekly, day: monday }
     commit-message: { prefix: "chore(deps)" }
     groups:
@@ -44,6 +47,7 @@ updates:
   # Images tierces de la compose (timescale, redis).
   - package-ecosystem: docker-compose
     directory: /
+    target-branch: dev
     schedule: { interval: weekly, day: monday }
     commit-message: { prefix: "chore(deps)" }
     groups:
@@ -53,6 +57,7 @@ updates:
   # Actions epinglees par SHA : Dependabot met a jour le SHA et le commentaire.
   - package-ecosystem: github-actions
     directory: /
+    target-branch: dev
     schedule: { interval: weekly, day: monday }
     commit-message: { prefix: "chore(deps)" }
     groups:
