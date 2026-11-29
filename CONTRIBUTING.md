@@ -47,17 +47,16 @@ Commandes : `up`, `down`, `logs [service]`, `ps`, `migrate`, `revision "msg"`,
 
 ## Dependances Python
 
-Les versions sont verrouillees, par service, dans `requirements.txt` (runtime :
-images prod et pip-audit) et `requirements-dev.txt` (runtime + outils de dev,
-memes versions). Images, CI et `verifier.sh` installent ces versions exactes.
+Gerees par [uv](https://docs.astral.sh/uv/) : les versions exactes sont
+verrouillees dans `backend/uv.lock` et `ml/uv.lock`, et les images comme la CI
+installent ces versions.
 
-- **Ajouter ou modifier une dependance** : editer `pyproject.toml`, puis lancer
-  `scripts/lock-deps.sh` avec Python 3.11 et `pip-tools==7.7.0`, et committer
-  les verrous avec le `pyproject.toml`. La CI echoue si les verrous ne
-  correspondent plus.
-- **Monter les versions** : Dependabot propose une PR groupee chaque semaine.
-  A la main : `scripts/lock-deps.sh --upgrade`.
-- **Installer sur un poste** : `pip install -c requirements-dev.txt -e ".[dev]"`.
+- **Ajouter une dependance** : `uv add <paquet>` dans `backend/` ou `ml/`
+  (`uv add --optional dev <paquet>` pour un outil de dev), puis committer
+  `pyproject.toml` et `uv.lock`. La CI echoue si `uv.lock` n'est plus a jour.
+- **Monter les versions** : Dependabot propose une PR chaque semaine ; a la
+  main, `uv lock --upgrade`.
+- **Installer sur un poste** : `uv sync --extra dev`.
 
 Sur un hote SELinux (Fedora), les montages du depot portent l'option `:z` dans
 les fichiers compose : sans elle, les conteneurs ne peuvent pas les lire.
@@ -94,32 +93,28 @@ les branches de la pile ; apres un squash sur `dev`, la PR suivante se rebase.
 
 ## La CI
 
-- **Par PR**, seuls les jobs des parties touchees tournent
-  (`scripts/ci/changed_areas.py`) : une PR de documentation ne lance que la
-  securite. Toucher la CI (`.github/workflows/`, `scripts/`) relance tout.
-- **Images** : construites une fois chacune (liste derivee de la compose),
-  scannees par Trivy (bloquant), puis demarrees telles quelles pour le smoke.
-- **Chaque semaine** (`securite-hebdo.yml`) : scan des images tierces et audit
-  des dependances verrouillees, pour les failles publiees depuis.
+`.github/workflows/` :
 
-## Verifier avant de commiter et de pousser
+| Fichier | Role |
+|---|---|
+| `ci.yml` | Chef d'orchestre : repere les parties modifiees, lance leurs briques, rend le verdict `CI — ok` |
+| `_backend.yml`, `_ml.yml`, `_frontend.yml` | Lint, types et tests de chaque partie |
+| `_docker.yml` | Build des images (`docker-bake.hcl`), Trivy, puis la stack demarre et repond (smoke) |
+| `_securite.yml` | gitleaks (secrets) et pip-audit (dependances Python) |
+| `pr-titre.yml` | Titre de PR conforme a Conventional Commits |
+| `copie-ecole.yml` | Copie du depot vers celui de l'ecole a chaque push sur `main` |
+
+Une PR ne lance que les briques des parties qu'elle touche ; modifier un
+workflow les relance toutes.
+
+## Verifier avant de pousser
+
+Avec la stack de dev demarree (`./scripts/dev.sh up`) :
 
 ```bash
-scripts/verifier.sh                        # backend, ml, frontend, commits
-scripts/verifier.sh message msg.txt && git commit -F msg.txt
-scripts/verifier.sh titre "feat(api): ..." # titre de PR, avant de l'ouvrir
+./scripts/dev.sh lint     # ruff, format, mypy, eslint, tsc : comme la CI
+./scripts/dev.sh test     # tests backend, ml et frontend
 ```
-
-Memes etapes et meme environnement que la CI, qui lance d'ailleurs ce script
-pour les commits. Chaque commit de la branche depuis `origin/dev` passe
-commitlint avec la configuration du depot. Le script lance tout, affiche
-chaque partie en vert ou en rouge, et sort en echec si une seule echoue :
-`scripts/verifier.sh && git commit ...` ne commite jamais sur du rouge. Ne
-jamais filtrer sa sortie avant le `&&` (`... | tail -1 && git commit`) : le
-filtre rendrait son propre code. Une partie seulement : `scripts/verifier.sh
-backend frontend`. Tout tourne dans des conteneurs, depot en lecture seule.
-Son meta-test, `scripts/verifier-autotest.sh`, tourne en CI quand la CI ou ses
-scripts changent.
 
 ## Commits
 

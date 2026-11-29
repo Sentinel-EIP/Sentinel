@@ -42,10 +42,9 @@ Dernière revue : 2026-10-04.
   dans `libexpat`.
 - **Exposition** : faible. La base n'est sur aucun reseau publie (`data` est
   `internal`) ; ces binaires servent a l'initialisation ou sont inutilises.
-- **Controle** : chaque semaine, `securite-hebdo.yml` (job `images-tierces`)
-  scanne toutes les images tierces (liste derivee de la compose) et publie le
-  resultat dans le resume du run, **sans bloquer** : on ne bloque pas la CI sur des binaires embarques dans une
-  image officielle qu'on ne controle pas.
+- **Controle** : aucun scan automatique de cette image (la CI ne scanne que les
+  images construites par le depot). Dependabot en propose les mises a jour ;
+  version a epingler (issue #193).
 - **Pour rendre le scan bloquant un jour** :
   1. Image derivee `infra/docker/Dockerfile.db`, `FROM` un tag precis
      (`timescale/timescaledb:<version>-pg16`) epingle par digest, avec
@@ -60,9 +59,9 @@ Dernière revue : 2026-10-04.
      - `gosu` : l'entrypoint ne s'en sert que s'il demarre en root. Lancer db en
        `user: "70:70"` (valide pendant l'audit, sans capacite, volumes
        existants compris), puis retirer le binaire.
-  3. Remplacer `image:` par `build:` dans la compose : l'inventaire fait passer
-     l'image d'office des images tierces (rapport) aux images construites
-     (build + Trivy **bloquant**), sans aucune liste a modifier.
+  3. Remplacer `image:` par `build:` dans la compose et ajouter la cible a
+     `docker-bake.hcl` et a la boucle Trivy de `_docker.yml` : l'image passe
+     au build et au scan **bloquant** de la CI.
   4. Pour une vulnerabilite corrigeable mais sans objet, une entree
      `.trivyignore.yaml` justifiee, avec date d'expiration (`expired_at`),
      plutot qu'une exception permanente.
@@ -117,15 +116,11 @@ publique depuis septembre 2026). Reste a la deployer pour de vrai.
 - **Correctif** : demande de purge au support GitHub (« remove sensitive data »).
   Considerer ces valeurs comme exposees.
 
-## E6 — Dependances non verrouillees
+## E6 — Dependances : torch non verrouille
 
-- Aucun lockfile Python (`>=` partout, torch non declare dans
-  `ml/pyproject.toml`) : builds non reproductibles, versions vulnerables
-  admissibles.
-- `pip-audit` (CI, job securite) audite et bloque sur les dependances runtime
-  declarees du backend et du ML, resolues a la derniere version admise. Il ne
-  voit ni torch (non declare), ni la version reellement installee dans une
-  image construite plus tot : seul un lockfile fermera cet ecart.
+- Les dependances Python sont verrouillees (`backend/uv.lock`, `ml/uv.lock`) et
+  auditees par pip-audit en CI. Reste torch, installe a part dans l'image ML
+  (index CPU), ni declare ni verrouille ; le code ne l'importe pas aujourd'hui.
 - Frontend : vitest 2 installe un vite 5 a cote de vite 6 ; `npm audit` releve
   2 CRITICAL et 1 HIGH, uniquement en dependances de dev. ESLint 9 est en fin de
   vie.
@@ -136,15 +131,10 @@ publique depuis septembre 2026). Reste a la deployer pour de vrai.
   `redis:7-alpine` : tags mobiles, pas de digest. Deux builds du meme commit
   peuvent differer. nginx est epingle par version (`1.31.7-alpine`).
 - Dependabot (`.github/dependabot.yml`) propose chaque semaine une PR groupee
-  par ecosysteme : images, pip (verrous), npm, GitHub Actions. Les dependances
-  Python sont verrouillees (`scripts/lock-deps.sh`).
+  par ecosysteme : images, uv, npm, GitHub Actions.
 - L'`apk upgrade` des images nginx et l'`apt-get upgrade` des images Python sont
   non reproductibles par construction
   (compromis assume : ils appliquent les correctifs publies depuis l'image de base).
-- `wagoid/commitlint-github-action`, encore utilisee par `mirror.yml`, est
-  epinglee par SHA mais execute l'image Docker
-  `wagoid/commitlint-github-action:6.2.1`, referencee par tag. La CI des PR n'en
-  depend plus : elle lance `scripts/verifier.sh commits`, commitlint 19.8.1.
 
 ## E8 — Branches `main` et `dev` : protegees (resolu le 2026-11-29)
 

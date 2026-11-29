@@ -47,10 +47,10 @@ case "${1:-help}" in
     $COMPOSE exec ml pytest
     $COMPOSE exec frontend npm run test
     ;;
-  lint)
-    $COMPOSE exec api ruff check . && $COMPOSE exec api mypy app
-    $COMPOSE exec ml ruff check .
-    $COMPOSE exec frontend npm run lint
+  lint)      # memes verifications que la CI
+    $COMPOSE exec api sh -c 'ruff check . && ruff format --check . && mypy app'
+    $COMPOSE exec ml sh -c 'ruff check . && ruff format --check . && mypy app'
+    $COMPOSE exec frontend sh -c 'npm run lint && npx tsc -b'
     ;;
   shell)   $COMPOSE exec "${2:-api}" bash ;;
   psql)      # role applicatif, jamais le superutilisateur (docs/adr/0001)
