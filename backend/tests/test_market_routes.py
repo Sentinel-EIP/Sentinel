@@ -49,6 +49,20 @@ def test_bougies(client: TestClient, engine: Engine, auth_headers: dict[str, str
     assert [c["close"] for c in r.json()] == [100.5, 101.5]
 
 
+def test_symbole_inconnu(client: TestClient, engine: Engine, auth_headers: dict[str, str]) -> None:
+    seed(engine)
+    for query in ["symbol=ETHEUR", "symbol=BTCEUR&timeframe=4h"]:
+        r = client.get(f"/market/candles?{query}", headers=auth_headers)
+        assert r.status_code == 404
+        assert r.json()["error"]["code"] == "not_found"
+
+    # Symbole connu, mais rien avant `end` : liste vide, pas 404.
+    end = (START - timedelta(days=1)).isoformat()
+    r = client.get("/market/candles", params={"symbol": "BTCEUR", "end": end}, headers=auth_headers)
+    assert r.status_code == 200
+    assert r.json() == []
+
+
 def test_parametres_invalides(client: TestClient, auth_headers: dict[str, str]) -> None:
     for query in ["symbol=btc;drop", "symbol=BTCEUR&timeframe=3h", "symbol=BTCEUR&limit=5000"]:
         assert client.get(f"/market/candles?{query}", headers=auth_headers).status_code == 422
