@@ -1,6 +1,11 @@
-"""Historique de marche : symboles disponibles, detail d'un actif et bougies."""
+"""Historique de marche : actifs suivis, symboles disponibles et bougies.
 
-from datetime import datetime
+Donnees absentes : 404. Donnees incompletes ou perimees : signalees par
+`missing` et `stale` dans chaque historique, pour que le front le dise au lieu
+d'afficher un graphique trompeur.
+"""
+
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Path, Query, status
@@ -11,7 +16,8 @@ from sqlmodel import select as sqlmodel_select
 
 from app.api.deps import CurrentUser, SessionDep
 from app.models import Asset, Candle
-from app.services.market import as_utc, last_ts, read_candles
+from app.risk.alerts import DEFAULT_THRESHOLDS, late_candles
+from app.services.market import TIMEFRAMES, as_utc, last_ts, read_candles
 
 router = APIRouter(prefix="/market", tags=["market"])
 
@@ -25,6 +31,12 @@ class SymbolInfo(BaseModel):
     first: datetime
     last: datetime
     count: int
+    # Bougies absentes entre `first` et `last` : trous pas encore recollectes
+    # (source en maintenance, bougie rejetee par le controle qualite).
+    missing: int
+    # La collecte ne suit plus (meme regle que l'alerte data_stale) : le dernier
+    # prix n'est plus d'actualite.
+    stale: bool
 
 
 class AssetDetail(BaseModel):
@@ -51,8 +63,25 @@ class CandleOut(BaseModel):
     volume: float
 
 
+def timeframe_info(
+    symbol: str, timeframe: str, first: datetime, last: datetime, count: int, now: datetime
+) -> SymbolInfo:
+    first, last, step = as_utc(first), as_utc(last), TIMEFRAMES[timeframe]
+    expected = round((last - first) / step) + 1
+    return SymbolInfo(
+        symbol=symbol,
+        timeframe=timeframe,
+        first=first,
+        last=last,
+        count=count,
+        missing=max(expected - count, 0),
+        stale=late_candles(last, step, now) > DEFAULT_THRESHOLDS.stale_after_candles,
+    )
+
+
 def timeframe_infos(session: SessionDep, symbol: str | None = None) -> list[SymbolInfo]:
-    """Par symbole et unite de temps : premiere et derniere bougie, nombre."""
+    """Par symbole et unite de temps : premiere et derniere bougie, nombre,
+    bougies manquantes et fraicheur."""
     # select de SQLAlchemy : celui de sqlmodel est limite a 4 colonnes.
     sym, tf_col, ts = col(Candle.symbol), col(Candle.timeframe), col(Candle.ts)
     query = (
@@ -62,8 +91,9 @@ def timeframe_infos(session: SessionDep, symbol: str | None = None) -> list[Symb
     )
     if symbol is not None:
         query = query.where(sym == symbol)
+    now = datetime.now(UTC)
     return [
-        SymbolInfo(symbol=s, timeframe=tf, first=as_utc(first), last=as_utc(last), count=n)
+        timeframe_info(s, tf, first, last, n, now)
         for s, tf, first, last, n in session.execute(query).all()
     ]
 
@@ -71,6 +101,25 @@ def timeframe_infos(session: SessionDep, symbol: str | None = None) -> list[Symb
 @router.get("/symbols", response_model=list[SymbolInfo])
 def symbols(_: CurrentUser, session: SessionDep) -> list[SymbolInfo]:
     return timeframe_infos(session)
+
+
+def asset_detail_of(session: SessionDep, asset: Asset) -> AssetDetail:
+    latest = session.exec(
+        sqlmodel_select(Candle).where(Candle.symbol == asset.symbol).order_by(col(Candle.ts).desc())
+    ).first()
+    return AssetDetail(
+        **asset.model_dump(include=set(AssetDetail.model_fields) - {"timeframes"}),
+        last_price=latest.close if latest else None,
+        last_price_ts=as_utc(latest.ts) if latest else None,
+        timeframes=timeframe_infos(session, asset.symbol),
+    )
+
+
+@router.get("/assets", response_model=list[AssetDetail])
+def assets(_: CurrentUser, session: SessionDep) -> list[AssetDetail]:
+    """Actifs suivis (collectes), y compris ceux qui n'ont encore aucune bougie."""
+    query = sqlmodel_select(Asset).where(Asset.is_active == True).order_by(col(Asset.symbol))  # noqa: E712
+    return [asset_detail_of(session, asset) for asset in session.exec(query)]
 
 
 @router.get("/assets/{symbol}", response_model=AssetDetail)
@@ -86,15 +135,7 @@ def asset_detail(
     asset = session.exec(sqlmodel_select(Asset).where(Asset.symbol == symbol)).first()
     if asset is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Actif inconnu : {symbol}")
-    latest = session.exec(
-        sqlmodel_select(Candle).where(Candle.symbol == symbol).order_by(col(Candle.ts).desc())
-    ).first()
-    return AssetDetail(
-        **asset.model_dump(include=set(AssetDetail.model_fields) - {"timeframes"}),
-        last_price=latest.close if latest else None,
-        last_price_ts=as_utc(latest.ts) if latest else None,
-        timeframes=timeframe_infos(session, symbol),
-    )
+    return asset_detail_of(session, asset)
 
 
 @router.get("/candles", response_model=list[CandleOut])
