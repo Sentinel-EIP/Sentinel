@@ -43,8 +43,9 @@ Dernière revue : 2026-10-04.
 - **Exposition** : faible. La base n'est sur aucun reseau publie (`data` est
   `internal`) ; ces binaires servent a l'initialisation ou sont inutilises.
 - **Controle** : aucun scan automatique de cette image (la CI ne scanne que les
-  images construites par le depot). Dependabot en propose les mises a jour ;
-  version a epingler (issue #193).
+  images construites par le depot). Depuis le 2026-12-01, l'image est epinglee
+  par version et digest (`2.32.2-pg16@sha256:...`, #193) ; Dependabot en propose
+  les mises a jour.
 - **Pour rendre le scan bloquant un jour** :
   1. Image derivee `infra/docker/Dockerfile.db`, `FROM` un tag precis
      (`timescale/timescaledb:<version>-pg16`) epingle par digest, avec
@@ -127,9 +128,10 @@ publique depuis septembre 2026). Reste a la deployer pour de vrai.
 
 ## E7 — Images de base par tag mobile
 
-- `python:3.11-slim`, `node:22-alpine`, `timescale/timescaledb:latest-pg16`,
-  `redis:7-alpine` : tags mobiles, pas de digest. Deux builds du meme commit
-  peuvent differer. nginx est epingle par version (`1.31.7-alpine`).
+- `python:3.11-slim`, `node:22-alpine`, `redis:7-alpine` : tags mobiles, pas
+  de digest. Deux builds du meme commit peuvent differer. nginx est epingle par
+  version (`1.31.7-alpine`), TimescaleDB par version et digest
+  (`2.32.2-pg16`, depuis le 2026-12-01, #193).
 - Dependabot (`.github/dependabot.yml`) propose chaque semaine une PR groupee
   par ecosysteme : images, uv, npm, GitHub Actions.
 - L'`apk upgrade` des images nginx et l'`apt-get upgrade` des images Python sont
