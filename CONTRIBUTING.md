@@ -80,8 +80,9 @@ Regles de PR, imposees par les rulesets `protection-dev` et `protection-main` :
 - PR obligatoire, avec l'approbation d'un code owner de chaque zone touchee
   (`.github/CODEOWNERS`) et les conversations resolues ; ni push direct, ni
   force-push, ni suppression de `dev` ou `main` ;
-- `dev` : **squash merge** seul. Le titre de la PR devient le commit : il est
-  controle par commitlint (check `Titre de PR`) ;
+- `dev` : **squash merge** seul. Le commit reprend le titre de la PR (ou celui
+  de son commit, s'il est seul) et, dans son corps, les messages des commits :
+  commitlint controle le titre et chaque commit (check `Titre de PR`) ;
 - `main` : **merge commit** seul, pour les livraisons `dev -> main`. Un squash
   recreerait une divergence entre les deux branches ;
 - checks requis : `CI — ok` et `Titre de PR — Conventional Commits` ;
@@ -101,7 +102,7 @@ les branches de la pile ; apres un squash sur `dev`, la PR suivante se rebase.
 | `_backend.yml`, `_ml.yml`, `_frontend.yml` | Lint, types et tests de chaque partie |
 | `_docker.yml` | Build des images (`docker-bake.hcl`), Trivy, puis la stack demarre et repond (smoke) |
 | `_securite.yml` | gitleaks (secrets) et pip-audit (dependances Python) |
-| `pr-titre.yml` | Titre de PR conforme a Conventional Commits |
+| `pr-titre.yml` | Titre de PR et messages de ses commits conformes a Conventional Commits (pour Dependabot : le titre seul) |
 | `copie-ecole.yml` | Copie du depot vers celui de l'ecole a chaque push sur `main` |
 
 Une PR ne lance que les briques des parties qu'elle touche ; modifier un

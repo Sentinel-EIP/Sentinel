@@ -1,8 +1,12 @@
 name: Titre de PR
 
-# Le titre de la PR devient le commit du squash merge sur dev : il doit suivre
-# Conventional Commits (commitlint.config.cjs). Workflow a part pour etre
-# relance quand le titre change (`edited`), sans relancer toute la CI.
+# Conventional Commits (commitlint.config.cjs) sur chaque PR, vers dev comme
+# vers main : le titre et chaque commit propre a la PR. Le squash merge sur dev
+# reprend le titre de la PR (ou celui de son commit, s'il est seul) et met les
+# messages des commits dans le corps ; le merge commit sur main garde les
+# commits tels quels. Workflow a part pour etre relance quand le titre change
+# (`edited`), sans relancer toute la CI. Les deux controles restent dans le job
+# `titre` : son nom est un check requis des rulesets.
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
@@ -21,7 +25,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
+        # Historique complet : les commits de la PR et sa base.
+        with: { fetch-depth: 0, persist-credentials: false }
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with: { node-version: "22" }
       - run: >-
@@ -31,3 +36,12 @@ jobs:
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: printf '%s\n' "$PR_TITLE" | npx --no-install commitlint --verbose
+      # Les commits de fusion (« Merge branch ... ») sont ignores par commitlint.
+      # Dependabot ecrit des corps aux lignes de plus de 100 caracteres (notes
+      # de version) : pour ses PR, seul le titre est controle.
+      - name: Commits de la PR
+        if: github.event.pull_request.user.login != 'dependabot[bot]'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: npx --no-install commitlint --from "$BASE_SHA" --to "$HEAD_SHA" --verbose
