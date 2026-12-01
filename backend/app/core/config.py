@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     # ne sert que les donnees de marche, sans le blocage geographique (HTTP 451)
     # d'api.binance.com.
     BINANCE_BASE_URL: str = "https://data-api.binance.vision"
-    MARKET_SYMBOLS: str = "BTCEUR,ETHEUR"
+    # Actifs collectes : table `assets` (is_active), plus de liste en config.
     MARKET_TIMEFRAMES: str = "1h,1d"
     MARKET_BACKFILL_DAYS: int = 90  # historique charge au premier passage
 
@@ -70,10 +70,6 @@ class Settings(BaseSettings):
     @property
     def cors_origins(self) -> list[str]:
         return _split(self.API_CORS_ORIGINS)
-
-    @property
-    def market_symbols(self) -> list[str]:
-        return [s.upper() for s in _split(self.MARKET_SYMBOLS)]
 
     @property
     def market_timeframes(self) -> list[str]:
