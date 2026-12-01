@@ -25,7 +25,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="Sentinel API",
     version="0.1.0",
-    description="Aide a la decision d'investissement, locale-first et orientee risque.",
+    description="Outil d'aide a la decision pour les traders, oriente risque.",
     lifespan=lifespan,
 )
 
