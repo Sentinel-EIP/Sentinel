@@ -1,6 +1,6 @@
 # SENTINEL
 
-**Plateforme d'aide à la décision d'investissement, locale-first et orientée risque**
+**Plateforme d'aide à la décision d'investissement, orientée risque**
 
 
 Sentinel est un projet EIP centre sur la robustesse, la transparence et le
@@ -14,7 +14,7 @@ controle utilisateur. Le projet combine :
 ## Fonctionnalités clés
 
 - **Architecture modulaire** : ingestion données, analyse IA, synthèse, risk governor, exécution, interface.
-- **Approche local-first** : limitation de la dépendance cloud et meilleure maîtrise des données.
+- **Application web hébergée** : la bêta tourne sur le serveur de l'équipe ; seul le pont MT5 s'installe chez l'utilisateur.
 - **IA explicable** : recommandations traçables et auditables.
 - **Résilience** : mode dégradé et continuité de service en cas de panne d'un module.
 
