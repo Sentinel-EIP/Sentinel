@@ -119,9 +119,18 @@ Avec la stack de dev demarree (`./scripts/dev.sh up`) :
 
 ## Commits
 
-Conventional Commits, verifies par `commitlint`. Le scope est **obligatoire**.
-Avec le squash merge, c'est le **titre de la PR** qui devient le commit de
-`dev` : il est verifie lui aussi, et reverifie a chaque renommage.
+Conventional Commits, verifies par `commitlint` sur chaque PR : le titre de la
+PR (reverifie a chaque renommage) et chaque commit propre a la PR. Le scope est
+**obligatoire**. Avec le squash merge, le commit de `dev` reprend le **titre de
+la PR**, ou celui du commit s'il est seul.
+
+- Corps du commit : 100 caracteres au plus par ligne.
+- Une suggestion validee depuis l'interface GitHub cree un commit : lui donner
+  un message conforme dans la fenetre de validation (« Apply suggestions from
+  code review » est refuse).
+- Les commits de fusion (« Merge branch ... »), `fixup!`, `amend!` et
+  `Revert "..."` ne sont pas controles. Seul dans une PR, un tel commit
+  donnerait son titre au squash : le corriger dans la fenetre de fusion.
 
 ```
 feat(risk): ajoute le plafond de pertes consecutives
