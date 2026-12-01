@@ -1,15 +1,16 @@
-"""Historique de marche : symboles disponibles et bougies."""
+"""Historique de marche : symboles disponibles, detail d'un actif et bougies."""
 
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Path, Query, status
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlmodel import col
+from sqlmodel import select as sqlmodel_select
 
 from app.api.deps import CurrentUser, SessionDep
-from app.models import Candle
+from app.models import Asset, Candle
 from app.services.market import as_utc, read_candles
 
 router = APIRouter(prefix="/market", tags=["market"])
@@ -26,6 +27,21 @@ class SymbolInfo(BaseModel):
     count: int
 
 
+class AssetDetail(BaseModel):
+    symbol: str
+    base: str
+    quote: str
+    name: str
+    type: str
+    source: str
+    is_active: bool
+    # Cloture de la bougie la plus recente, toutes unites de temps confondues ;
+    # None tant que rien n'a ete collecte.
+    last_price: float | None
+    last_price_ts: datetime | None
+    timeframes: list[SymbolInfo]
+
+
 class CandleOut(BaseModel):
     ts: datetime
     open: float
@@ -35,8 +51,8 @@ class CandleOut(BaseModel):
     volume: float
 
 
-@router.get("/symbols", response_model=list[SymbolInfo])
-def symbols(_: CurrentUser, session: SessionDep) -> list[SymbolInfo]:
+def timeframe_infos(session: SessionDep, symbol: str | None = None) -> list[SymbolInfo]:
+    """Par symbole et unite de temps : premiere et derniere bougie, nombre."""
     # select de SQLAlchemy : celui de sqlmodel est limite a 4 colonnes.
     sym, tf_col, ts = col(Candle.symbol), col(Candle.timeframe), col(Candle.ts)
     query = (
@@ -44,10 +60,41 @@ def symbols(_: CurrentUser, session: SessionDep) -> list[SymbolInfo]:
         .group_by(sym, tf_col)
         .order_by(sym, tf_col)
     )
+    if symbol is not None:
+        query = query.where(sym == symbol)
     return [
-        SymbolInfo(symbol=symbol, timeframe=tf, first=as_utc(first), last=as_utc(last), count=n)
-        for symbol, tf, first, last, n in session.execute(query).all()
+        SymbolInfo(symbol=s, timeframe=tf, first=as_utc(first), last=as_utc(last), count=n)
+        for s, tf, first, last, n in session.execute(query).all()
     ]
+
+
+@router.get("/symbols", response_model=list[SymbolInfo])
+def symbols(_: CurrentUser, session: SessionDep) -> list[SymbolInfo]:
+    return timeframe_infos(session)
+
+
+@router.get("/assets/{symbol}", response_model=AssetDetail)
+def asset_detail(
+    _: CurrentUser,
+    session: SessionDep,
+    symbol: Annotated[str, Path(pattern=r"^[A-Z0-9]{2,20}$", examples=["BTCEUR"])],
+) -> AssetDetail:
+    """Detail d'un actif suivi : identite, dernier prix, historique disponible.
+
+    404 si l'actif n'est pas dans la table des actifs suivis.
+    """
+    asset = session.exec(sqlmodel_select(Asset).where(Asset.symbol == symbol)).first()
+    if asset is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Actif inconnu : {symbol}")
+    latest = session.exec(
+        sqlmodel_select(Candle).where(Candle.symbol == symbol).order_by(col(Candle.ts).desc())
+    ).first()
+    return AssetDetail(
+        **asset.model_dump(include=set(AssetDetail.model_fields) - {"timeframes"}),
+        last_price=latest.close if latest else None,
+        last_price_ts=as_utc(latest.ts) if latest else None,
+        timeframes=timeframe_infos(session, symbol),
+    )
 
 
 @router.get("/candles", response_model=list[CandleOut])
