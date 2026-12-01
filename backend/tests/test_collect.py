@@ -9,7 +9,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 from app import worker
-from app.models import Candle
+from app.models import Asset, Candle
 from app.services import market
 
 NOW = datetime(2026, 10, 4, 12, 30, tzinfo=UTC)
@@ -25,9 +25,10 @@ def fake_binance(calls: list[dict[str, Any]], page_size: int = 1000) -> httpx.Cl
         if params["symbol"] == "INCONNU":
             return httpx.Response(400, json={"code": -1121, "msg": "Invalid symbol."})
         start = int(params["startTime"])
+        end = int(params.get("endTime", market.to_ms(NOW)))
         rows = []
         t = start - start % HOUR_MS
-        while t <= market.to_ms(NOW) and len(rows) < page_size:
+        while t <= end and len(rows) < page_size:
             price = 100 + (t // HOUR_MS) % 7
             rows.append(
                 [
@@ -46,6 +47,14 @@ def fake_binance(calls: list[dict[str, Any]], page_size: int = 1000) -> httpx.Cl
     return httpx.Client(base_url="https://binance.test", transport=httpx.MockTransport(handler))
 
 
+@pytest.fixture(autouse=True)
+def no_sleep(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Les relances n'attendent pas pendant les tests ; les attentes sont notees."""
+    waits: list[float] = []
+    monkeypatch.setattr(market.time, "sleep", waits.append)
+    return waits
+
+
 def count(session: Session) -> int:
     return len(session.exec(select(Candle)).all())
 
@@ -61,6 +70,11 @@ def test_premier_passage_puis_reprise(session: Session) -> None:
     # Reprise : demande a partir de la bougie suivante, rien de nouveau a ecrire.
     assert market.collect(session, client, "BTCEUR", "1h", NOW, backfill_days=2) == 0
     assert int(calls[-1]["startTime"]) == market.to_ms(datetime(2026, 10, 4, 12, tzinfo=UTC))
+    candle = session.exec(select(Candle)).first()
+    assert candle is not None
+    assert candle.source == "binance"
+    assert candle.collected_at is not None
+    assert market.as_utc(candle.collected_at) == NOW
     assert count(session) == 48
 
 
@@ -105,7 +119,11 @@ def test_tache_celery(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
     from app.db import session as db_session
 
     monkeypatch.setattr(db_session, "engine", engine)
-    monkeypatch.setattr(worker.settings, "MARKET_SYMBOLS", "BTCEUR,INCONNU")
+    with Session(engine) as s:
+        s.add(Asset(symbol="BTCEUR", base="BTC", quote="EUR", name="Bitcoin"))
+        s.add(Asset(symbol="INCONNU", base="X", quote="EUR", name="Inconnu"))
+        s.add(Asset(symbol="ETHEUR", base="ETH", quote="EUR", name="Ether", is_active=False))
+        s.commit()
     monkeypatch.setattr(worker.settings, "MARKET_TIMEFRAMES", "1h")
     monkeypatch.setattr(worker.settings, "MARKET_BACKFILL_DAYS", 1)
     fake = fake_binance([])
@@ -131,8 +149,8 @@ def test_ping() -> None:
 
 def test_reglages_marche() -> None:
     assert market.TIMEFRAMES["1d"] == timedelta(days=1)
-    assert worker.settings.market_symbols == [
-        s.strip().upper() for s in worker.settings.MARKET_SYMBOLS.split(",")
+    assert worker.settings.market_timeframes == [
+        t.strip() for t in worker.settings.MARKET_TIMEFRAMES.split(",")
     ]
 
 
