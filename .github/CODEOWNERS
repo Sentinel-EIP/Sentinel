@@ -69,6 +69,25 @@
 # Initialisation de la base (roles, schema) : base de donnees, pas DevOps.
 /infra/db/                @paulverpilleux @jeremyarmijo
 
+# ----------------------------------------- broker, risk et auth : code sensible
+# Ordres reels, limites du trader, acces : relecture humaine complete
+# (CLAUDE.md). Ces lignes doivent rester apres /backend/, qu'elles remplacent.
+# broker : le code des ordres n'existe pas encore (#179). execution/ existe
+# (vide) ; broker/ couvre d'avance l'autre nom possible.
+# auth : pas de dossier, le code tient dans trois fichiers. Un nouveau fichier
+# d'authentification s'ajoute ici.
+/backend/app/execution/          @JulesDRS @jeremyarmijo
+/backend/app/broker/             @JulesDRS @jeremyarmijo
+/backend/app/risk/               @JulesDRS @jeremyarmijo
+/backend/app/api/routes/risk.py  @JulesDRS @jeremyarmijo
+/backend/app/api/routes/auth.py  @JulesDRS @jeremyarmijo
+/backend/app/core/security.py    @JulesDRS @jeremyarmijo
+/backend/app/api/deps.py         @JulesDRS @jeremyarmijo
+# Tests de ces regles : memes proprietaires que le reste du backend, nommes
+# ici pour qu'un test affaibli ne passe pas inapercu.
+/backend/tests/test_risk.py      @jeremyarmijo @paulverpilleux
+/backend/tests/test_auth.py      @jeremyarmijo @paulverpilleux
+
 # ------------------------------------------------------- frontend et UX
 /frontend/                @Peres-Aurelien @JulesDRS
 
