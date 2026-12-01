@@ -16,9 +16,10 @@
 # - Une PR qui touche plusieurs zones attend une approbation par zone.
 # - Les PR en brouillon ne declenchent aucune demande de relecture.
 #
-# Trois attributions dependent de l'ordre des lignes. Ne pas les deplacer :
+# Quatre attributions dependent de l'ordre des lignes. Ne pas les deplacer :
 # - /.github/CODEOWNERS apres /.github/ ;
 # - /infra/db/ apres /infra/ ;
+# - le bloc broker, risk et auth apres /backend/ ;
 # - les motifs Dockerfile et compose en toute fin de fichier.
 #
 # Roles. Un suppleant est proprietaire au meme titre : c'est le second nom
@@ -71,22 +72,24 @@
 
 # ----------------------------------------- broker, risk et auth : code sensible
 # Ordres reels, limites du trader, acces : relecture humaine complete
-# (CLAUDE.md). Ces lignes doivent rester apres /backend/, qu'elles remplacent.
+# (CLAUDE.md). Memes proprietaires que /backend/ aujourd'hui : ces lignes
+# nomment le code sensible et le gardent a Paulo et Jerem si /backend/ change.
+# A garder apres /backend/.
 # broker : le code des ordres n'existe pas encore (#179). execution/ existe
 # (vide) ; broker/ couvre d'avance l'autre nom possible.
-# auth : pas de dossier, le code tient dans trois fichiers. Un nouveau fichier
-# d'authentification s'ajoute ici.
-/backend/app/execution/          @JulesDRS @jeremyarmijo
-/backend/app/broker/             @JulesDRS @jeremyarmijo
-/backend/app/risk/               @JulesDRS @jeremyarmijo
-/backend/app/api/routes/risk.py  @JulesDRS @jeremyarmijo
-/backend/app/api/routes/auth.py  @JulesDRS @jeremyarmijo
-/backend/app/core/security.py    @JulesDRS @jeremyarmijo
-/backend/app/api/deps.py         @JulesDRS @jeremyarmijo
-# Tests de ces regles : memes proprietaires que le reste du backend, nommes
-# ici pour qu'un test affaibli ne passe pas inapercu.
-/backend/tests/test_risk.py      @jeremyarmijo @paulverpilleux
-/backend/tests/test_auth.py      @jeremyarmijo @paulverpilleux
+# auth : pas de dossier, le code tient dans trois fichiers ; ses reglages (cle
+# des jetons, duree, ouverture de l'inscription, CORS) sont dans
+# core/config.py et main.py, sous /backend/, memes proprietaires. Un nouveau
+# fichier d'authentification s'ajoute ici.
+/backend/app/execution/          @paulverpilleux @jeremyarmijo
+/backend/app/broker/             @paulverpilleux @jeremyarmijo
+/backend/app/risk/               @paulverpilleux @jeremyarmijo
+/backend/app/api/routes/risk.py  @paulverpilleux @jeremyarmijo
+/backend/app/api/routes/auth.py  @paulverpilleux @jeremyarmijo
+/backend/app/core/security.py    @paulverpilleux @jeremyarmijo
+/backend/app/api/deps.py         @paulverpilleux @jeremyarmijo
+/backend/tests/test_risk.py      @paulverpilleux @jeremyarmijo
+/backend/tests/test_auth.py      @paulverpilleux @jeremyarmijo
 
 # ------------------------------------------------------- frontend et UX
 /frontend/                @Peres-Aurelien @JulesDRS
