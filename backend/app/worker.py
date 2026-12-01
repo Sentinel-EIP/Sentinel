@@ -45,7 +45,7 @@ def ping() -> str:
 
 @celery_app.task(name="sentinel.collect_candles")
 def collect_candles() -> dict[str, int]:
-    """Collecte chaque symbole et chaque timeframe configures.
+    """Collecte chaque actif suivi (table `assets`) dans chaque timeframe configure.
 
     Un symbole en erreur (Binance indisponible, symbole inconnu) n'empeche pas
     les autres : l'erreur est journalisee, le prochain passage reprend.
@@ -54,7 +54,7 @@ def collect_candles() -> dict[str, int]:
     from sqlmodel import Session
 
     from app.db.session import engine
-    from app.services.market import collect
+    from app.services.market import active_symbols, collect
 
     now = datetime.now(UTC)
     written: dict[str, int] = {}
@@ -62,7 +62,7 @@ def collect_candles() -> dict[str, int]:
         Session(engine) as session,
         httpx.Client(base_url=settings.BINANCE_BASE_URL, timeout=10) as client,
     ):
-        for symbol in settings.market_symbols:
+        for symbol in active_symbols(session):
             for timeframe in settings.market_timeframes:
                 key = f"{symbol}:{timeframe}"
                 try:

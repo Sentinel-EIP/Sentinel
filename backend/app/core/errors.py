@@ -2,7 +2,8 @@
 
 Toute erreur renvoie {"error": {"code": ..., "message": ...}} (plus "details"
 pour une requete invalide). Une exception non prevue devient une 500 sans
-detail interne : la trace part dans les logs, jamais dans la reponse.
+detail interne : la trace part dans les logs, jamais dans la reponse. Une base
+injoignable devient une 503 : le client peut reessayer.
 """
 
 from collections.abc import Mapping
@@ -13,6 +14,8 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.logging import log
@@ -73,7 +76,25 @@ async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
     return error_response(500, "internal_error", "Erreur interne")
 
 
+async def database_unavailable(request: Request, exc: Exception) -> JSONResponse:
+    """Base arretee, connexion perdue ou pool sature : passager, donc 503."""
+    log.warning(
+        "api.database_unavailable",
+        method=request.method,
+        path=request.url.path,
+        error=type(exc).__name__,
+    )
+    return error_response(
+        503,
+        "service_unavailable",
+        "Base de donnees indisponible, reessayez dans un instant",
+        headers={"Retry-After": "5"},
+    )
+
+
 def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(StarletteHTTPException, http_error)
     app.add_exception_handler(RequestValidationError, validation_error)
+    app.add_exception_handler(OperationalError, database_unavailable)
+    app.add_exception_handler(PoolTimeoutError, database_unavailable)
     app.add_exception_handler(Exception, unexpected_error)

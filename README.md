@@ -42,6 +42,7 @@ Toutes les routes, sauf `/health*` et `/auth/*`, exigent un jeton
 | ----------------------------- | ------------------------------------------------- |
 | `POST /auth/register`, `/auth/login` | inscription, connexion (JWT)               |
 | `GET /users/me`, `/users/me/activity` | compte et journal d'actions               |
+| `GET /market/assets`, `/market/assets/{symbol}` | actifs suivis, dernier prix, historique disponible |
 | `GET /market/symbols`, `/market/candles` | historique de marche (TimescaleDB)     |
 | `POST /analysis/volatility`   | cone de volatilite (service ML), enregistre       |
 | `GET /analysis/results`       | historique des resultats IA de l'utilisateur      |

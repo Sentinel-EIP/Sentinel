@@ -3,6 +3,8 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app.core.errors import install_error_handlers, status_code_name
 from app.main import app as main_app
@@ -25,6 +27,16 @@ def teapot() -> None:
     raise HTTPException(
         status_code=401, detail="Jeton absent", headers={"WWW-Authenticate": "Bearer"}
     )
+
+
+@demo.get("/db-down")
+def db_down() -> None:
+    raise OperationalError("SELECT 1", {}, Exception("connection refused, mot de passe=secret"))
+
+
+@demo.get("/pool-full")
+def pool_full() -> None:
+    raise PoolTimeoutError("QueuePool limit reached")
 
 
 @demo.post("/payload")
@@ -65,3 +77,12 @@ def test_route_inconnue_sur_l_api() -> None:
 
 def test_nom_de_code_inconnu() -> None:
     assert status_code_name(599) == "http_599"
+
+
+def test_base_indisponible() -> None:
+    for path in ("/db-down", "/pool-full"):
+        r = client.get(path)
+        assert r.status_code == 503
+        assert r.json()["error"]["code"] == "service_unavailable"
+        assert r.headers["Retry-After"] == "5"
+        assert "secret" not in r.text
