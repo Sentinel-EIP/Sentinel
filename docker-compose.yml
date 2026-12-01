@@ -121,7 +121,6 @@ services:
     environment:
       <<: [*common-env, *db-env, *redis-env]
       # Collecte des bougies (API publique, sans cle) : sortie Internet par app.
-      MARKET_SYMBOLS: ${MARKET_SYMBOLS:-BTCEUR,ETHEUR}
       MARKET_TIMEFRAMES: ${MARKET_TIMEFRAMES:-1h,1d}
       MARKET_BACKFILL_DAYS: ${MARKET_BACKFILL_DAYS:-90}
       # Seul consommateur futur des cles d'exchange (ordres) ; inutilisees.
