@@ -77,7 +77,7 @@ Le système collecte différents types de données :
 - indicateurs techniques calculés par Sentinel ;
 - éventuellement flux macroéconomiques ou news.
 
-Les données sont stockées sur le serveur de l’équipe, séparées par utilisateur, afin de garantir :
+Les données sont stockées sur le serveur de l’équipe afin de garantir :
 
 - confidentialité ;
 - traçabilité complète des décisions.
