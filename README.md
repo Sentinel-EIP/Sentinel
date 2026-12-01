@@ -14,7 +14,7 @@ controle utilisateur. Le projet combine :
 ## Fonctionnalités clés
 
 - **Architecture modulaire** : ingestion données, analyse IA, synthèse, risk governor, exécution, interface.
-- **Application web hébergée** : la bêta tourne sur le serveur de l'équipe ; seul le pont MT5 s'installe chez l'utilisateur.
+- **Application web hébergée** : la bêta (mars-mai 2027) tournera sur le serveur de l'équipe ; seul le pont MetaTrader 5 (un Expert Advisor, « Sentinel Bridge ») s'installera chez l'utilisateur.
 - **IA explicable** : recommandations traçables et auditables.
 - **Résilience** : mode dégradé et continuité de service en cas de panne d'un module.
 

@@ -2,13 +2,13 @@
 
 ## 1) Vision technique
 
-Sentinel est conçu comme une plateforme locale-first, modulaire et explicable pour l'aide à la décision et l'exécution disciplinée en investissement.
+Sentinel est conçu comme une plateforme modulaire et explicable pour l'aide à la décision et l'exécution disciplinée en investissement. Depuis le passage en SaaS (2026-12-01), la bêta (mars-mai 2027) tournera sur le serveur de l'équipe, en application web ; seul le pont MetaTrader 5 (un Expert Advisor, « Sentinel Bridge ») s'installera chez l'utilisateur.
 
 Objectifs techniques :
 - robustesse et maîtrise du risque,
 - traçabilité complète des données et décisions,
-- indépendance maximale vis-à-vis du cloud,
-- déploiement reproductible sur poste local ou serveur dédié.
+- portabilité : pouvoir changer d'hébergement sans réécrire le code,
+- déploiement reproductible sur le serveur de l'équipe.
 
 ## 2) Stack cible
 
@@ -38,7 +38,7 @@ Objectifs techniques :
 - TradingView Lightweight Charts
 - Zustand ou Redux
 
-### 2.5 Infra locale
+### 2.5 Infra
 
 - Docker
 - Docker Compose
@@ -78,7 +78,7 @@ Objectifs techniques :
 
 ### Couche 6 — Présentation
 
-- API et interface web locale
+- API et interface web
 - supervision et commandes utilisateur
 
 ## 4) Environnements

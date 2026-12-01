@@ -2,7 +2,7 @@
 
 ## 1) Objectif
 
-Mettre en place une chaîne CI/CD fiable et une infrastructure locale-first permettant à Sentinel de :
+Mettre en place une chaîne CI/CD fiable et l'infrastructure du serveur de l'équipe, où la bêta (mars-mai 2027) tournera en application web (passage en SaaS décidé le 2026-12-01), permettant à Sentinel de :
 - livrer rapidement sans casser la production,
 - garantir la traçabilité des décisions et des versions,
 - renforcer la robustesse (priorité risque, pas performance brute),
@@ -23,19 +23,20 @@ Mettre en place une chaîne CI/CD fiable et une infrastructure locale-first perm
 ### 3.1 Services applicatifs
 
 - data-ingestor : collecte OHLCV, volumes, news/éventuels flux macro
-- indicator-engine : calcul d'indicateurs techniques localement
+- indicator-engine : calcul d'indicateurs techniques
 - ai-analysts : modèles tendance/volatilité/anomalies/stress
 - signal-synthesizer : agrège les sorties IA en signal compréhensible
 - risk-governor : garde-fous (drawdown, réduction exposition, mode cash)
 - execution-gateway : paper trading puis trading réel encadré
 - api-gateway : API REST pour le frontend
-- web-ui : interface locale navigateur
+- web-ui : application web, dans le navigateur
+- sentinel-bridge : pont MetaTrader 5 (un Expert Advisor), seul composant installé chez l'utilisateur
 
 ### 3.2 Services plateforme
 
 - postgres-timescale : stockage historique et données métiers
 - redis : broker Celery + cache
-- nginx : reverse proxy + terminaison TLS locale
+- nginx : reverse proxy + terminaison TLS
 - monitoring : Prometheus + Grafana
 - logs : Loki + Promtail (ou ELK selon contraintes)
 
