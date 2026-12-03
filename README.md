@@ -49,7 +49,8 @@ Toutes les routes, sauf `/health*` et `/auth/*`, exigent un jeton
 | `GET /risk/summary`, `/alerts` | volatilite, drawdowns, alertes de seuil          |
 
 Services : `api`, `worker` (collecte, jobs), `scheduler` (planification),
-`ml` (modeles), `db` (PostgreSQL + TimescaleDB), `redis`, `frontend`, `proxy`.
+`ml` (modeles), `db` (PostgreSQL + TimescaleDB), `backup` (sauvegarde nocturne
+de la base, voir `docs/SAUVEGARDE-BASE.md`), `redis`, `frontend`, `proxy`.
 
 ## Stack
 

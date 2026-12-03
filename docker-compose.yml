@@ -68,6 +68,29 @@ services:
     networks: [data]
     logging: *logging
 
+  # Sauvegarde nocturne de la base (#191). Meme image que db : pg_dump a la
+  # version exacte du serveur. Role APPLICATIF : le superutilisateur reste dans
+  # db. Restauration et envoi hors du serveur : docs/SAUVEGARDE-BASE.md.
+  backup:
+    image: timescale/timescaledb:2.32.2-pg18@sha256:6b38681d5832254df944b5af2afaaacbe624fe51d6a3027d0a6413da4240eedf
+    container_name: sentinel-backup
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/usr/local/bin/sauvegarde-base.sh"]
+    environment:
+      TZ: ${TZ:-Europe/Paris}
+      PGHOST: db
+      PGUSER: ${APP_DB_USER:-sentinel_app}
+      PGPASSWORD: ${APP_DB_PASSWORD:?APP_DB_PASSWORD manquant (openssl rand -hex 32)}
+      PGDATABASE: ${POSTGRES_DB:-sentinel}
+      BACKUP_HOUR: ${BACKUP_HOUR:-03}
+    volumes:
+      - ./infra/db/sauvegarde-base.sh:/usr/local/bin/sauvegarde-base.sh:ro,z
+      - db-backups:/sauvegardes
+    depends_on:
+      db: { condition: service_healthy }
+    logging: *logging
+    networks: [data]
+
   redis:
     image: redis:8-alpine
     container_name: sentinel-redis
@@ -240,5 +263,6 @@ networks:
 
 volumes:
   db-data-pg18:
+  db-backups:
   redis-data:
   ml-models:
