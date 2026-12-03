@@ -6,7 +6,7 @@ from app.models import AiResult, AuditLog, Candle, User
 
 
 def test_tables_et_relations(session: Session) -> None:
-    user = User(username="alice", password_hash="h")
+    user = User(email="alice@example.com", password_hash="h")
     session.add(user)
     session.commit()
     session.refresh(user)

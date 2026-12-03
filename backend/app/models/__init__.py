@@ -4,6 +4,15 @@ SQLModel.metadata (Alembic, tests)."""
 from app.models.analysis import AiResult
 from app.models.audit import AuditLog
 from app.models.market import Asset, Candle
-from app.models.user import User
+from app.models.user import Invitation, PasswordReset, User, UserSession
 
-__all__ = ["AiResult", "Asset", "AuditLog", "Candle", "User"]
+__all__ = [
+    "AiResult",
+    "Asset",
+    "AuditLog",
+    "Candle",
+    "Invitation",
+    "PasswordReset",
+    "User",
+    "UserSession",
+]

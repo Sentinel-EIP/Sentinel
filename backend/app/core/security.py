@@ -1,15 +1,16 @@
-"""Mots de passe (argon2) et jetons d'acces (JWT HS256, signes par API_SECRET_KEY)."""
+"""Mots de passe (argon2) et jetons aleatoires (sessions, invitations,
+reinitialisations), stockes sous forme d'empreinte HMAC-SHA256."""
 
-from datetime import UTC, datetime, timedelta
+import hashlib
+import hmac
+import secrets
 
-import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
 from app.core.config import get_settings
 
 MIN_SECRET_LENGTH = 32
-ALGORITHM = "HS256"
 _hasher = PasswordHasher()
 # Hash d'un mot de passe jetable : verifie quand l'utilisateur n'existe pas,
 # pour que la duree de reponse ne revele pas si un nom de compte existe.
@@ -42,22 +43,11 @@ def _secret() -> str:
     return secret
 
 
-def create_access_token(user_id: int) -> str:
-    now = datetime.now(UTC)
-    claims = {
-        "sub": str(user_id),
-        "iat": now,
-        "exp": now + timedelta(minutes=get_settings().ACCESS_TOKEN_MINUTES),
-    }
-    return jwt.encode(claims, _secret(), algorithm=ALGORITHM)
+def new_token() -> str:
+    """Jeton aleatoire de 256 bits, sur dans une URL et un cookie."""
+    return secrets.token_urlsafe(32)
 
 
-def decode_access_token(token: str) -> int | None:
-    """Identifiant de l'utilisateur, ou None si le jeton est invalide ou expire."""
-    try:
-        claims = jwt.decode(
-            token, _secret(), algorithms=[ALGORITHM], options={"require": ["sub", "exp"]}
-        )
-        return int(claims["sub"])
-    except (jwt.PyJWTError, ValueError):
-        return None
+def token_hash(token: str) -> str:
+    """Empreinte stockee en base a la place du jeton (64 caracteres hexa)."""
+    return hmac.new(_secret().encode(), token.encode(), hashlib.sha256).hexdigest()

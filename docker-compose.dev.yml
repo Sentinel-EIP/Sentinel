@@ -15,6 +15,21 @@ services:
     volumes:
       - ./backend:/app:z        # hot-reload : le code local prime sur l'image
     ports: ["127.0.0.1:8000:8000"]
+    environment:
+      # Emails captes par Mailpit, jamais envoyes : http://localhost:8025
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_STARTTLS: "false"
+      APP_URL: http://localhost:5173
+    depends_on:
+      mailpit: { condition: service_started }
+
+  # Faux serveur d'emails du dev : capte tout ce que l'API envoie.
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    container_name: sentinel-mailpit
+    ports: ["127.0.0.1:8025:8025"]
+    networks: [app]
 
   worker:
     # Cible dev obligatoire : watchmedo (extra dev) n'existe pas dans l'image prod.

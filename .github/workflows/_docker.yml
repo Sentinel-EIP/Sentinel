@@ -66,19 +66,22 @@ jobs:
           curl -fsS http://127.0.0.1:8080/ | grep -q '<div id="root">'
           curl -fsS http://127.0.0.1:8080/api/health/ready \
             | python3 -c "import json, sys; r = json.load(sys.stdin); print(r); sys.exit(r['status'] != 'ok')"
-      - name: Inscription, connexion et routes protegees via le proxy
+      - name: Invitation, inscription, session et deconnexion via le proxy
         run: |
           api=http://127.0.0.1:8080/api
-          creds='{"username":"smoke","password":"mot-de-passe-smoke"}'
+          jar=$(mktemp)
           test "$(curl -s -o /dev/null -w '%{http_code}' $api/users/me)" = 401
-          curl -fsS -H 'Content-Type: application/json' -d "$creds" $api/auth/register > /dev/null
-          token=$(curl -fsS -H 'Content-Type: application/json' -d "$creds" $api/auth/login \
-            | python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])')
+          # Invitation par la commande d'admin ; le jeton suit le # du lien.
+          link=$(docker compose exec -T api python -m app.cli inviter smoke@example.com | tail -1)
+          body=$(printf '{"token":"%s","password":"mot-de-passe-smoke"}' "${link#*#}")
+          curl -fsS -c "$jar" -H 'Content-Type: application/json' -d "$body" $api/auth/register > /dev/null
           for path in /users/me /users/me/activity /market/symbols /alerts /analysis/results; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" "$api$path")
+            code=$(curl -s -o /dev/null -w '%{http_code}' -b "$jar" "$api$path")
             echo "$path -> $code"
             test "$code" = 200
           done
+          curl -fsS -b "$jar" -c "$jar" -X POST $api/auth/logout
+          test "$(curl -s -o /dev/null -w '%{http_code}' -b "$jar" $api/users/me)" = 401
       - name: Metriques exposees en interne, jamais publiees par le proxy
         run: |
           for path in /api/metrics /api/metrics/ /api//metrics /api/%6detrics; do

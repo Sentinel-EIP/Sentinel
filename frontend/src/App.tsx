@@ -1,9 +1,15 @@
+import { useEffect } from "react";
+
 import HealthBadge from "./components/HealthBadge";
 import LoginForm from "./components/LoginForm";
 import { useAuth } from "./store/useAuth";
 
 export default function App() {
-  const { token, username, logout } = useAuth();
+  const { user, restore, logout } = useAuth();
+
+  useEffect(() => {
+    void restore();
+  }, [restore]);
 
   return (
     <div style={{ minHeight: "100vh", fontFamily: "var(--font-ui)" }}>
@@ -20,12 +26,12 @@ export default function App() {
         <strong style={{ letterSpacing: ".04em" }}>Sentinel</strong>
         <span style={{ flex: 1 }} />
         <HealthBadge />
-        {token && (
+        {user && (
           <>
-            <span style={{ color: "var(--text-secondary)" }}>{username}</span>
+            <span style={{ color: "var(--text-secondary)" }}>{user.email}</span>
             <button
               type="button"
-              onClick={logout}
+              onClick={() => void logout()}
               style={{
                 minHeight: "var(--touch-target-min)",
                 background: "transparent",
@@ -43,8 +49,8 @@ export default function App() {
         )}
       </header>
       <main style={{ padding: "var(--space-5)" }}>
-        {token ? (
-          <p style={{ color: "var(--text-secondary)" }}>Connecte en tant que {username}.</p>
+        {user ? (
+          <p style={{ color: "var(--text-secondary)" }}>Connecte en tant que {user.email}.</p>
         ) : (
           <LoginForm />
         )}

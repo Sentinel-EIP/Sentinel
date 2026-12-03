@@ -135,6 +135,7 @@ def test_liste_des_actifs(client: TestClient, engine: Engine, auth_headers: dict
         ("SOLEUR", None),
     ]
     assert body[0]["timeframes"][0]["count"] == 30
+    client.cookies.clear()
     assert client.get("/market/assets").status_code == 401
 
 

@@ -209,23 +209,24 @@ le 2026-09-30, puis retirer cette entrée.
   technique (US3.1, US3.3, US3.4 ; plan de test bêta, F6 et F8 ; plan CI/CD,
   section 3).
 
-## E11 — Securite basique : limites connues de l'authentification
+## E11 — Authentification : resolu en grande partie le 2026-12-03 (#210)
 
-Authentification par jeton JWT (HS256, `API_SECRET_KEY`, 60 min) et mots de
-passe argon2. Suffisant pour un usage local a quatre ; a reprendre avant tout
-environnement partage :
+Les limites relevees ici (pas de limitation des tentatives, jeton lisible par le
+JavaScript, pas de revocation, inscription libre) sont corrigees :
 
-- **Pas de limitation des tentatives de connexion** : un mot de passe faible se
-  devine par force brute. Les echecs sont journalises (`login_failed`).
-- **Jeton en `sessionStorage`** : une faille XSS dans le frontend permettrait de
-  le voler. Alternative : cookie `HttpOnly` + protection CSRF.
-- **Pas de revocation** : un jeton reste valide jusqu'a son expiration, meme
-  apres deconnexion. Pas de jeton de rafraichissement : reconnexion toutes les
-  heures.
-- **Inscription** : sans `AUTH_ALLOW_REGISTRATION`, elle n'est ouverte qu'avec
-  `ENVIRONMENT=local`, et fermee sur tout environnement partage. Ouvrir une
-  beta demande `AUTH_ALLOW_REGISTRATION=true`, a combiner avec une limitation
-  des tentatives (ci-dessus) avant toute exposition.
+- comptes **sur invitation** seulement (lien a usage unique, 7 jours) ;
+- session dans un **cookie httpOnly** (Secure hors local, SameSite=Lax), stockee
+  cote serveur sous forme d'empreinte HMAC : **deconnexion reelle**, et toutes
+  les sessions fermees apres une reinitialisation du mot de passe ;
+- **controle de l'origine** des requetes qui modifient quelque chose (CSRF) ;
+- **limitation des tentatives** sur `/api/auth/` par le proxy (10 par minute et
+  par IP, puis 429).
+
+Reste connu :
+
+- pas de double authentification ni de verrouillage de compte apres des echecs
+  (les echecs sont journalises, `login_failed`) ;
+- sans le proxy (dev sur les ports 8000 et 5173), pas de limitation ;
 - `/docs` et `/openapi.json` restent publics via le proxy (`/api/docs`).
 
 ## E12 — Donnees de marche : une seule source

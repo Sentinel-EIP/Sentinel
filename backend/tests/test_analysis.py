@@ -14,6 +14,7 @@ from sqlmodel import Session
 from app.models import Candle
 from app.services import ml_client
 from app.services.market import upsert_candles
+from tests.conftest import register
 
 START = datetime(2026, 9, 1, tzinfo=UTC)
 
@@ -118,13 +119,11 @@ def test_resultats_limites_a_l_utilisateur_connecte(
     fake_ml(monkeypatch, ml_cone)
     mine = client.post("/analysis/volatility", json=BODY, headers=auth_headers).json()
 
-    bob = {"username": "bob", "password": "autre-mot-de-passe"}
-    assert client.post("/auth/register", json=bob).status_code == 201
-    token = client.post("/auth/login", json=bob).json()["access_token"]
-    bob_headers = {"Authorization": f"Bearer {token}"}
+    bob = TestClient(client.app)  # autre navigateur, autre cookie de session
+    register(bob, engine, "bob@example.com")
 
     # Bob ne voit pas l'analyse d'alice, alice la voit.
-    assert client.get("/analysis/results", headers=bob_headers).json() == []
+    assert bob.get("/analysis/results").json() == []
     alice_ids = [h["id"] for h in client.get("/analysis/results", headers=auth_headers).json()]
     assert alice_ids == [mine["id"]]
 
