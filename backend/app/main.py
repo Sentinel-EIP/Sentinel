@@ -5,10 +5,11 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_fastapi_instrumentator import Instrumentator
 
-from app.api.routes import analysis, auth, health, market, risk, users
+from app.api.routes import admin, analysis, auth, health, market, risk, users
 from app.core.config import get_settings
 from app.core.errors import install_error_handlers
 from app.core.logging import configure_logging, log
+from app.core.origin import check_origin
 from app.core.security import check_secret_key
 
 configure_logging()
@@ -37,10 +38,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.middleware("http")(check_origin)
 install_error_handlers(app)
 app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(users.router)
+app.include_router(admin.router)
 app.include_router(market.router)
 app.include_router(analysis.router)
 app.include_router(risk.router)

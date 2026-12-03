@@ -124,10 +124,14 @@ services:
     environment:
       <<: [*common-env, *db-env, *redis-env]
       API_SECRET_KEY: ${API_SECRET_KEY:?API_SECRET_KEY manquant (openssl rand -hex 32)}
-      ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-60}
-      # Vide : l'API decide selon ENVIRONMENT (ouverte en local seulement).
-      AUTH_ALLOW_REGISTRATION: ${AUTH_ALLOW_REGISTRATION:-}
+      APP_URL: ${APP_URL:-http://localhost:8080}
       API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:5173}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-Sentinel <no-reply@localhost>}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
       ML_SERVICE_URL: http://ml:8100
     depends_on:
       db: { condition: service_healthy }

@@ -1,65 +1,162 @@
-"""Inscription et connexion. Les jetons sont des JWT a duree limitee."""
+"""Connexion, deconnexion, inscription sur invitation et mot de passe oublie.
 
-from datetime import datetime
+La session vit dans un cookie httpOnly (illisible par le JavaScript), Secure
+hors local, SameSite=Lax. Les requetes qui modifient quelque chose doivent en
+plus venir de l'application (controle de l'origine, app.core.origin).
+"""
 
-from fastapi import APIRouter, HTTPException, status
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Response, status
 from pydantic import BaseModel, Field
-from sqlmodel import select
 
-from app.api.deps import SessionDep
+from app.api.deps import SESSION_COOKIE, SessionDep, SessionToken
 from app.core.config import get_settings
-from app.core.security import create_access_token, hash_password, verify_password
+from app.core.security import hash_password, verify_password
 from app.models import User
-from app.services import audit
+from app.services import accounts, audit, email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
+Email = Field(max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", examples=["alice@example.com"])
+Password = Field(min_length=12, max_length=128)
+Token = Field(min_length=20, max_length=128)
 
-class Credentials(BaseModel):
-    username: str = Field(min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
-    password: str = Field(min_length=12, max_length=128)
+
+class LoginIn(BaseModel):
+    email: str = Email
+    password: str = Password
+
+
+class RegisterIn(BaseModel):
+    token: str = Token
+    password: str = Password
+
+
+class TokenIn(BaseModel):
+    token: str = Token
+
+
+class ForgotIn(BaseModel):
+    email: str = Email
+
+
+class ResetIn(BaseModel):
+    token: str = Token
+    password: str = Password
 
 
 class UserPublic(BaseModel):
     id: int
-    username: str
+    email: str
+    is_admin: bool
     created_at: datetime
 
 
-class Token(BaseModel):
-    access_token: str
-    token_type: str = "bearer"  # noqa: S105 - type de jeton OAuth2, pas un secret
-    expires_in: int
+class InvitationInfo(BaseModel):
+    email: str
+    expires_at: datetime
+
+
+class Message(BaseModel):
+    message: str
+
+
+def _start_session(response: Response, session: SessionDep, user: User) -> None:
+    settings = get_settings()
+    response.set_cookie(
+        SESSION_COOKIE,
+        accounts.open_session(session, user),
+        max_age=settings.SESSION_MAX_DAYS * 86400,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+    )
+
+
+@router.post("/login", response_model=UserPublic)
+def login(body: LoginIn, response: Response, session: SessionDep) -> User:
+    user = accounts.find_user(session, body.email)
+    valid = verify_password(body.password, user.password_hash if user else None)
+    if user is None or not valid or not user.is_active:
+        # Meme reponse que le compte existe ou non.
+        audit.record(session, "login_failed", user.id if user else None)
+        session.commit()
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Identifiants invalides")
+    _start_session(response, session, user)
+    audit.record(session, "login", user.id)
+    session.commit()
+    return user
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(response: Response, session: SessionDep, token: SessionToken) -> None:
+    if token:
+        accounts.close_session(session, token)
+        session.commit()
+    response.delete_cookie(SESSION_COOKIE, secure=get_settings().cookie_secure, httponly=True)
+
+
+@router.post("/invitation", response_model=InvitationInfo)
+def check_invitation(body: TokenIn, session: SessionDep) -> InvitationInfo:
+    """Email et expiration d'une invitation, pour l'ecran d'inscription."""
+    invitation = accounts.valid_invitation(session, body.token)
+    if invitation is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Invitation invalide ou expiree")
+    return InvitationInfo(email=invitation.email, expires_at=invitation.expires_at)
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED, response_model=UserPublic)
-def register(body: Credentials, session: SessionDep) -> User:
-    if not get_settings().registration_open:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Inscription fermee")
-    if session.exec(select(User).where(User.username == body.username)).first():
-        raise HTTPException(status.HTTP_409_CONFLICT, "Nom d'utilisateur deja pris")
-    user = User(username=body.username, password_hash=hash_password(body.password))
+def register(body: RegisterIn, response: Response, session: SessionDep) -> User:
+    """Cree le compte de l'invitation (email impose par elle), puis connecte."""
+    invitation = accounts.valid_invitation(session, body.token)
+    if invitation is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Invitation invalide ou expiree")
+    if accounts.find_user(session, invitation.email):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Un compte existe deja pour cet email")
+    user = User(
+        email=invitation.email,
+        password_hash=hash_password(body.password),
+        is_admin=invitation.is_admin,
+    )
     session.add(user)
+    invitation.used_at = datetime.now(UTC)
+    session.add(invitation)
     session.flush()
-    audit.record(session, "register", user.id)
+    audit.record(session, "register", user.id, invitation_id=invitation.id)
+    _start_session(response, session, user)
     session.commit()
     session.refresh(user)
     return user
 
 
-@router.post("/login", response_model=Token)
-def login(body: Credentials, session: SessionDep) -> Token:
-    user = session.exec(select(User).where(User.username == body.username)).first()
-    valid = verify_password(body.password, user.password_hash if user else None)
-    if user is None or not valid or not user.is_active:
-        # Meme reponse que le compte existe ou non.
-        audit.record(session, "login_failed", user.id if user else None, username=body.username)
+@router.post("/password/forgot", status_code=status.HTTP_202_ACCEPTED, response_model=Message)
+def forgot_password(body: ForgotIn, background: BackgroundTasks, session: SessionDep) -> Message:
+    """Envoie un lien si le compte existe. Reponse identique dans tous les cas :
+    elle ne revele pas quels emails ont un compte."""
+    user = accounts.find_user(session, body.email)
+    if user is not None and user.is_active:
+        _, token = accounts.create_password_reset(session, user)
+        audit.record(session, "password_reset_requested", user.id)
         session.commit()
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Identifiants invalides")
+        minutes = get_settings().PASSWORD_RESET_MINUTES
+        background.add_task(
+            email.password_reset, user.email, accounts.link("mot-de-passe", token), minutes
+        )
+    return Message(message="Si un compte existe pour cet email, un lien vient d'etre envoye.")
+
+
+@router.post("/password/reset", status_code=status.HTTP_204_NO_CONTENT)
+def reset_password(body: ResetIn, session: SessionDep) -> None:
+    """Nouveau mot de passe. Ferme toutes les sessions du compte."""
+    reset = accounts.valid_password_reset(session, body.token)
+    user = session.get(User, reset.user_id) if reset else None
+    if reset is None or user is None or not user.is_active:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Lien invalide ou expire")
     assert user.id is not None
-    audit.record(session, "login", user.id)
+    user.password_hash = hash_password(body.password)
+    reset.used_at = datetime.now(UTC)
+    session.add_all([user, reset])
+    accounts.close_all_sessions(session, user.id)
+    audit.record(session, "password_reset", user.id)
     session.commit()
-    return Token(
-        access_token=create_access_token(user.id),
-        expires_in=get_settings().ACCESS_TOKEN_MINUTES * 60,
-    )

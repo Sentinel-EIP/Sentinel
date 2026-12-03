@@ -28,19 +28,34 @@ done
 ./scripts/dev.sh up            # l'api applique les migrations a son demarrage
 ```
 
-API sur http://localhost:8000/docs, frontend sur http://localhost:5173 : creer
-un compte depuis l'ecran de connexion. Les bougies BTCEUR et ETHEUR arrivent
-dans la minute (collecte au demarrage du worker, puis tous les quarts d'heure).
+API sur http://localhost:8000/docs, frontend sur http://localhost:5173.
+
+Les comptes se creent sur invitation. Pour le premier :
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml \
+  exec api python -m app.cli inviter <email> --admin
+```
+
+puis ouvrir le lien affiche. Les emails du dev sont visibles sur
+http://localhost:8025 (Mailpit). Les bougies BTCEUR et ETHEUR arrivent dans la
+minute (collecte au demarrage du worker, puis tous les quarts d'heure).
 Voir [CONTRIBUTING.md](CONTRIBUTING.md) pour les commandes et conventions.
 
 ## API
 
-Toutes les routes, sauf `/health*` et `/auth/*`, exigent un jeton
-(`Authorization: Bearer ...`, obtenu par `/auth/login`).
+Toutes les routes, sauf `/health*` et `/auth/*`, exigent une session : un
+cookie httpOnly pose par `/auth/login` ou `/auth/register`. Les routes `/admin/*`
+sont reservees aux administrateurs. Une requete qui modifie quelque chose doit
+venir de l'application (`APP_URL` ou `API_CORS_ORIGINS`).
 
 | Route                         | Role                                              |
 | ----------------------------- | ------------------------------------------------- |
-| `POST /auth/register`, `/auth/login` | inscription, connexion (JWT)               |
+| `POST /auth/login`, `/auth/logout` | connexion par email, deconnexion (cookie de session) |
+| `POST /auth/invitation`, `/auth/register` | verifier une invitation, creer le compte |
+| `POST /auth/password/forgot`, `/auth/password/reset` | lien par email, nouveau mot de passe |
+| `POST /admin/invitations`, `GET` et `DELETE` | inviter (lien toujours renvoye), lister, revoquer |
+| `GET /admin/users`, `POST /admin/users/{id}/password-reset` | comptes, lien de reinitialisation de secours |
 | `GET /users/me`, `/users/me/activity` | compte et journal d'actions               |
 | `GET /market/assets`, `/market/assets/{symbol}` | actifs suivis, dernier prix, historique disponible |
 | `GET /market/symbols`, `/market/candles` | historique de marche (TimescaleDB)     |

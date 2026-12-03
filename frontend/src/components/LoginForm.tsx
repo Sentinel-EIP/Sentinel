@@ -16,10 +16,19 @@ const field = {
   font: "inherit",
 } as const;
 
+// Lien d'invitation : /inscription#<jeton>. Le jeton est dans le fragment (#),
+// que le navigateur n'envoie jamais au serveur.
+function invitationToken(): string | null {
+  return window.location.pathname === "/inscription" && window.location.hash.length > 1
+    ? window.location.hash.slice(1)
+    : null;
+}
+
 export default function LoginForm() {
   const { login, register } = useAuth();
-  const [mode, setMode] = useState<"login" | "register">("login");
-  const [username, setUsername] = useState("");
+  const [token] = useState(invitationToken);
+  const mode = token ? "register" : "login";
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -29,7 +38,12 @@ export default function LoginForm() {
     setBusy(true);
     setError(null);
     try {
-      await (mode === "login" ? login : register)(username, password);
+      if (token) {
+        await register(token, password);
+        window.history.replaceState(null, "", "/");
+      } else {
+        await login(email, password);
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Erreur inattendue");
     } finally {
@@ -51,16 +65,19 @@ export default function LoginForm() {
       }}
     >
       <h1 style={{ marginTop: 0 }}>Sentinel</h1>
-      <label style={{ display: "block", color: "var(--text-secondary)" }}>
-        Nom d'utilisateur
-        <input
-          style={field}
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-          autoComplete="username"
-          required
-        />
-      </label>
+      {mode === "login" && (
+        <label style={{ display: "block", color: "var(--text-secondary)" }}>
+          Email
+          <input
+            style={field}
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            autoComplete="username"
+            required
+          />
+        </label>
+      )}
       <label style={{ display: "block", marginTop: "var(--space-3)", color: "var(--text-secondary)" }}>
         Mot de passe
         <input
@@ -95,25 +112,6 @@ export default function LoginForm() {
         }}
       >
         {mode === "login" ? "Se connecter" : "Creer le compte"}
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setMode(mode === "login" ? "register" : "login");
-          setError(null);
-        }}
-        style={{
-          width: "100%",
-          minHeight: "var(--touch-target-min)",
-          marginTop: "var(--space-2)",
-          background: "transparent",
-          color: "var(--text-secondary)",
-          border: "none",
-          font: "inherit",
-          cursor: "pointer",
-        }}
-      >
-        {mode === "login" ? "Pas de compte ? S'inscrire" : "Deja un compte ? Se connecter"}
       </button>
     </form>
   );

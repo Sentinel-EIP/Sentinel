@@ -47,10 +47,37 @@ def client(engine: Engine) -> Generator[TestClient, None, None]:
     app.dependency_overrides.clear()
 
 
+PASSWORD = "mot-de-passe-solide"
+
+
+def invite(engine: Engine, email: str, is_admin: bool = False) -> str:
+    """Cree une invitation en base et renvoie son jeton."""
+    from app.services import accounts
+
+    with Session(engine) as s:
+        _, token = accounts.create_invitation(s, email, None, is_admin)
+        s.commit()
+    return token
+
+
+def register(client: TestClient, engine: Engine, email: str, is_admin: bool = False) -> None:
+    token = invite(engine, email, is_admin)
+    r = client.post("/auth/register", json={"token": token, "password": PASSWORD})
+    assert r.status_code == 201, r.text
+
+
 @pytest.fixture
-def auth_headers(client: TestClient) -> dict[str, str]:
-    """En-tetes d'un utilisateur inscrit et connecte."""
-    creds = {"username": "alice", "password": "mot-de-passe-solide"}
-    assert client.post("/auth/register", json=creds).status_code == 201
-    token = client.post("/auth/login", json=creds).json()["access_token"]
-    return {"Authorization": f"Bearer {token}"}
+def auth_headers(client: TestClient, engine: Engine) -> dict[str, str]:
+    """Connecte alice : le cookie de session reste dans le client de test.
+
+    Renvoie des en-tetes vides, gardes pour que les tests restent lisibles
+    (`headers=auth_headers` marque une requete authentifiee)."""
+    register(client, engine, "alice@example.com")
+    return {}
+
+
+@pytest.fixture
+def admin_headers(client: TestClient, engine: Engine) -> dict[str, str]:
+    """Connecte admin@example.com, administrateur."""
+    register(client, engine, "admin@example.com", is_admin=True)
+    return {}

@@ -3,30 +3,35 @@
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import APIKeyCookie
 from sqlmodel import Session
 
-from app.core.security import decode_access_token
 from app.db.session import get_session
 from app.models import User
+from app.services.accounts import resolve_session
+
+SESSION_COOKIE = "sentinel_session"
 
 SessionDep = Annotated[Session, Depends(get_session)]
-_bearer = HTTPBearer(auto_error=False)
+# Cookie httpOnly pose par /auth/login et /auth/register (decrit dans /docs).
+_session_cookie = APIKeyCookie(name=SESSION_COOKIE, auto_error=False)
+SessionToken = Annotated[str | None, Depends(_session_cookie)]
 
 
-def get_current_user(
-    session: SessionDep,
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
-) -> User:
-    user_id = decode_access_token(credentials.credentials) if credentials else None
-    user = session.get(User, user_id) if user_id is not None else None
-    if user is None or not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentification requise",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+def get_current_user(session: SessionDep, token: SessionToken) -> User:
+    user = resolve_session(session, token) if token else None
+    if user is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Authentification requise")
     return user
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+def get_current_admin(user: CurrentUser) -> User:
+    if not user.is_admin:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Reserve aux administrateurs")
+    return user
+
+
+CurrentAdmin = Annotated[User, Depends(get_current_admin)]
