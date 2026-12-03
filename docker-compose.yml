@@ -37,8 +37,9 @@ services:
   db:
     # Version et digest epingles : meme image en local, en CI et en deploiement.
     # Dependabot (docker-compose) propose les montees de version. Changer de
-    # version majeure de PostgreSQL (pg16 -> pg17) exige un dump/restore.
-    image: timescale/timescaledb:2.32.2-pg16@sha256:6f3411aa5a369291e3962b5cfc0d17eafb2da95d4f14ee15bdea09c570845f58
+    # version majeure de PostgreSQL (pg18 -> pg19) exige un dump/restore et un
+    # nouveau volume (db-data-pg19).
+    image: timescale/timescaledb:2.32.2-pg18@sha256:6b38681d5832254df944b5af2afaaacbe624fe51d6a3027d0a6413da4240eedf
     container_name: sentinel-db
     restart: unless-stopped
     environment:
@@ -49,7 +50,11 @@ services:
       APP_DB_USER: ${APP_DB_USER:-sentinel_app}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?APP_DB_PASSWORD manquant (openssl rand -hex 32)}
     volumes:
-      - db-data:/var/lib/postgresql/data
+      # Depuis PostgreSQL 18, l'image range ses donnees dans
+      # /var/lib/postgresql/18/docker : le volume se monte un niveau au-dessus.
+      # Volume nomme par version majeure : l'ancien (db-data, PostgreSQL 16)
+      # n'est jamais reutilise par erreur.
+      - db-data-pg18:/var/lib/postgresql
       # :z : label SELinux partage, sinon un hote Fedora refuse la lecture du
       # script (Permission denied). Sans effet sans SELinux.
       - ./infra/db/init/10-app-role.sh:/docker-entrypoint-initdb.d/10-app-role.sh:ro,z
@@ -234,6 +239,6 @@ networks:
   app:       # services applicatifs + proxy
 
 volumes:
-  db-data:
+  db-data-pg18:
   redis-data:
   ml-models:
