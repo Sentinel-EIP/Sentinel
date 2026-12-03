@@ -56,7 +56,7 @@ Services : `api`, `worker` (collecte, jobs), `scheduler` (planification),
 | Couche        | Technologies                                        |
 | ------------- | --------------------------------------------------- |
 | Backend       | Python 3.11, FastAPI, SQLModel, Alembic, Celery      |
-| Donnees       | PostgreSQL 16 + TimescaleDB, Redis                   |
+| Donnees       | PostgreSQL 18 + TimescaleDB, Redis                   |
 | IA / ML       | PyTorch, scikit-learn, ta, transformers              |
 | Frontend      | React 19, Vite, Zustand, TradingView Lightweight Charts |
 | Infra         | Docker, Docker Compose, Nginx                        |
