@@ -29,7 +29,7 @@ jobs:
 
       # setup-trivy epingle comme dans trivy-action v0.36.0 ; binaire v0.70.0
       # (les tags de trivy-action et Trivy v0.69.4 a v0.69.6 ont ete compromis).
-      - uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with: { version: v0.70.0 }
       - name: Trivy, failles HIGH et CRITICAL corrigeables (bloquant)
         run: |
