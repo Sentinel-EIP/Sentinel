@@ -19,7 +19,9 @@ from prometheus_client import multiprocess  # noqa: E402
 
 bind = "0.0.0.0:8000"
 worker_class = "uvicorn.workers.UvicornWorker"
-workers = 4
+# WEB_CONCURRENCY : variable lue par convention par gunicorn, reglee selon la
+# taille du serveur. 2 suffit pour la beta (une vingtaine de testeurs).
+workers = int(os.environ.get("WEB_CONCURRENCY", "2"))
 
 
 def on_starting(server):  # noqa: ARG001 - signature imposee par gunicorn
