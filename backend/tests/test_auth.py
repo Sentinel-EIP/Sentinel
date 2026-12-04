@@ -523,6 +523,7 @@ def test_purge_des_sessions_et_liens_expires(
         s.add(UserSession(token_hash="a" * 64, user_id=user_id, expires_at=now - timedelta(1)))
         for name, expires, used in [
             ("expire", now - timedelta(minutes=1), None),
+            ("perime", now - timedelta(minutes=1), now - timedelta(minutes=30)),
             ("utilise", now + timedelta(minutes=30), now),
             ("valide", now + timedelta(minutes=30), None),
         ]:
@@ -541,7 +542,10 @@ def test_purge_des_sessions_et_liens_expires(
     assert worker.purge_expired.run() == {"sessions": 1, "password_resets": 2}
     with Session(engine) as s:
         assert len(s.exec(select(UserSession)).all()) == 1
-        assert [r.token_hash[:6] for r in s.exec(select(PasswordReset))] == ["valide"]
+        # Un lien utilise reste jusqu'a son expiration : il compte dans la
+        # limite du mot de passe oublie (RESET_MAX_PER_HOUR).
+        remaining = sorted(r.token_hash.rstrip("0") for r in s.exec(select(PasswordReset)))
+        assert remaining == ["utilise", "valide"]
         # Journal d'actions jamais purge (duree a fixer par l'equipe).
         assert len(s.exec(select(AuditLog)).all()) == 2
     assert client.get("/users/me").status_code == 200

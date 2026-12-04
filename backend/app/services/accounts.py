@@ -162,15 +162,12 @@ def delete_user(session: Session, user: User) -> None:
 
 
 def purge_expired(session: Session) -> dict[str, int]:
-    """Supprime les sessions expirees et les liens de reinitialisation expires
-    ou deja utilises. Le journal d'actions et les invitations sont gardes."""
+    """Supprime les sessions et les liens de reinitialisation expires (utilises
+    ou non : un lien vit PASSWORD_RESET_MINUTES). Le journal d'actions et les
+    invitations sont gardes."""
     now = _now()
     sessions = session.execute(delete(UserSession).where(col(UserSession.expires_at) <= now))
-    resets = session.execute(
-        delete(PasswordReset).where(
-            (col(PasswordReset.expires_at) <= now) | col(PasswordReset.used_at).is_not(None)
-        )
-    )
+    resets = session.execute(delete(PasswordReset).where(col(PasswordReset.expires_at) <= now))
     # Un DELETE rend un CursorResult (nombre de lignes), que le typage ignore.
     return {
         "sessions": cast(CursorResult[Any], sessions).rowcount,
