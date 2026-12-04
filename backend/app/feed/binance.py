@@ -21,6 +21,9 @@ from app.feed.bus import Price
 SOURCE = "binance"
 # Un miniTicker fait quelques centaines d'octets : au-dela, ce n'en est pas un.
 MAX_MESSAGE = 64 * 1024
+# Fermeture a l'arret du service : ne pas attendre la reponse de Binance plus
+# de 2 s (10 s par defaut, le delai de docker stop avant SIGKILL).
+CLOSE_TIMEOUT = 2.0
 
 
 def stream_url(base_url: str, symbols: Sequence[str]) -> str:
@@ -63,5 +66,6 @@ class BinanceProvider:
 
     @asynccontextmanager
     async def connect(self, symbols: Sequence[str]) -> AsyncIterator[AsyncIterator[Price]]:
-        async with connect(stream_url(self.base_url, symbols), max_size=MAX_MESSAGE) as ws:
+        url = stream_url(self.base_url, symbols)
+        async with connect(url, max_size=MAX_MESSAGE, close_timeout=CLOSE_TIMEOUT) as ws:
             yield _prices(ws)
