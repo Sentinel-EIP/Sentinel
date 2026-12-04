@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 from argon2 import PasswordHasher
+from celery.schedules import crontab
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlmodel import Session, select
@@ -45,9 +46,13 @@ def test_inscription_par_invitation(client: TestClient, engine: Engine) -> None:
     cookie = r.headers["set-cookie"].lower()
     assert "httponly" in cookie and "samesite=lax" in cookie
 
-    # Usage unique.
+    # Usage unique. Formulaire renvoye apres l'inscription (double clic lent,
+    # nouvel essai apres une erreur reseau) : 409, le compte existe.
     again = client.post("/auth/register", json={"token": token, "password": PASSWORD})
-    assert again.status_code == 404
+    assert again.status_code == 409
+    assert again.json()["error"]["message"] == "Un compte existe deja pour cet email"
+    with Session(engine) as s:
+        assert len(s.exec(select(User)).all()) == 1
 
 
 def test_invitation_admin(client: TestClient, engine: Engine) -> None:
@@ -75,6 +80,17 @@ def test_invitation_inutilisable(client: TestClient, engine: Engine, etat: str) 
         r = client.post(path, json=body)
         assert r.status_code == 404
         assert r.json()["error"]["message"] == "Invitation invalide ou expiree"
+
+
+def test_invitation_utilisee_compte_supprime(client: TestClient, engine: Engine) -> None:
+    token = invite(engine, ALICE)
+    client.post("/auth/register", json={"token": token, "password": PASSWORD})
+    with Session(engine) as s:
+        s.delete(s.exec(select(User)).one())
+        s.commit()
+    r = client.post("/auth/register", json={"token": token, "password": PASSWORD})
+    assert r.status_code == 404
+    assert r.json()["error"]["message"] == "Invitation invalide ou expiree"
 
 
 def test_compte_deja_existant(client: TestClient, engine: Engine) -> None:
@@ -556,6 +572,7 @@ def test_purge_planifiee_chaque_jour() -> None:
 
     schedule = worker.celery_app.conf.beat_schedule["purge-expired"]
     assert schedule["task"] == "sentinel.purge_expired"
+    assert schedule["schedule"] == crontab(hour=3, minute=0)
 
 
 # ---------------------------------------------------------------- securite

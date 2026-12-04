@@ -120,12 +120,17 @@ def check_invitation(body: TokenIn, session: SessionDep) -> InvitationInfo:
 
 @router.post("/register", status_code=status.HTTP_201_CREATED, response_model=UserPublic)
 def register(body: RegisterIn, response: Response, session: SessionDep) -> User:
-    """Cree le compte de l'invitation (email impose par elle), puis connecte."""
-    invitation = accounts.valid_invitation(session, body.token)
-    if invitation is None:
+    """Cree le compte de l'invitation (email impose par elle), puis connecte.
+    Invitation deja utilisee et compte present (formulaire renvoye apres une
+    inscription reussie) : 409 comme un compte existant, pas 404."""
+    invitation = accounts.find_invitation(session, body.token)
+    if invitation is None or accounts.invitation_status(invitation) in ("revoked", "expired"):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Invitation invalide ou expiree")
     if accounts.find_user(session, invitation.email):
         raise HTTPException(status.HTTP_409_CONFLICT, "Un compte existe deja pour cet email")
+    if invitation.used_at is not None:
+        # Compte supprime depuis : une invitation ne sert qu'une fois.
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Invitation invalide ou expiree")
     user = User(
         email=invitation.email,
         password_hash=hash_password(body.password),

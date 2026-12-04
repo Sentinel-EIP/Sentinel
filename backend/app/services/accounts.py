@@ -76,11 +76,16 @@ def invitation_status(invitation: Invitation) -> str:
     return "pending"
 
 
-def valid_invitation(session: Session, token: str) -> Invitation | None:
-    """L'invitation de ce jeton si elle est encore utilisable, sinon None."""
-    invitation = session.exec(
+def find_invitation(session: Session, token: str) -> Invitation | None:
+    """L'invitation de ce jeton, quel que soit son etat."""
+    return session.exec(
         select(Invitation).where(Invitation.token_hash == token_hash(token))
     ).first()
+
+
+def valid_invitation(session: Session, token: str) -> Invitation | None:
+    """L'invitation de ce jeton si elle est encore utilisable, sinon None."""
+    invitation = find_invitation(session, token)
     if invitation is None or invitation_status(invitation) != "pending":
         return None
     return invitation
