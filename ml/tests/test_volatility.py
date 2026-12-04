@@ -135,3 +135,26 @@ def test_route_prix_invalides() -> None:
 def test_route_historique_trop_court() -> None:
     r = client.post("/volatility/cone", json={"symbol": "BTCEUR", "closes": [1.0] * 5})
     assert r.status_code == 422
+
+
+def test_route_refuse_un_champ_inconnu() -> None:
+    """Un champ renomme d'un seul cote (ici interval_hour) donne une 422, pas un
+    cone calcule en silence avec interval_hours=1 par defaut."""
+    r = client.post(
+        "/volatility/cone",
+        json={"symbol": "BTCEUR", "closes": random_walk(60), "interval_hour": 24},
+    )
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["type"] == "extra_forbidden"
+
+
+def test_route_accepte_la_requete_du_backend() -> None:
+    """Exactement les champs envoyes par backend/app/services/ml_client.py."""
+    payload = {
+        "symbol": "BTCEUR",
+        "closes": random_walk(60),
+        "horizon_hours": 24,
+        "interval_hours": 24,
+        "confidence": 0.8,
+    }
+    assert client.post("/volatility/cone", json=payload).status_code == 200

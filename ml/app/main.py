@@ -25,7 +25,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, status
 from prometheus_fastapi_instrumentator import Instrumentator
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.config import get_settings
 from app.volatility import MIN_RETURNS, MODEL_VERSION
@@ -68,6 +68,10 @@ Instrumentator().instrument(app).expose(app, include_in_schema=False)
 
 
 class VolatilityConeRequest(BaseModel):
+    # Champ inconnu = 422 : un champ renomme d'un seul cote (backend ou ML) ne
+    # retombe pas en silence sur sa valeur par defaut (interval_hours=1).
+    model_config = ConfigDict(extra="forbid")
+
     symbol: str = Field(examples=["BTCEUR"])
     horizon_hours: int = Field(default=4, ge=1, le=168)
     # Prix de cloture, du plus ancien au plus recent, a pas regulier.
