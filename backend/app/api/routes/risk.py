@@ -1,20 +1,17 @@
 """Synthese de risque par symbole et alertes en cours."""
 
 from datetime import UTC, datetime
-from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel
-from sqlmodel import select
 
 from app.api.deps import CurrentUser, SessionDep
-from app.models import Candle
-from app.risk.alerts import Level, RiskSummary, summarize
-from app.services.market import TIMEFRAMES, as_utc, read_candles
+from app.core.config import get_settings
+from app.models.base import as_utc
+from app.risk.alerts import Level, RiskSummary, no_data, summarize
+from app.services.market import TIMEFRAMES, Symbol, Timeframe, active_symbols, read_candles
 
 router = APIRouter(tags=["risk"])
-
-Timeframe = Literal["1h", "4h", "1d"]
 
 
 class AlertOut(BaseModel):
@@ -56,7 +53,7 @@ def _summary(session: SessionDep, symbol: str, timeframe: str, window: int) -> R
 def risk_summary(
     _: CurrentUser,
     session: SessionDep,
-    symbol: str = Query(pattern=r"^[A-Z0-9]{2,20}$"),
+    symbol: Symbol,
     timeframe: Timeframe = "1h",
     window: int = Query(720, ge=10, le=5000, description="Bougies prises en compte"),
 ) -> RiskSummary:
@@ -73,12 +70,22 @@ def alerts(
     timeframe: Timeframe = "1h",
     window: int = Query(720, ge=10, le=5000),
 ) -> list[AlertOut]:
-    """Alertes en cours sur tous les symboles collectes, critiques d'abord."""
-    query = select(Candle.symbol).where(Candle.timeframe == timeframe).distinct()
+    """Alertes en cours sur les actifs suivis, critiques d'abord.
+
+    Un actif suivi sans aucune bougie donne une alerte `no_data` : jamais un
+    faux « rien a signaler ». 400 si l'unite de temps n'est pas collectee :
+    tous les actifs seraient sinon en `no_data`.
+    """
+    collected = get_settings().market_timeframes
+    if timeframe not in collected:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"Unite de temps non collectee : {timeframe} (collectees : {', '.join(collected)})",
+        )
     found: list[AlertOut] = []
-    for symbol in sorted(session.exec(query)):
+    for symbol in active_symbols(session):
         summary = _summary(session, symbol, timeframe, window)
-        if summary:
-            found.extend(AlertOut(**a.__dict__) for a in summary.alerts)
+        raised = summary.alerts if summary else [no_data(symbol, timeframe)]
+        found.extend(AlertOut(**a.__dict__) for a in raised)
     order = {"critical": 0, "warning": 1, "stale": 2}
     return sorted(found, key=lambda a: order[a.level])

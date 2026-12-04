@@ -1,15 +1,19 @@
 """Collecte des bougies : reprise, idempotence, pagination, erreurs."""
 
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, get_args
 
 import httpx
 import pytest
+from celery.exceptions import SoftTimeLimitExceeded
+from pydantic import ValidationError
 from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 from app import worker
+from app.core.config import Settings
 from app.models import Asset, Candle
+from app.models.base import as_utc
 from app.services import market
 
 NOW = datetime(2026, 10, 4, 12, 30, tzinfo=UTC)
@@ -74,7 +78,7 @@ def test_premier_passage_puis_reprise(session: Session) -> None:
     assert candle is not None
     assert candle.source == "binance"
     assert candle.collected_at is not None
-    assert market.as_utc(candle.collected_at) == NOW
+    assert as_utc(candle.collected_at) == NOW
     assert count(session) == 48
 
 
@@ -107,11 +111,11 @@ def test_timeframe_inconnu(session: Session) -> None:
 def test_lecture_ordre_chronologique(session: Session) -> None:
     market.collect(session, fake_binance([]), "BTCEUR", "1h", NOW, backfill_days=1)
     last = market.read_candles(session, "BTCEUR", "1h", limit=5)
-    assert [market.as_utc(c.ts).hour for c in last] == [7, 8, 9, 10, 11]
+    assert [as_utc(c.ts).hour for c in last] == [7, 8, 9, 10, 11]
     before = market.read_candles(
         session, "BTCEUR", "1h", limit=2, end=datetime(2026, 10, 4, 9, tzinfo=UTC)
     )
-    assert [market.as_utc(c.ts).hour for c in before] == [8, 9]
+    assert [as_utc(c.ts).hour for c in before] == [8, 9]
 
 
 def test_tache_celery(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -143,15 +147,52 @@ class _FixedNow(datetime):
         return cls.fromtimestamp(NOW.timestamp(), tz)
 
 
-def test_ping() -> None:
-    assert worker.ping.run() == "pong"
+def test_tache_interrompue_au_dela_de_la_limite_souple(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La limite souple arrete le passage au lieu d'etre prise pour l'echec
+    d'un symbole : les symboles suivants ne sont pas collectes."""
+    from app.db import session as db_session
+
+    monkeypatch.setattr(db_session, "engine", engine)
+    with Session(engine) as s:
+        s.add(Asset(symbol="BTCEUR", base="BTC", quote="EUR", name="Bitcoin"))
+        s.add(Asset(symbol="ETHEUR", base="ETH", quote="EUR", name="Ether"))
+        s.commit()
+    monkeypatch.setattr(worker.settings, "MARKET_TIMEFRAMES", "1h")
+    seen: list[str] = []
+
+    def too_long(_session: Session, _client: httpx.Client, symbol: str, *_: Any) -> int:
+        seen.append(symbol)
+        raise SoftTimeLimitExceeded()
+
+    monkeypatch.setattr(market, "collect", too_long)
+    with pytest.raises(SoftTimeLimitExceeded):
+        worker.collect_candles.run()
+    assert seen == ["BTCEUR"]
+
+
+def test_collecte_bornee_dans_le_temps() -> None:
+    """Une tache bloquee est interrompue, une tache restee en file expire."""
+    task = worker.collect_candles
+    assert task.soft_time_limit < task.time_limit < worker.COLLECT_EVERY
+    entry = worker.celery_app.conf.beat_schedule["collect-candles"]
+    assert task.time_limit < entry["options"]["expires"] < entry["schedule"]
 
 
 def test_reglages_marche() -> None:
     assert market.TIMEFRAMES["1d"] == timedelta(days=1)
+    # Une seule liste d'unites de temps : celle des routes est celle de la collecte.
+    assert set(get_args(market.Timeframe)) == set(market.TIMEFRAMES)
     assert worker.settings.market_timeframes == [
         t.strip() for t in worker.settings.MARKET_TIMEFRAMES.split(",")
     ]
+
+
+@pytest.mark.parametrize("value", ["1h,3h", "1h,1m", "1H"])
+def test_unite_de_temps_inconnue_refusee_au_demarrage(value: str) -> None:
+    with pytest.raises(ValidationError, match="unites de temps inconnues"):
+        Settings(MARKET_TIMEFRAMES=value)
 
 
 def test_collecte_au_demarrage_du_worker(monkeypatch: pytest.MonkeyPatch) -> None:

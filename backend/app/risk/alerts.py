@@ -3,8 +3,8 @@
 Niveaux (design system v1.2, CONTRIBUTING regles 3 et 4) :
   - critical : depassement d'un seuil de risque critique (seul usage du rouge) ;
   - warning  : seuil d'avertissement depasse ;
-  - stale    : donnees perimees (la collecte ne suit plus), jamais declenche
-               par l'absence de variation du prix.
+  - stale    : donnees perimees (la collecte ne suit plus) ou absentes,
+               jamais declenche par l'absence de variation du prix.
 
 Seuils fixes dans le code pour l'instant. Quand ils deviendront reglables :
 durcir est immediat, assouplir attend 24 h (CONTRIBUTING, regle 6).
@@ -93,6 +93,14 @@ def _graded(
             symbol, "warning", code, f"{label} {value:.0%} >= {warning:.0%}", value, warning
         )
     return None
+
+
+def no_data(symbol: str, timeframe: str) -> Alert:
+    """Actif suivi sans aucune bougie : collecte en echec ou symbole mal saisi.
+    value et threshold valent 0 (bougies disponibles, aucun seuil)."""
+    return Alert(
+        symbol, "stale", "no_data", f"Aucune donnee {timeframe} collectee pour {symbol}", 0.0, 0.0
+    )
 
 
 def late_candles(last: datetime, step: timedelta, now: datetime) -> float:

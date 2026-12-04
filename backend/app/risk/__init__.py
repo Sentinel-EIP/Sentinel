@@ -1,1 +1,1 @@
-"""Risk-governor : garde-fous de risque (drawdown, exposition, suspension, mode cash)."""
+"""Risque : indicateurs (volatilite realisee, drawdowns) et alertes de seuil."""

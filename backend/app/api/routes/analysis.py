@@ -4,8 +4,8 @@ Les sorties ne portent aucune direction de prix ni signal achat / vente
 (docs/ECARTS.md, E10) : amplitude, confiance, fiabilite mesuree, explication.
 """
 
-from datetime import datetime
-from typing import Any, Literal
+from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field
@@ -14,8 +14,10 @@ from sqlmodel import col, select
 from app.api.deps import CurrentUser, SessionDep
 from app.core.logging import log
 from app.models import AiResult
+from app.models.base import as_utc
+from app.risk.alerts import DEFAULT_THRESHOLDS, late_candles
 from app.services import audit, ml_client
-from app.services.market import TIMEFRAMES, read_candles
+from app.services.market import TIMEFRAMES, Symbol, Timeframe, read_candles
 
 router = APIRouter(prefix="/analysis", tags=["analysis"])
 
@@ -24,8 +26,8 @@ MIN_CANDLES = 31
 
 
 class VolatilityRequest(BaseModel):
-    symbol: str = Field(pattern=r"^[A-Z0-9]{2,20}$", examples=["BTCEUR"])
-    timeframe: Literal["1h", "4h", "1d"] = "1h"
+    symbol: Symbol
+    timeframe: Timeframe = "1h"
     horizon_hours: int = Field(default=4, ge=1, le=168)
     confidence: float = Field(default=0.8, ge=0.5, le=0.99)
 
@@ -44,7 +46,13 @@ class AiResultOut(BaseModel):
 
 @router.post("/volatility", response_model=AiResultOut, status_code=status.HTTP_201_CREATED)
 def run_volatility(body: VolatilityRequest, user: CurrentUser, session: SessionDep) -> AiResult:
-    """Cone de volatilite sur les dernieres bougies stockees, enregistre."""
+    """Cone de volatilite sur les dernieres bougies stockees, enregistre.
+
+    404 sans aucune bougie ; 409 si l'historique est trop court, ou perime (la
+    collecte ne suit plus, meme regle que l'alerte data_stale) : le cone serait
+    presente comme la fourchette des prochaines heures alors qu'il part d'un
+    vieux prix.
+    """
     candles = read_candles(session, body.symbol, body.timeframe, HISTORY)
     if not candles:
         raise HTTPException(
@@ -55,13 +63,27 @@ def run_volatility(body: VolatilityRequest, user: CurrentUser, session: SessionD
             status.HTTP_409_CONFLICT,
             f"Historique insuffisant : {len(candles)} bougies, {MIN_CANDLES} minimum",
         )
-    interval_hours = TIMEFRAMES[body.timeframe].total_seconds() / 3600
+    step = TIMEFRAMES[body.timeframe]
+    as_of = as_utc(candles[-1].ts)
+    late = late_candles(as_of, step, datetime.now(UTC))
+    if late > DEFAULT_THRESHOLDS.stale_after_candles:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Donnees perimees : derniere bougie {body.timeframe} du"
+            f" {as_of:%Y-%m-%d %H:%M} UTC, {late:.0f} bougies de retard",
+        )
+    closes = [c.close for c in candles]
+    user_id = user.id
+    # Rend la connexion au pool avant l'appel ML (jusqu'a 10 s) : un service ML
+    # lent ne doit pas epuiser les connexions des autres routes. La session en
+    # reprend une pour l'enregistrement.
+    session.close()
     try:
         cone = ml_client.volatility_cone(
             body.symbol,
-            [c.close for c in candles],
+            closes,
             body.horizon_hours,
-            interval_hours,
+            step.total_seconds() / 3600,
             body.confidence,
         )
     except ml_client.MLUnavailableError as exc:
@@ -93,12 +115,12 @@ def run_volatility(body: VolatilityRequest, user: CurrentUser, session: SessionD
                 "note",
             )
         }
-        | {"timeframe": body.timeframe, "as_of": candles[-1].ts.isoformat()},
-        requested_by=user.id,
+        | {"timeframe": body.timeframe, "as_of": as_of.isoformat()},
+        requested_by=user_id,
     )
     session.add(result)
     audit.record(
-        session, "volatility_analysis", user.id, symbol=body.symbol, timeframe=body.timeframe
+        session, "volatility_analysis", user_id, symbol=body.symbol, timeframe=body.timeframe
     )
     session.commit()
     session.refresh(result)
@@ -109,7 +131,7 @@ def run_volatility(body: VolatilityRequest, user: CurrentUser, session: SessionD
 def results(
     user: CurrentUser,
     session: SessionDep,
-    symbol: str | None = Query(None, pattern=r"^[A-Z0-9]{2,20}$"),
+    symbol: Symbol | None = None,
     kind: str | None = Query(None, max_length=32),
     limit: int = Query(20, ge=1, le=200),
 ) -> list[AiResult]:

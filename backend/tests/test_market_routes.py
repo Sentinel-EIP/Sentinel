@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
-from sqlmodel import Session, select
+from sqlmodel import Session
 
 from app.models import Asset, Candle
 from app.services.market import upsert_candles
@@ -31,8 +31,12 @@ def seed(engine: Engine, symbol: str = "BTCEUR", n: int = 30) -> None:
 
 
 def test_symboles(client: TestClient, engine: Engine, auth_headers: dict[str, str]) -> None:
+    add_asset(engine)
+    add_asset(engine, "ETHEUR")
+    add_asset(engine, "XRPEUR", is_active=False)
     seed(engine)
     seed(engine, "ETHEUR", 5)
+    seed(engine, "XRPEUR", 5)  # desactive : ses bougies restent, il n'est plus liste
     body = client.get("/market/symbols", headers=auth_headers).json()
     assert [(s["symbol"], s["count"]) for s in body] == [("BTCEUR", 30), ("ETHEUR", 5)]
     assert body[0]["last"].startswith("2026-10-02T05:00:00")
@@ -43,6 +47,7 @@ def test_symboles(client: TestClient, engine: Engine, auth_headers: dict[str, st
 def test_historique_incomplet(
     client: TestClient, engine: Engine, auth_headers: dict[str, str]
 ) -> None:
+    add_asset(engine)
     seed(engine)
     with Session(engine) as s:
         for hour in (3, 4, 10):
@@ -55,6 +60,7 @@ def test_historique_incomplet(
 def test_historique_a_jour(
     client: TestClient, engine: Engine, auth_headers: dict[str, str]
 ) -> None:
+    add_asset(engine)
     now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     with Session(engine) as s:
         upsert_candles(
@@ -103,7 +109,12 @@ def test_symbole_inconnu(client: TestClient, engine: Engine, auth_headers: dict[
 
 
 def test_parametres_invalides(client: TestClient, auth_headers: dict[str, str]) -> None:
-    for query in ["symbol=btc;drop", "symbol=BTCEUR&timeframe=3h", "symbol=BTCEUR&limit=5000"]:
+    for query in [
+        "symbol=btc;drop",
+        "symbol=BTCEUR&timeframe=3h",
+        "symbol=BTCEUR&timeframe=1m",  # jamais collecte : refuse comme une unite inconnue
+        "symbol=BTCEUR&limit=5000",
+    ]:
         assert client.get(f"/market/candles?{query}", headers=auth_headers).status_code == 422
 
 
@@ -112,21 +123,18 @@ def test_authentification_requise(client: TestClient) -> None:
     assert client.get("/market/candles?symbol=BTCEUR").status_code == 401
 
 
-def add_asset(engine: Engine, symbol: str = "BTCEUR") -> None:
+def add_asset(engine: Engine, symbol: str = "BTCEUR", is_active: bool = True) -> None:
     with Session(engine) as s:
-        s.add(Asset(symbol=symbol, base=symbol[:3], quote="EUR", name="Bitcoin"))
+        s.add(
+            Asset(symbol=symbol, base=symbol[:3], quote="EUR", name="Bitcoin", is_active=is_active)
+        )
         s.commit()
 
 
 def test_liste_des_actifs(client: TestClient, engine: Engine, auth_headers: dict[str, str]) -> None:
     add_asset(engine, "SOLEUR")
     add_asset(engine)
-    add_asset(engine, "XRPEUR")
-    with Session(engine) as s:
-        xrp = s.exec(select(Asset).where(Asset.symbol == "XRPEUR")).one()
-        xrp.is_active = False
-        s.add(xrp)
-        s.commit()
+    add_asset(engine, "XRPEUR", is_active=False)
     seed(engine)
     body = client.get("/market/assets", headers=auth_headers).json()
     # Actifs suivis seulement, par symbole ; SOLEUR n'a encore aucune bougie.

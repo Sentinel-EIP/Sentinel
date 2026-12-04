@@ -9,19 +9,28 @@ recollecte aussi les trous au milieu de l'historique (MAX_GAPS au plus).
 import time
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import httpx
+from pydantic import Field, StringConstraints
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlmodel import Session, col, func, select
 
 from app.core.logging import log
 from app.models import Asset, Candle
+from app.models.base import as_utc
 
 SOURCE = "binance"
+
+# Symbole d'un actif (ex. BTCEUR) : seul format accepte par les routes, en
+# parametre de requete, de chemin ou dans un corps JSON.
+Symbol = Annotated[str, StringConstraints(pattern=r"^[A-Z0-9]{2,20}$"), Field(examples=["BTCEUR"])]
+# Unites de temps connues : les seules que les routes acceptent et que la
+# collecte peut suivre (MARKET_TIMEFRAMES est verifie au demarrage). 4h n'est pas
+# collecte par defaut : l'ajouter a MARKET_TIMEFRAMES suffit. Une unite ajoutee a
+# TIMEFRAMES l'est aussi a Timeframe (verifie par les tests).
+Timeframe = Literal["1h", "4h", "1d"]
 TIMEFRAMES: dict[str, timedelta] = {
-    "1m": timedelta(minutes=1),
-    "15m": timedelta(minutes=15),
     "1h": timedelta(hours=1),
     "4h": timedelta(hours=4),
     "1d": timedelta(days=1),
@@ -37,16 +46,6 @@ MAX_TRIES = 3
 RETRY_DELAY = 1.0  # secondes
 MAX_RETRY_AFTER = 30.0  # plafond du Retry-After de Binance
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
-
-# Controle qualite : variation maximale du cloture d'une bougie a la suivante.
-# Au-dela, le prix est juge aberrant (aucune paire suivie n'a varie de 50 % en
-# une bougie ; un tel ecart est une erreur de source).
-MAX_JUMP = 0.5
-
-
-def as_utc(ts: datetime) -> datetime:
-    """SQLite rend des dates naives : elles sont en UTC."""
-    return ts if ts.tzinfo else ts.replace(tzinfo=UTC)
 
 
 def to_ms(ts: datetime) -> int:
@@ -86,8 +85,11 @@ def parse_klines(
     ]
 
 
-def check_candle(candle: Candle, previous_close: float | None) -> str | None:
-    """Raison du rejet d'une bougie, ou None si elle est valide."""
+def check_candle(candle: Candle) -> str | None:
+    """Raison du rejet d'une bougie incoherente, ou None si elle est valide.
+
+    Aucun rejet sur l'ecart de prix avec la bougie precedente : un vrai krach
+    doit rester visible dans un outil de risque."""
     c = candle
     if min(c.open, c.high, c.low, c.close) <= 0:
         return "prix_negatif_ou_nul"
@@ -97,8 +99,6 @@ def check_candle(candle: Candle, previous_close: float | None) -> str | None:
         return "high_inferieur_a_low"
     if not (c.low <= c.open <= c.high and c.low <= c.close <= c.high):
         return "ouverture_ou_cloture_hors_bornes"
-    if previous_close is not None and abs(c.close / previous_close - 1) > MAX_JUMP:
-        return "prix_aberrant"
     return None
 
 
@@ -110,8 +110,7 @@ def clean_candles(candles: Sequence[Candle]) -> list[Candle]:
     """
     kept: list[Candle] = []
     for candle in candles:
-        previous = kept[-1].close if kept else None
-        reason = check_candle(candle, previous)
+        reason = check_candle(candle)
         if reason is None:
             kept.append(candle)
         else:
