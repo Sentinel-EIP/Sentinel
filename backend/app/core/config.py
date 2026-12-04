@@ -53,6 +53,14 @@ class Settings(BaseSettings):
     MARKET_TIMEFRAMES: str = "1h,1d"
     MARKET_BACKFILL_DAYS: int = 90  # historique charge au premier passage
 
+    # Prix en direct (service feed, app/feed). Fournisseur du flux : une cle de
+    # app.feed.providers.PROVIDERS, egale a la colonne `source` des actifs qu'il
+    # diffuse. Changer de source : ecrire un module, puis changer cette variable.
+    FEED_PROVIDER: str = "binance"
+    # Flux temps reel de Binance reserve aux donnees de marche (pendant de
+    # data-api.binance.vision pour l'historique).
+    BINANCE_STREAM_URL: str = "wss://data-stream.binance.vision"
+
     @property
     def cookie_secure(self) -> bool:
         """Cookie de session en HTTPS seulement, sauf en local (http://localhost)."""

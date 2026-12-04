@@ -62,9 +62,10 @@ venir de l'application (`APP_URL` ou `API_CORS_ORIGINS`).
 | `POST /analysis/volatility`   | cone de volatilite (service ML), enregistre       |
 | `GET /analysis/results`       | historique des resultats IA de l'utilisateur      |
 | `GET /risk/summary`, `/alerts` | volatilite, drawdowns, alertes de seuil          |
+| `WS /ws/prices`               | prix en direct des actifs suivis (protocole : `backend/app/api/routes/live.py`) |
 
 Services : `api`, `worker` (collecte, jobs), `scheduler` (planification),
-`ml` (modeles), `db` (PostgreSQL + TimescaleDB), `backup` (sauvegarde nocturne
+`feed` (prix en direct, une connexion au flux Binance), `ml` (modeles), `db` (PostgreSQL + TimescaleDB), `backup` (sauvegarde nocturne
 de la base, voir `docs/SAUVEGARDE-BASE.md`), `redis`, `frontend`, `proxy`.
 
 ## Stack

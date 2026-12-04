@@ -80,6 +80,11 @@ jobs:
             echo "$path -> $code"
             test "$code" = 200
           done
+          # Prix en direct : WebSocket via le proxy, avec le cookie de session.
+          # Le jeton est lu dans le fichier de cookies (ligne #HttpOnly_...).
+          token=$(awk '$6 == "sentinel_session" {print $7}' "$jar")
+          test -n "$token"
+          docker compose exec -T -e TOKEN="$token" api python - < scripts/ci/smoke_live.py
           curl -fsS -b "$jar" -c "$jar" -X POST $api/auth/logout
           test "$(curl -s -o /dev/null -w '%{http_code}' -b "$jar" $api/users/me)" = 401
       - name: Metriques exposees en interne, jamais publiees par le proxy

@@ -31,7 +31,7 @@ target "_commun" {
 target "backend" {
   inherits   = ["_commun"]
   dockerfile = "infra/docker/Dockerfile.backend"
-  tags       = noms(["sentinel-api", "sentinel-worker", "sentinel-scheduler"], "sentinel-backend")
+  tags       = noms(["sentinel-api", "sentinel-worker", "sentinel-scheduler", "sentinel-feed"], "sentinel-backend")
   cache-from = ["type=gha,scope=backend"]
   cache-to   = ["type=gha,mode=max,scope=backend"]
 }

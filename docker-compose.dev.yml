@@ -40,6 +40,15 @@ services:
     volumes:
       - ./backend:/app:z
 
+  feed:
+    build:
+      target: dev
+    # SIGTERM : arret propre (l'etat du flux est efface de Redis aussitot).
+    command: ["watchmedo", "auto-restart", "--directory=/app", "--pattern=*.py",
+              "--recursive", "--signal", "SIGTERM", "--", "python", "-m", "app.feed"]
+    volumes:
+      - ./backend:/app:z
+
   scheduler:
     build:
       target: dev
