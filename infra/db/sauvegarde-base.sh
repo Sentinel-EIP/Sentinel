@@ -3,6 +3,10 @@
 # BACKUP_HOUR, avec le role APPLICATIF (le superutilisateur reste dans db).
 # Garde 7 sauvegardes quotidiennes et 4 hebdomadaires (celle du dimanche).
 # Connexion par les variables libpq : PGHOST, PGUSER, PGPASSWORD, PGDATABASE.
+# BACKUP_HOUR : heure de 0 a 23 (3 ou 03) ; toute autre valeur arrete le
+# service au demarrage. BACKUP_PING_URL (facultatif) : adresse appelee apres
+# chaque sauvegarde reussie (moniteur push : healthchecks.io, Uptime Kuma...) ;
+# son silence signale une sauvegarde manquee. Vide : aucun appel.
 #
 #   sauvegarde-base.sh            boucle nocturne (service backup)
 #   sauvegarde-base.sh maintenant une sauvegarde tout de suite
@@ -26,6 +30,10 @@ sauvegarder() {
   find "$DIR/quotidien" -name '*.dump' -mtime +6 -delete
   find "$DIR/hebdomadaire" -name '*.dump' -mtime +27 -delete
   echo "sauvegarde.ok $f $(du -h "$f" | cut -f1)"
+  if [ -n "${BACKUP_PING_URL:-}" ]; then
+    # wget de busybox. Un ping rate ne fait pas echouer la sauvegarde.
+    wget -q -T 10 -O /dev/null "$BACKUP_PING_URL" || echo "sauvegarde.ping_echec" >&2
+  fi
 }
 
 if [ "${1:-}" = maintenant ]; then
@@ -33,10 +41,18 @@ if [ "${1:-}" = maintenant ]; then
   exit
 fi
 
+# Valeur refusee bruyamment (le conteneur redemarre en boucle, visible) plutot
+# qu'une heure qui ne correspondrait jamais : aucune sauvegarde, sans erreur.
+case "$HEURE" in
+  [0-9]|[01][0-9]|2[0-3]) ;;
+  *) echo "sauvegarde.config BACKUP_HOUR invalide ($HEURE) : heure de 0 a 23" >&2; exit 1 ;;
+esac
+
 echo "sauvegarde.planifiee chaque jour a ${HEURE}h ($(date +%Z))"
 fait=""
 while :; do
-  if [ "$(date +%H)" = "$HEURE" ] && [ "$(date +%F)" != "$fait" ]; then
+  # Comparaison en nombre : 03 et 3 designent la meme heure.
+  if [ "$(date +%H)" -eq "$HEURE" ] && [ "$(date +%F)" != "$fait" ]; then
     sauvegarder || true
     fait=$(date +%F)
   fi
