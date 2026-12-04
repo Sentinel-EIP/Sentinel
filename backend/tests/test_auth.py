@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlmodel import Session, select
@@ -11,7 +12,7 @@ from sqlmodel import Session, select
 from app import cli
 from app.api.deps import SESSION_COOKIE
 from app.core import security
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.models import AuditLog, Invitation, PasswordReset, User, UserSession
 from app.services import accounts, email
 from tests.conftest import PASSWORD, invite, register
@@ -83,6 +84,22 @@ def test_compte_deja_existant(client: TestClient, engine: Engine) -> None:
     assert r.status_code == 409
 
 
+def test_double_envoi_de_l_inscription(
+    client: TestClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Deux requetes simultanees passent toutes deux la verification : la seconde
+    # bute sur l'unicite de l'email au flush. Simule en sautant la verification.
+    register(client, engine, ALICE)
+    token = invite(engine, ALICE)
+    monkeypatch.setattr(accounts, "find_user", lambda *_: None)
+    r = client.post("/auth/register", json={"token": token, "password": PASSWORD})
+    assert r.status_code == 409
+    assert r.json()["error"]["message"] == "Un compte existe deja pour cet email"
+    with Session(engine) as s:
+        assert len(s.exec(select(User)).all()) == 1
+        assert [i.used_at is None for i in s.exec(select(Invitation))] == [False, True]
+
+
 def test_mot_de_passe_trop_court(client: TestClient, engine: Engine) -> None:
     token = invite(engine, ALICE)
     assert (
@@ -125,6 +142,43 @@ def test_connexion_refusee_meme_message(client: TestClient, engine: Engine, emai
     assert r.status_code == 401
     assert r.json()["error"]["message"] == "Identifiants invalides"
     assert "login_failed" in actions(engine)
+
+
+@pytest.mark.parametrize(
+    ("email_", "password"), [(ALICE, "court"), ("a@b", PASSWORD), ("alice", "x")]
+)
+def test_connexion_hors_regles_d_inscription(
+    client: TestClient, engine: Engine, email_: str, password: str
+) -> None:
+    # Seules les longueurs maximales sont verifiees : 401, pas 422.
+    register(client, engine, ALICE)
+    r = login(client, email_, password)
+    assert r.status_code == 401
+    assert r.json()["error"]["message"] == "Identifiants invalides"
+
+
+def test_connexion_trop_longue(client: TestClient) -> None:
+    assert login(client, password="x" * 129).status_code == 422
+    assert login(client, "a" * 250 + "@example.com").status_code == 422
+    assert login(client, "", PASSWORD).status_code == 422
+
+
+def test_hash_ancien_profil_accepte_puis_refait(client: TestClient, engine: Engine) -> None:
+    # Hash fait avec les reglages par defaut d'argon2-cffi (64 Mio, 4 fils),
+    # ceux d'avant le profil OWASP : toujours valide, refait a la connexion.
+    register(client, engine, ALICE)
+    with Session(engine) as s:
+        user = s.exec(select(User)).one()
+        user.password_hash = PasswordHasher().hash(PASSWORD)
+        s.add(user)
+        s.commit()
+    assert security.needs_rehash(PasswordHasher().hash(PASSWORD))
+    assert login(client).status_code == 200
+    with Session(engine) as s:
+        new_hash = s.exec(select(User)).one().password_hash
+    assert "m=19456,t=2,p=1" in new_hash
+    assert not security.needs_rehash(new_hash)
+    assert login(client).status_code == 200
 
 
 def test_compte_desactive(client: TestClient, engine: Engine) -> None:
@@ -195,6 +249,15 @@ def test_cookie_secure_hors_local(
     token = invite(engine, ALICE)
     r = client.post("/auth/register", json={"token": token, "password": PASSWORD})
     assert "secure" in r.headers["set-cookie"].lower()
+
+
+def test_nom_du_cookie() -> None:
+    # Prefixe __Host- hors local : un sous-domaine voisin ne peut pas poser ce
+    # cookie. En local (http), nom simple : le smoke test de la CI le lit.
+    assert Settings(ENVIRONMENT="production").session_cookie == "__Host-sentinel_session"
+    assert Settings(ENVIRONMENT="staging").session_cookie == "__Host-sentinel_session"
+    assert Settings(ENVIRONMENT="local").session_cookie == "sentinel_session"
+    assert get_settings().session_cookie == SESSION_COOKIE
 
 
 # ---------------------------------------------------------------- origine (CSRF)
@@ -275,9 +338,84 @@ def test_lien_de_reinitialisation_expire(
     assert r.status_code == 404
 
 
+def test_mot_de_passe_oublie_limite_par_compte(
+    client: TestClient, engine: Engine, mails: list[tuple[str, str, str]]
+) -> None:
+    register(client, engine, ALICE)
+    responses = [
+        client.post("/auth/password/forgot", json={"email": ALICE})
+        for _ in range(accounts.RESET_MAX_PER_HOUR + 2)
+    ]
+    # Meme reponse, mais pas plus de RESET_MAX_PER_HOUR emails dans l'heure.
+    assert {r.status_code for r in responses} == {202}
+    assert len({r.text for r in responses}) == 1
+    assert len(mails) == accounts.RESET_MAX_PER_HOUR
+
+    # Une heure plus tard, un nouveau lien part.
+    with Session(engine) as s:
+        for reset in s.exec(select(PasswordReset)):
+            reset.created_at = datetime.now(UTC) - timedelta(hours=1, minutes=1)
+            s.add(reset)
+        s.commit()
+    client.post("/auth/password/forgot", json={"email": ALICE})
+    assert len(mails) == accounts.RESET_MAX_PER_HOUR + 1
+
+
+def test_reinitialisation_invalide_les_autres_liens(
+    client: TestClient, engine: Engine, mails: list[tuple[str, str, str]]
+) -> None:
+    register(client, engine, ALICE)
+    client.post("/auth/password/forgot", json={"email": ALICE})
+    client.post("/auth/password/forgot", json={"email": ALICE})
+    old, new = (reset_token(m[2]) for m in mails)
+    body = {"token": new, "password": "nouveau-mot-de-passe"}
+    assert client.post("/auth/password/reset", json=body).status_code == 204
+    # L'ancien lien, reste dans la boite mail, ne sert plus.
+    body = {"token": old, "password": "encore-un-autre"}
+    assert client.post("/auth/password/reset", json=body).status_code == 404
+
+
 def test_lien_dans_le_fragment(client: TestClient, engine: Engine) -> None:
     # Le jeton suit un #, jamais envoye au serveur : absent des journaux HTTP.
     assert accounts.link("inscription", "abc") == f"{get_settings().APP_URL}/inscription#abc"
+
+
+# ---------------------------------------------------------------- changement
+def test_changer_de_mot_de_passe(
+    client: TestClient, engine: Engine, mails: list[tuple[str, str, str]]
+) -> None:
+    register(client, engine, ALICE)
+    other = TestClient(client.app)  # poste partage, reste connecte
+    assert login(other).status_code == 200
+    client.post("/auth/password/forgot", json={"email": ALICE})
+    pending = reset_token(mails[0][2])
+    url = "/users/me/password"
+
+    wrong = client.post(url, json={"current_password": "pas-le-bon", "new_password": "x" * 12})
+    assert wrong.status_code == 400
+    assert wrong.json()["error"]["message"] == "Mot de passe actuel incorrect"
+    short = client.post(url, json={"current_password": PASSWORD, "new_password": "court"})
+    assert short.status_code == 422
+    assert other.get("/users/me").status_code == 200
+
+    r = client.post(
+        url, json={"current_password": PASSWORD, "new_password": "nouveau-mot-de-passe"}
+    )
+    assert r.status_code == 204
+    # Cette session reste ouverte, les autres sont fermees.
+    assert client.get("/users/me").status_code == 200
+    assert other.get("/users/me").status_code == 401
+    assert login(other).status_code == 401
+    assert login(other, password="nouveau-mot-de-passe").status_code == 200
+    # Un lien de reinitialisation en attente ne sert plus.
+    body = {"token": pending, "password": "encore-un-autre"}
+    assert client.post("/auth/password/reset", json=body).status_code == 404
+    assert {"password_change_failed", "password_changed"} <= set(actions(engine))
+
+
+def test_changer_de_mot_de_passe_sans_session(client: TestClient) -> None:
+    body = {"current_password": PASSWORD, "new_password": "nouveau-mot-de-passe"}
+    assert client.post("/users/me/password", json=body).status_code == 401
 
 
 # ---------------------------------------------------------------- emails
@@ -345,6 +483,77 @@ def test_cli_compte_existant(
         cli.main(["inviter", ALICE])
 
 
+def test_cli_desactiver_et_reactiver(
+    client: TestClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    register(client, engine, ALICE)
+    monkeypatch.setattr(cli, "engine", engine)
+    cli.main(["desactiver", "Alice@Example.com"])
+    assert "Compte alice@example.com desactive" in capsys.readouterr().out
+    assert client.get("/users/me").status_code == 401
+    assert login(client).status_code == 401
+    with Session(engine) as s:
+        assert s.exec(select(UserSession)).all() == []
+
+    cli.main(["reactiver", ALICE])
+    assert "reactive" in capsys.readouterr().out
+    assert login(client).status_code == 200
+    with Session(engine) as s:
+        logs = s.exec(select(AuditLog).where(AuditLog.action.startswith("user_"))).all()  # type: ignore[attr-defined]
+    assert [(a.action, a.user_id, a.detail["cli"]) for a in logs] == [
+        ("user_deactivated", None, True),
+        ("user_reactivated", None, True),
+    ]
+    with pytest.raises(SystemExit, match="Aucun compte"):
+        cli.main(["desactiver", "inconnu@example.com"])
+
+
+# ---------------------------------------------------------------- purge
+def test_purge_des_sessions_et_liens_expires(
+    client: TestClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import worker
+    from app.db import session as db_session
+
+    register(client, engine, ALICE)  # une session valide
+    now = datetime.now(UTC)
+    with Session(engine) as s:
+        user_id = s.exec(select(User)).one().id
+        assert user_id is not None
+        s.add(UserSession(token_hash="a" * 64, user_id=user_id, expires_at=now - timedelta(1)))
+        for name, expires, used in [
+            ("expire", now - timedelta(minutes=1), None),
+            ("utilise", now + timedelta(minutes=30), now),
+            ("valide", now + timedelta(minutes=30), None),
+        ]:
+            s.add(
+                PasswordReset(
+                    token_hash=name.ljust(64, "0"),
+                    user_id=user_id,
+                    expires_at=expires,
+                    used_at=used,
+                )
+            )
+        s.add(AuditLog(user_id=user_id, action="login", created_at=now - timedelta(days=400)))
+        s.commit()
+
+    monkeypatch.setattr(db_session, "engine", engine)
+    assert worker.purge_expired.run() == {"sessions": 1, "password_resets": 2}
+    with Session(engine) as s:
+        assert len(s.exec(select(UserSession)).all()) == 1
+        assert [r.token_hash[:6] for r in s.exec(select(PasswordReset))] == ["valide"]
+        # Journal d'actions jamais purge (duree a fixer par l'equipe).
+        assert len(s.exec(select(AuditLog)).all()) == 2
+    assert client.get("/users/me").status_code == 200
+
+
+def test_purge_planifiee_chaque_jour() -> None:
+    from app import worker
+
+    schedule = worker.celery_app.conf.beat_schedule["purge-expired"]
+    assert schedule["task"] == "sentinel.purge_expired"
+
+
 # ---------------------------------------------------------------- securite
 def test_cle_trop_courte_refusee(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(get_settings(), "API_SECRET_KEY", "court")
@@ -358,3 +567,5 @@ def test_hash_et_verification() -> None:
     assert not security.verify_password("autre", h)
     assert not security.verify_password("compte-inexistant", None)
     assert not security.verify_password("x", "pas-un-hash")
+    assert not security.needs_rehash(h)
+    assert not security.needs_rehash("pas-un-hash")

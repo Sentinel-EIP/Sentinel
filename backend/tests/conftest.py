@@ -4,10 +4,11 @@ compression) est verifie par le smoke test de la CI (migrations + alembic check)
 
 import os
 from collections.abc import Generator
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine
+from sqlalchemy import Engine, event
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
 
@@ -21,6 +22,13 @@ def engine() -> Generator[Engine, None, None]:
     eng = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
+
+    # Cles etrangeres appliquees comme dans PostgreSQL (CASCADE, SET NULL) :
+    # SQLite les ignore sans ce reglage.
+    @event.listens_for(eng, "connect")
+    def foreign_keys(connection: Any, _: Any) -> None:
+        connection.execute("PRAGMA foreign_keys=ON")
+
     SQLModel.metadata.create_all(eng)
     yield eng
     eng.dispose()

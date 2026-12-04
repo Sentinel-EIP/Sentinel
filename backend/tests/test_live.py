@@ -151,6 +151,20 @@ def test_session_terminee_en_cours_de_route(
     assert closed.value.code == live.CLOSE_UNAUTHORIZED
 
 
+def test_compte_desactive_en_cours_de_route(
+    client: TestClient, engine: Engine, alice: None, redis: object, fast: None
+) -> None:
+    admin = TestClient(client.app)
+    register(admin, engine, "admin@example.com", is_admin=True)
+    alice_id = client.get("/users/me").json()["id"]
+    with client.websocket_connect("/ws/prices", headers=APP_ORIGIN) as ws:
+        ws.receive_json()
+        assert admin.post(f"/admin/users/{alice_id}/deactivate").status_code == 204
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()
+    assert closed.value.code == live.CLOSE_UNAUTHORIZED
+
+
 def test_actif_retire_du_suivi(
     client: TestClient, alice: None, redis: object, fast: None, engine: Engine
 ) -> None:
