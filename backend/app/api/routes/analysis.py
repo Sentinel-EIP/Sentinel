@@ -98,7 +98,7 @@ def run_volatility(body: VolatilityRequest, user: CurrentUser, session: SessionD
     )
     session.add(result)
     audit.record(
-        session, "analysis.volatility", user.id, symbol=body.symbol, timeframe=body.timeframe
+        session, "volatility_analysis", user.id, symbol=body.symbol, timeframe=body.timeframe
     )
     session.commit()
     session.refresh(result)

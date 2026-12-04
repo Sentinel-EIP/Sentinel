@@ -9,23 +9,28 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Response, status
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import SESSION_COOKIE, SessionDep, SessionToken
 from app.core.config import get_settings
-from app.core.security import hash_password, verify_password
+from app.core.security import hash_password, needs_rehash, verify_password
 from app.models import User
 from app.services import accounts, audit, email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 Email = Field(max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", examples=["alice@example.com"])
+# Regle du mot de passe : a l'inscription et a chaque changement seulement.
 Password = Field(min_length=12, max_length=128)
 Token = Field(min_length=20, max_length=128)
 
 
 class LoginIn(BaseModel):
-    email: str = Email
-    password: str = Password
+    # Longueurs maximales seulement : une saisie qui ne suit pas les regles
+    # d'inscription (ou d'anciennes regles) recoit 401 "Identifiants invalides",
+    # pas une 422 incomprehensible.
+    email: str = Field(min_length=1, max_length=254)
+    password: str = Field(min_length=1, max_length=128)
 
 
 class RegisterIn(BaseModel):
@@ -62,6 +67,9 @@ class Message(BaseModel):
     message: str
 
 
+SENT = Message(message="Si un compte existe pour cet email, un lien vient d'etre envoye.")
+
+
 def _start_session(response: Response, session: SessionDep, user: User) -> None:
     settings = get_settings()
     response.set_cookie(
@@ -83,6 +91,10 @@ def login(body: LoginIn, response: Response, session: SessionDep) -> User:
         audit.record(session, "login_failed", user.id if user else None)
         session.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Identifiants invalides")
+    if needs_rehash(user.password_hash):
+        # Hash fait avec d'anciens reglages argon2 : refait avec les actuels.
+        user.password_hash = hash_password(body.password)
+        session.add(user)
     _start_session(response, session, user)
     audit.record(session, "login", user.id)
     session.commit()
@@ -122,7 +134,14 @@ def register(body: RegisterIn, response: Response, session: SessionDep) -> User:
     session.add(user)
     invitation.used_at = datetime.now(UTC)
     session.add(invitation)
-    session.flush()
+    try:
+        session.flush()
+    except IntegrityError:
+        # Double envoi du formulaire : l'autre requete vient de creer le compte.
+        session.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Un compte existe deja pour cet email"
+        ) from None
     audit.record(session, "register", user.id, invitation_id=invitation.id)
     _start_session(response, session, user)
     session.commit()
@@ -132,10 +151,14 @@ def register(body: RegisterIn, response: Response, session: SessionDep) -> User:
 
 @router.post("/password/forgot", status_code=status.HTTP_202_ACCEPTED, response_model=Message)
 def forgot_password(body: ForgotIn, background: BackgroundTasks, session: SessionDep) -> Message:
-    """Envoie un lien si le compte existe. Reponse identique dans tous les cas :
-    elle ne revele pas quels emails ont un compte."""
+    """Envoie un lien si le compte existe (au plus RESET_MAX_PER_HOUR par heure).
+    Reponse identique dans tous les cas : elle ne revele pas quels emails ont un
+    compte, ni si la limite est atteinte."""
     user = accounts.find_user(session, body.email)
     if user is not None and user.is_active:
+        assert user.id is not None
+        if accounts.reset_limit_reached(session, user.id):
+            return SENT
         _, token = accounts.create_password_reset(session, user)
         audit.record(session, "password_reset_requested", user.id)
         session.commit()
@@ -143,20 +166,21 @@ def forgot_password(body: ForgotIn, background: BackgroundTasks, session: Sessio
         background.add_task(
             email.password_reset, user.email, accounts.link("mot-de-passe", token), minutes
         )
-    return Message(message="Si un compte existe pour cet email, un lien vient d'etre envoye.")
+    return SENT
 
 
 @router.post("/password/reset", status_code=status.HTTP_204_NO_CONTENT)
 def reset_password(body: ResetIn, session: SessionDep) -> None:
-    """Nouveau mot de passe. Ferme toutes les sessions du compte."""
+    """Nouveau mot de passe. Ferme toutes les sessions du compte et rend
+    inutilisables ses autres liens de reinitialisation."""
     reset = accounts.valid_password_reset(session, body.token)
     user = session.get(User, reset.user_id) if reset else None
     if reset is None or user is None or not user.is_active:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Lien invalide ou expire")
     assert user.id is not None
     user.password_hash = hash_password(body.password)
-    reset.used_at = datetime.now(UTC)
-    session.add_all([user, reset])
+    session.add(user)
+    accounts.close_password_resets(session, user.id)
     accounts.close_all_sessions(session, user.id)
     audit.record(session, "password_reset", user.id)
     session.commit()

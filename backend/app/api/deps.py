@@ -6,11 +6,13 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import APIKeyCookie
 from sqlmodel import Session
 
+from app.core.config import get_settings
 from app.db.session import get_session
 from app.models import User
 from app.services.accounts import resolve_session
 
-SESSION_COOKIE = "sentinel_session"
+# Seul nom du cookie, lu ici et par /ws/prices, pose et efface par /auth.
+SESSION_COOKIE = get_settings().session_cookie
 
 SessionDep = Annotated[Session, Depends(get_session)]
 # Cookie httpOnly pose par /auth/login et /auth/register (decrit dans /docs).

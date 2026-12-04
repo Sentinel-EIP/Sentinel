@@ -17,7 +17,7 @@ from app.core.logging import log
 def send(to: str, subject: str, body: str) -> bool:
     settings = get_settings()
     if not settings.SMTP_HOST:
-        log.info("email.non_configure", subject=subject)
+        log.info("email.not_configured", subject=subject)
         return False
     message = EmailMessage()
     message["From"] = settings.SMTP_FROM
@@ -32,9 +32,9 @@ def send(to: str, subject: str, body: str) -> bool:
                 smtp.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
             smtp.send_message(message)
     except (OSError, smtplib.SMTPException) as exc:
-        log.warning("email.echec", subject=subject, error=type(exc).__name__)
+        log.warning("email.failed", subject=subject, error=type(exc).__name__)
         return False
-    log.info("email.envoye", subject=subject)
+    log.info("email.sent", subject=subject)
     return True
 
 

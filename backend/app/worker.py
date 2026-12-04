@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 from celery import Celery
+from celery.schedules import crontab
 from celery.signals import worker_ready
 
 from app.core.config import get_settings
@@ -28,6 +29,8 @@ celery_app.conf.update(
     beat_schedule={
         # Bougies 1h : un passage tous les quarts d'heure suffit a rester a jour.
         "collect-candles": {"task": "sentinel.collect_candles", "schedule": 15 * 60.0},
+        # Sessions et liens de reinitialisation expires : une fois par jour.
+        "purge-expired": {"task": "sentinel.purge_expired", "schedule": crontab(hour=3, minute=0)},
     },
 )
 
@@ -75,3 +78,19 @@ def collect_candles() -> dict[str, int]:
                     written[key] = -1
     log.info("market.collected", **written)
     return written
+
+
+@celery_app.task(name="sentinel.purge_expired")
+def purge_expired() -> dict[str, int]:
+    """Supprime les sessions et les liens de reinitialisation qui ne servent plus
+    (app.services.accounts.purge_expired). Le journal d'actions est garde."""
+    from sqlmodel import Session
+
+    from app.db.session import engine
+    from app.services import accounts
+
+    with Session(engine) as session:
+        deleted = accounts.purge_expired(session)
+        session.commit()
+    log.info("accounts.purged", **deleted)
+    return deleted

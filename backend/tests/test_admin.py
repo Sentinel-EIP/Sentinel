@@ -22,7 +22,7 @@ def test_inviter_et_s_inscrire(client: TestClient, admin_headers: dict[str, str]
     # Sans SMTP, l'email ne part pas : le lien est toujours renvoye.
     assert (body["email"], body["status"], body["email_sent"]) == (
         "bob@example.com",
-        "en_attente",
+        "pending",
         False,
     )
     assert "/inscription#" in body["link"]
@@ -34,7 +34,7 @@ def test_inviter_et_s_inscrire(client: TestClient, admin_headers: dict[str, str]
     )
 
     listed = {i["email"]: i for i in client.get("/admin/invitations").json()}
-    assert listed["bob@example.com"]["status"] == "utilisee"
+    assert listed["bob@example.com"]["status"] == "used"
     assert "link" not in listed["bob@example.com"]
 
 
@@ -46,7 +46,7 @@ def test_inviter_un_compte_existant(client: TestClient, admin_headers: dict[str,
 def test_revoquer(client: TestClient, admin_headers: dict[str, str]) -> None:
     created = client.post("/admin/invitations", json={"email": "bob@example.com"}).json()
     assert client.delete(f"/admin/invitations/{created['id']}").status_code == 204
-    assert client.get("/admin/invitations").json()[0]["status"] == "revoquee"
+    assert client.get("/admin/invitations").json()[0]["status"] == "revoked"
 
     token = created["link"].split("#")[1]
     r = client.post("/auth/register", json={"token": token, "password": PASSWORD})

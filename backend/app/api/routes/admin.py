@@ -2,9 +2,11 @@
 
 Une invitation renvoie toujours son lien, que l'email soit parti ou non : si
 l'envoi echoue (quota, panne, SMTP non configure), l'admin le transmet lui-meme.
+L'email part donc pendant la requete (et non en tache de fond, comme le mot de
+passe oublie) : la reponse dit s'il est parti (email_sent).
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel
@@ -28,7 +30,7 @@ class InvitationOut(BaseModel):
     id: int
     email: str
     is_admin: bool
-    status: str  # en_attente, utilisee, expiree, revoquee
+    status: str  # pending, used, expired, revoked
     created_at: datetime
     expires_at: datetime
 
@@ -44,6 +46,9 @@ class UserOut(BaseModel):
     is_admin: bool
     is_active: bool
     created_at: datetime
+    # Suivi de la beta (journal d'actions) : qui teste, qui a decroche.
+    last_login_at: datetime | None
+    analyses_7d: int
 
 
 class ResetLink(BaseModel):
@@ -92,8 +97,61 @@ def revoke(invitation_id: int, admin: CurrentAdmin, session: SessionDep) -> None
 
 
 @router.get("/users", response_model=list[UserOut])
-def users(_: CurrentAdmin, session: SessionDep) -> list[User]:
-    return list(session.exec(select(User).order_by(col(User.created_at))))
+def users(_: CurrentAdmin, session: SessionDep) -> list[UserOut]:
+    """Comptes, avec leur derniere connexion et leurs analyses des 7 derniers jours."""
+    logins = audit.last_logins(session)
+    analyses = audit.counts_since(
+        session, "volatility_analysis", datetime.now(UTC) - timedelta(days=7)
+    )
+    out = []
+    for user in session.exec(select(User).order_by(col(User.created_at))):
+        assert user.id is not None
+        out.append(
+            UserOut(
+                **user.model_dump(include={"id", "email", "is_admin", "is_active", "created_at"}),
+                last_login_at=logins.get(user.id),
+                analyses_7d=analyses.get(user.id, 0),
+            )
+        )
+    return out
+
+
+def _other_user(user_id: int, admin: User, session: SessionDep) -> User:
+    """Le compte vise, jamais celui de l'admin : il ne peut ni se desactiver ni
+    se supprimer lui-meme (il reste donc toujours au moins un admin actif)."""
+    user = session.get(User, user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Compte inconnu")
+    if user.id == admin.id:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Impossible sur son propre compte")
+    return user
+
+
+@router.post("/users/{user_id}/deactivate", status_code=status.HTTP_204_NO_CONTENT)
+def deactivate(user_id: int, admin: CurrentAdmin, session: SessionDep) -> None:
+    """Coupe l'acces tout de suite : sessions fermees, connexion refusee."""
+    user = _other_user(user_id, admin, session)
+    accounts.set_active(session, user, False)
+    audit.record(session, "user_deactivated", admin.id, target_user_id=user_id)
+    session.commit()
+
+
+@router.post("/users/{user_id}/reactivate", status_code=status.HTTP_204_NO_CONTENT)
+def reactivate(user_id: int, admin: CurrentAdmin, session: SessionDep) -> None:
+    user = _other_user(user_id, admin, session)
+    accounts.set_active(session, user, True)
+    audit.record(session, "user_reactivated", admin.id, target_user_id=user_id)
+    session.commit()
+
+
+@router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_user(user_id: int, admin: CurrentAdmin, session: SessionDep) -> None:
+    """Suppression definitive (demande d'effacement, testeur exclu), avec les
+    invitations de son email. Le journal garde l'action, sans l'email."""
+    user = _other_user(user_id, admin, session)
+    accounts.delete_user(session, user)
+    audit.record(session, "user_deleted", admin.id, target_user_id=user_id)
+    session.commit()
 
 
 @router.post("/users/{user_id}/password-reset", response_model=ResetLink)

@@ -2,12 +2,15 @@
 
 Chaque jeton est aleatoire (256 bits) et n'est stocke que sous forme
 d'empreinte HMAC. Les fonctions n'appellent pas commit : l'appelant valide la
-transaction, comme pour le journal d'actions.
+transaction, comme pour le journal d'actions. Seule exception, resolve_session
+valide elle-meme la prolongation ou la suppression de la session : elle tourne
+dans la dependance get_current_user, avant que la route n'ecrive quoi que ce soit.
 """
 
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 
-from sqlalchemy import delete
+from sqlalchemy import CursorResult, delete, func, update
 from sqlmodel import Session, col, select
 
 from app.core.config import get_settings
@@ -17,6 +20,10 @@ from app.models import Invitation, PasswordReset, User, UserSession
 # Une session active n'est prolongee qu'une fois par heure : pas une ecriture
 # en base a chaque requete.
 SESSION_TOUCH = timedelta(hours=1)
+# Mot de passe oublie : au plus 3 liens par heure et par compte. Au-dela, rien
+# ne part (meme reponse) : personne ne peut inonder une boite mail ni epuiser
+# le quota du fournisseur SMTP avec l'email d'un testeur.
+RESET_MAX_PER_HOUR = 3
 
 
 def _now() -> datetime:
@@ -59,13 +66,14 @@ def create_invitation(
 
 
 def invitation_status(invitation: Invitation) -> str:
+    """pending, used, revoked ou expired."""
     if invitation.used_at is not None:
-        return "utilisee"
+        return "used"
     if invitation.revoked_at is not None:
-        return "revoquee"
+        return "revoked"
     if _utc(invitation.expires_at) <= _now():
-        return "expiree"
-    return "en_attente"
+        return "expired"
+    return "pending"
 
 
 def valid_invitation(session: Session, token: str) -> Invitation | None:
@@ -73,7 +81,7 @@ def valid_invitation(session: Session, token: str) -> Invitation | None:
     invitation = session.exec(
         select(Invitation).where(Invitation.token_hash == token_hash(token))
     ).first()
-    if invitation is None or invitation_status(invitation) != "en_attente":
+    if invitation is None or invitation_status(invitation) != "pending":
         return None
     return invitation
 
@@ -125,8 +133,49 @@ def close_session(session: Session, token: str) -> None:
         session.delete(user_session)
 
 
-def close_all_sessions(session: Session, user_id: int) -> None:
-    session.execute(delete(UserSession).where(col(UserSession.user_id) == user_id))
+def close_all_sessions(session: Session, user_id: int, keep: str | None = None) -> None:
+    """Ferme les sessions du compte, sauf celle du jeton `keep` s'il est donne."""
+    query = delete(UserSession).where(col(UserSession.user_id) == user_id)
+    if keep is not None:
+        query = query.where(col(UserSession.token_hash) != token_hash(keep))
+    session.execute(query)
+
+
+# ---------------------------------------------------------------- comptes
+def set_active(session: Session, user: User, active: bool) -> None:
+    """Active ou desactive un compte. Desactive : ses sessions sont fermees, et
+    resolve_session comme la connexion le refusent (flux /ws/prices compris,
+    coupe a son controle suivant de la session)."""
+    assert user.id is not None
+    user.is_active = active
+    session.add(user)
+    if not active:
+        close_all_sessions(session, user.id)
+
+
+def delete_user(session: Session, user: User) -> None:
+    """Supprime le compte et les invitations de son email. La base fait le
+    reste : sessions et liens supprimes (CASCADE), journal d'actions et
+    resultats d'analyse detaches du compte (SET NULL)."""
+    session.execute(delete(Invitation).where(col(Invitation.email) == user.email))
+    session.delete(user)
+
+
+def purge_expired(session: Session) -> dict[str, int]:
+    """Supprime les sessions expirees et les liens de reinitialisation expires
+    ou deja utilises. Le journal d'actions et les invitations sont gardes."""
+    now = _now()
+    sessions = session.execute(delete(UserSession).where(col(UserSession.expires_at) <= now))
+    resets = session.execute(
+        delete(PasswordReset).where(
+            (col(PasswordReset.expires_at) <= now) | col(PasswordReset.used_at).is_not(None)
+        )
+    )
+    # Un DELETE rend un CursorResult (nombre de lignes), que le typage ignore.
+    return {
+        "sessions": cast(CursorResult[Any], sessions).rowcount,
+        "password_resets": cast(CursorResult[Any], resets).rowcount,
+    }
 
 
 # ---------------------------------------------------------------- reinitialisation
@@ -140,6 +189,27 @@ def create_password_reset(session: Session, user: User) -> tuple[PasswordReset, 
     )
     session.add(reset)
     return reset, token
+
+
+def reset_limit_reached(session: Session, user_id: int) -> bool:
+    """Vrai si le compte a deja recu RESET_MAX_PER_HOUR liens dans l'heure."""
+    since = _now() - timedelta(hours=1)
+    recent = session.exec(
+        select(func.count())
+        .select_from(PasswordReset)
+        .where(PasswordReset.user_id == user_id, col(PasswordReset.created_at) > since)
+    ).one()
+    return recent >= RESET_MAX_PER_HOUR
+
+
+def close_password_resets(session: Session, user_id: int) -> None:
+    """Rend inutilisables tous les liens en attente du compte : un ancien lien
+    reste dans une boite mail apres un changement de mot de passe."""
+    session.execute(
+        update(PasswordReset)
+        .where(col(PasswordReset.user_id) == user_id, col(PasswordReset.used_at).is_(None))
+        .values(used_at=_now())
+    )
 
 
 def valid_password_reset(session: Session, token: str) -> PasswordReset | None:

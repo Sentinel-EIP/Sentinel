@@ -67,6 +67,13 @@ class Settings(BaseSettings):
         return self.ENVIRONMENT != "local"
 
     @property
+    def session_cookie(self) -> str:
+        """Nom du cookie de session. Hors local, le prefixe __Host- oblige le
+        navigateur a refuser un cookie de ce nom pose par un autre sous-domaine
+        (fixation de session) ; il exige Secure, d'ou le nom simple en local."""
+        return "__Host-sentinel_session" if self.cookie_secure else "sentinel_session"
+
+    @property
     def allowed_origins(self) -> set[str]:
         return {self.APP_URL.rstrip("/"), *self.cors_origins}
 
