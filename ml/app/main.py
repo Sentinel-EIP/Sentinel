@@ -1,13 +1,15 @@
 """Service des modeles IA — couche 2 (analyse).
 
-Isole du backend : les dependances lourdes (PyTorch, transformers) ne doivent
-pas ralentir les rebuilds de l'API.
+Isole du backend : les dependances des futurs modeles ne doivent ni alourdir
+l'image de l'API ni ralentir ses rebuilds.
 
 Modules prevus, conformes au dossier technique :
-  - indicateurs techniques (ta)
-  - volatilite : modele de cone de volatilite
+  - volatilite : modele de cone de volatilite (seul module ecrit)
+  - indicateurs techniques
   - sentiment : scoring du flux de news
   - anomalies : detection de regimes de stress
+Leurs dependances (PyTorch, transformers...) arrivent avec le premier modele qui
+s'en sert, pas avant.
 
 Chaque sortie porte son niveau de confiance et son explication (US3.4).
 Une direction de prix (tendance, signal achat / vente) peut etre produite,
@@ -102,8 +104,8 @@ def health() -> dict[str, str]:
 
 @app.get("/models")
 def list_models() -> dict[str, list[str]]:
-    """Inventaire des modules. Le cone de volatilite est un calcul, sans poids."""
-    return {"loaded": ["volatility_cone"], "available": ["volatility_cone", "sentiment", "regime"]}
+    """Inventaire des modules ecrits. Le cone de volatilite est un calcul, sans poids."""
+    return {"loaded": ["volatility_cone"], "available": ["volatility_cone"]}
 
 
 @app.post("/volatility/cone", response_model=VolatilityConeResponse)
