@@ -7,6 +7,7 @@ import pytest
 from argon2 import PasswordHasher
 from celery.schedules import crontab
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy import Engine
 from sqlmodel import Session, select
 
@@ -258,13 +259,22 @@ def test_session_glissante_et_plafonnee(client: TestClient, engine: Engine) -> N
     assert expires <= now + timedelta(hours=1, minutes=1)
 
 
-def test_cookie_secure_hors_local(
-    client: TestClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("app_url", "secure"),
+    [("https://sentinel.example.org", True), ("http://localhost:8080", False)],
+)
+def test_cookie_secure_si_app_url_en_https(
+    client: TestClient,
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    app_url: str,
+    secure: bool,
 ) -> None:
-    monkeypatch.setattr(get_settings(), "ENVIRONMENT", "production")
+    """L'option Secure suit APP_URL, quel que soit ENVIRONMENT (souvent oublie)."""
+    monkeypatch.setattr(get_settings(), "APP_URL", app_url)
     token = invite(engine, ALICE)
     r = client.post("/auth/register", json={"token": token, "password": PASSWORD})
-    assert "secure" in r.headers["set-cookie"].lower()
+    assert ("secure" in r.headers["set-cookie"].lower()) is secure
 
 
 def test_nom_du_cookie() -> None:
@@ -577,7 +587,7 @@ def test_purge_planifiee_chaque_jour() -> None:
 
 # ---------------------------------------------------------------- securite
 def test_cle_trop_courte_refusee(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(get_settings(), "API_SECRET_KEY", "court")
+    monkeypatch.setattr(get_settings(), "API_SECRET_KEY", SecretStr("court"))
     with pytest.raises(RuntimeError, match="32 caracteres"):
         security.check_secret_key()
 

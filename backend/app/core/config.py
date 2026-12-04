@@ -31,7 +31,8 @@ class Settings(BaseSettings):
 
     # Role APPLICATIF (la compose y met APP_DB_USER), jamais le superutilisateur.
     POSTGRES_USER: str = "sentinel_app"
-    POSTGRES_PASSWORD: SecretStr = SecretStr("")  # role applicatif : APP_DB_PASSWORD, exige par la compose
+    # Role applicatif : APP_DB_PASSWORD, exige par la compose.
+    POSTGRES_PASSWORD: SecretStr = SecretStr("")
     POSTGRES_DB: str = "sentinel"
     POSTGRES_HOST: str = "db"
     POSTGRES_PORT: int = 5432

@@ -22,6 +22,7 @@ from sqlmodel import Session
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging, log
+from app.core.sentry import init_sentry
 from app.db.session import engine
 from app.feed import bus
 from app.feed.bus import Price
@@ -154,4 +155,5 @@ async def serve() -> None:
 
 def main() -> None:
     configure_logging()
+    init_sentry()
     asyncio.run(serve())

@@ -14,8 +14,11 @@ router = APIRouter(tags=["health"])
 
 @router.get("/health")
 def health() -> dict[str, str]:
-    """Le processus repond. Ne teste aucune dependance."""
-    return {"status": "ok"}
+    """Le processus repond. Ne teste aucune dependance.
+
+    version : commit de l'image deployee (GIT_SHA), pour relier un retour de
+    testeur au code ; "dev" hors image publiee."""
+    return {"status": "ok", "version": get_settings().GIT_SHA}
 
 
 def _check_database() -> None:
