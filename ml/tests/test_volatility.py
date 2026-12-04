@@ -43,7 +43,8 @@ def test_plus_de_confiance_cone_plus_large() -> None:
     closes = random_walk(200)
     narrow = volatility.volatility_cone(closes, 4, 0.5)
     wide = volatility.volatility_cone(closes, 4, 0.95)
-    assert wide.upper > narrow.upper and wide.lower < narrow.lower
+    assert wide.upper > narrow.upper
+    assert wide.lower < narrow.lower
 
 
 @pytest.mark.parametrize(

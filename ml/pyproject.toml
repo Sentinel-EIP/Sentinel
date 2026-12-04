@@ -30,8 +30,14 @@ line-length = 100
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "N", "UP", "B", "S", "C4"]
-ignore = ["S101"]          # assert autorise dans les tests
+# BLE : except trop larges ; DTZ : dates sans fuseau ; PT : style pytest ;
+# RUF : regles propres a ruff.
+select = ["E", "F", "I", "N", "UP", "B", "S", "C4", "BLE", "DTZ", "PT", "RUF"]
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]      # assert autorise dans les tests seulement
+
+[tool.mypy]
+plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
