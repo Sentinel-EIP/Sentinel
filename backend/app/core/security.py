@@ -11,7 +11,11 @@ from argon2.exceptions import InvalidHashError, VerificationError
 from app.core.config import get_settings
 
 MIN_SECRET_LENGTH = 32
-_hasher = PasswordHasher()
+# Profil recommande par l'OWASP (19 Mio, 2 passes, 1 fil) plutot que celui
+# d'argon2-cffi (64 Mio, 4 fils) : un login coute moins de memoire au serveur.
+# Les parametres sont ecrits dans chaque hash : ceux faits avec l'ancien profil
+# restent verifiables tels quels.
+_hasher = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1)
 # Hash d'un mot de passe jetable : verifie quand l'utilisateur n'existe pas,
 # pour que la duree de reponse ne revele pas si un nom de compte existe.
 _DUMMY_HASH = _hasher.hash("compte-inexistant")
