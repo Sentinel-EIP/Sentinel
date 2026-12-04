@@ -89,6 +89,17 @@ def test_bibliotheque_standard_en_json(caplog: pytest.LogCaptureFixture) -> None
     assert "timestamp" in event
 
 
+def test_identifiant_lisible_par_le_front_de_dev() -> None:
+    """Vite (localhost:5173) est une autre origine que l'API : sans
+    expose_headers, le navigateur cacherait X-Request-ID au front."""
+    from fastapi.middleware.cors import CORSMiddleware
+
+    from app.main import app
+
+    (cors,) = [m for m in app.user_middleware if m.cls is CORSMiddleware]
+    assert cors.kwargs["expose_headers"] == [REQUEST_ID_HEADER]
+
+
 def test_celery_garde_le_format_json() -> None:
     """Un recepteur de setup_logging empeche Celery d'imposer son format texte."""
     from celery.signals import setup_logging

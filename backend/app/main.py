@@ -9,7 +9,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from app.api.routes import admin, analysis, auth, health, live, market, risk, users
 from app.core.config import Settings, get_settings
 from app.core.errors import ERROR_RESPONSES, install_error_handlers
-from app.core.logging import configure_logging, log, request_id_middleware
+from app.core.logging import REQUEST_ID_HEADER, configure_logging, log, request_id_middleware
 from app.core.origin import check_origin
 from app.core.security import check_secret_key
 from app.core.sentry import init_sentry
@@ -62,6 +62,8 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # Lisible par le front de dev (autre origine), pour l'afficher dans une erreur.
+    expose_headers=[REQUEST_ID_HEADER],
 )
 
 app.middleware("http")(check_origin)
