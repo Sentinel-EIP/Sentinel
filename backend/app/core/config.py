@@ -73,6 +73,8 @@ class Settings(BaseSettings):
     # d'api.binance.com.
     BINANCE_BASE_URL: str = "https://data-api.binance.vision"
     # Actifs collectes : table `assets` (is_active), plus de liste en config.
+    # Unites de temps collectees par le worker ; l'API la lit aussi (/alerts
+    # refuse une unite non collectee) : meme valeur pour les deux services.
     MARKET_TIMEFRAMES: str = "1h,1d"
     MARKET_BACKFILL_DAYS: int = 90  # historique charge au premier passage
 
