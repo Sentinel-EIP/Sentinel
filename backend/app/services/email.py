@@ -29,7 +29,7 @@ def send(to: str, subject: str, body: str) -> bool:
             if settings.SMTP_STARTTLS:
                 smtp.starttls(context=ssl.create_default_context())
             if settings.SMTP_USER:
-                smtp.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+                smtp.login(settings.SMTP_USER, settings.SMTP_PASSWORD.get_secret_value())
             smtp.send_message(message)
     except (OSError, smtplib.SMTPException) as exc:
         log.warning("email.failed", subject=subject, error=type(exc).__name__)
