@@ -53,10 +53,7 @@ def check_model_cache(*paths: str) -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    caches = [get_settings().ML_MODEL_CACHE]
-    if os.environ.get("HF_HOME"):
-        caches.append(os.environ["HF_HOME"])
-    check_model_cache(*caches)
+    check_model_cache(get_settings().ML_MODEL_CACHE)
     yield
 
 

@@ -223,7 +223,8 @@ services:
     logging: *logging
 
   # ----------------------------------- Couche 2 : modeles IA, image separee
-  # Isole pour que PyTorch (~2 Go) ne soit pas rebuild a chaque modif d'une route.
+  # Isole pour que les dependances des futurs modeles (PyTorch...) n'alourdissent
+  # ni l'image de l'API ni ses rebuilds.
   # Aucun secret, aucun acces a data.
   ml:
     build:

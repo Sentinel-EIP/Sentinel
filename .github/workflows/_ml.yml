@@ -1,7 +1,7 @@
 name: ML
 
 # Brique appelee par ci.yml : lint, types et tests du service ML.
-# torch n'est pas installe : le code ne l'importe pas (il est dans l'image).
+# Memes dependances que l'image (ml/uv.lock), plus l'extra dev.
 on:
   workflow_call:
 
