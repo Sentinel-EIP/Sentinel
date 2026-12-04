@@ -16,6 +16,7 @@ from app.api.deps import SESSION_COOKIE
 from app.core import security
 from app.core.config import Settings, get_settings
 from app.models import AuditLog, Invitation, PasswordReset, User, UserSession
+from app.models.base import as_utc
 from app.services import accounts, email
 from tests.conftest import PASSWORD, invite, register
 
@@ -243,7 +244,7 @@ def test_session_glissante_et_plafonnee(client: TestClient, engine: Engine) -> N
         s.commit()
     assert client.get("/users/me").status_code == 200
     with Session(engine) as s:
-        expires = accounts._utc(s.exec(select(UserSession)).one().expires_at)
+        expires = as_utc(s.exec(select(UserSession)).one().expires_at)
     assert expires > now + timedelta(days=settings.SESSION_IDLE_DAYS - 1)
 
     # Ouverte il y a presque SESSION_MAX_DAYS : jamais au-dela du plafond.
@@ -255,7 +256,7 @@ def test_session_glissante_et_plafonnee(client: TestClient, engine: Engine) -> N
         s.commit()
     assert client.get("/users/me").status_code == 200
     with Session(engine) as s:
-        expires = accounts._utc(s.exec(select(UserSession)).one().expires_at)
+        expires = as_utc(s.exec(select(UserSession)).one().expires_at)
     assert expires <= now + timedelta(hours=1, minutes=1)
 
 
