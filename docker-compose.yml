@@ -13,6 +13,7 @@ x-logging: &logging
   options: { max-size: "10m", max-file: "3" }
 
 x-common-env: &common-env
+  # local (poste, CI) ou production (tout serveur) : voir .env.example.
   ENVIRONMENT: ${ENVIRONMENT:-local}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
   TZ: ${TZ:-Europe/Paris}
@@ -125,7 +126,9 @@ services:
       <<: [*common-env, *db-env, *redis-env]
       API_SECRET_KEY: ${API_SECRET_KEY:?API_SECRET_KEY manquant (openssl rand -hex 32)}
       APP_URL: ${APP_URL:-http://localhost:8080}
-      API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:5173}
+      # Vide par defaut : le front et l'API partagent APP_URL (proxy). Le dev
+      # (Vite, Swagger) ajoute ses origines dans docker-compose.dev.yml.
+      API_CORS_ORIGINS: ${API_CORS_ORIGINS:-}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
@@ -133,6 +136,7 @@ services:
       SMTP_FROM: ${SMTP_FROM:-Sentinel <no-reply@localhost>}
       SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
       ML_SERVICE_URL: http://ml:8100
+      SENTRY_DSN: ${SENTRY_DSN:-}
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -158,9 +162,7 @@ services:
       # Collecte des bougies (API publique, sans cle) : sortie Internet par app.
       MARKET_TIMEFRAMES: ${MARKET_TIMEFRAMES:-1h,1d}
       MARKET_BACKFILL_DAYS: ${MARKET_BACKFILL_DAYS:-90}
-      # Seul consommateur futur des cles d'exchange (ordres) ; inutilisees.
-      BINANCE_API_KEY: ${BINANCE_API_KEY:-}
-      BINANCE_API_SECRET: ${BINANCE_API_SECRET:-}
+      SENTRY_DSN: ${SENTRY_DSN:-}
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -214,6 +216,7 @@ services:
     environment:
       <<: [*common-env, *db-env, *redis-env]
       FEED_PROVIDER: ${FEED_PROVIDER:-binance}
+      SENTRY_DSN: ${SENTRY_DSN:-}
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -232,11 +235,9 @@ services:
       dockerfile: infra/docker/Dockerfile.ml
     container_name: sentinel-ml
     restart: unless-stopped
-    environment:
-      <<: *common-env
-      ML_MODEL_CACHE: ${ML_MODEL_CACHE:-/models}
+    environment: *common-env
     volumes:
-      - ml-models:/models
+      - ml-models:/models       # cache des modeles (ML_MODEL_CACHE, /models par defaut)
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8100/health')"]
       interval: 30s

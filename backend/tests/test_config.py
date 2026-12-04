@@ -36,6 +36,12 @@ def test_production_refuse_un_app_url_de_dev(app_url: str) -> None:
         settings(ENVIRONMENT="production", APP_URL=app_url)
 
 
+def test_erreur_de_configuration_sans_les_secrets() -> None:
+    with pytest.raises(ValidationError) as error:
+        settings(ENVIRONMENT="production", API_SECRET_KEY="s3cr3t")
+    assert "s3cr3t" not in str(error.value)
+
+
 def test_production_avec_un_vrai_domaine() -> None:
     s = settings(ENVIRONMENT="production", APP_URL="https://sentinel.example.org")
     assert not s.is_local

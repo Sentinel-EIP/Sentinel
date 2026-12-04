@@ -87,3 +87,15 @@ def test_bibliotheque_standard_en_json(caplog: pytest.LogCaptureFixture) -> None
     assert event["logger"] == "uvicorn.error"
     assert event["level"] == "warning"
     assert "timestamp" in event
+
+
+def test_celery_garde_le_format_json() -> None:
+    """Un recepteur de setup_logging empeche Celery d'imposer son format texte."""
+    from celery.signals import setup_logging
+
+    from app import worker
+
+    assert setup_logging.receivers
+    worker.keep_json_logging()
+    (handler,) = logging.getLogger().handlers
+    assert isinstance(handler.formatter, structlog.stdlib.ProcessorFormatter)

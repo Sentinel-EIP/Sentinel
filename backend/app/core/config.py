@@ -15,7 +15,9 @@ LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}  # noqa: S104 - compa
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # hide_input_in_errors : une erreur de configuration (journalisee au
+    # demarrage) ne recopie pas les valeurs recues, secrets compris.
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     # local : poste de developpement et CI ; /docs et /openapi.json servis.
     # production : tout serveur (beta) ; /docs coupe, et APP_URL doit etre en

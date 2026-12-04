@@ -9,6 +9,9 @@
 # et TAGS="dev,<sha>". Sans REGISTRY (par defaut), les noms locaux ci-dessous.
 variable "REGISTRY" { default = "" }
 variable "TAGS" { default = "" }
+# Commit construit, renvoye par /health (backend). images.yml le fixe au SHA
+# publie ; ailleurs (CI des PR, poste), "dev".
+variable "GIT_SHA" { default = "dev" }
 
 function "noms" {
   params = [locaux, image]
@@ -31,6 +34,7 @@ target "_commun" {
 target "backend" {
   inherits   = ["_commun"]
   dockerfile = "infra/docker/Dockerfile.backend"
+  args       = { GIT_SHA = GIT_SHA }
   tags       = noms(["sentinel-api", "sentinel-worker", "sentinel-scheduler", "sentinel-feed"], "sentinel-backend")
   cache-from = ["type=gha,scope=backend"]
   cache-to   = ["type=gha,mode=max,scope=backend"]
