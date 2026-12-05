@@ -278,10 +278,13 @@ def test_cookie_secure_si_app_url_en_https(
 
 
 def test_nom_du_cookie() -> None:
-    # Prefixe __Host- hors local : un sous-domaine voisin ne peut pas poser ce
-    # cookie. En local (http), nom simple : le smoke test de la CI le lit.
-    assert Settings(ENVIRONMENT="production").session_cookie == "__Host-sentinel_session"
-    assert Settings(ENVIRONMENT="staging").session_cookie == "__Host-sentinel_session"
+    # Prefixe __Host- des que l'application est en https : un sous-domaine
+    # voisin ne peut pas poser ce cookie. En http (local, smoke test de la CI),
+    # nom simple, que le smoke test lit.
+    https = "https://sentinel.example.org"
+    prod = Settings(ENVIRONMENT="production", APP_URL=https)
+    assert prod.session_cookie == "__Host-sentinel_session"
+    assert Settings(ENVIRONMENT="local", APP_URL=https).session_cookie == "__Host-sentinel_session"
     assert Settings(ENVIRONMENT="local").session_cookie == "sentinel_session"
     assert get_settings().session_cookie == SESSION_COOKIE
 
