@@ -6,8 +6,8 @@ active seul ses integrations FastAPI, Celery, SQLAlchemy, Redis et httpx.
 Les erreurs sont rattachees a l'environnement et au commit deploye (GIT_SHA).
 
 Aucune donnee personnelle : ni identite, ni cookie, ni corps de requete, ni
-variables locales des traces, ni parametres SQL (data_collection, qui remplace
-send_default_pii depuis sentry-sdk 3). Seuls User-Agent et X-Request-ID sont
+parametres d'URL (?email=...), ni variables locales des traces, ni parametres
+SQL (data_collection, qui remplace send_default_pii depuis sentry-sdk 3). Seuls User-Agent et X-Request-ID sont
 gardes parmi les en-tetes, pour relier l'erreur aux journaux.
 """
 
@@ -24,6 +24,7 @@ DATA_COLLECTION: "DataCollectionUserOptions" = {
     "user_info": False,
     "cookies": {"mode": "off"},
     "http_headers": {"request": {"mode": "allowlist", "terms": ["user-agent", "x-request-id"]}},
+    "url_query_params": {"mode": "off"},
     "http_bodies": [],
     "stack_frame_variables": False,
     "database_query_data": False,

@@ -1,5 +1,9 @@
 """Swagger (/docs) : utilisable de bout en bout en dev, coupe hors local."""
 
+import os
+import subprocess
+import sys
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -57,6 +61,22 @@ def test_docs_coupees_hors_local() -> None:
     for path in ("/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"):
         assert client.get(path).status_code == 404, path
     assert client.get("/health").status_code == 200
+
+
+def test_app_reelle_sans_docs_en_production() -> None:
+    """L'app de app.main elle-meme, chargee en production : /docs, /redoc et
+    /openapi.json repondent 404. Sous-processus : app.main lit sa
+    configuration a l'import, une seule fois."""
+    code = (
+        "from fastapi.testclient import TestClient\n"
+        "from app.main import app\n"
+        "client = TestClient(app)\n"
+        "for path in ('/docs', '/redoc', '/openapi.json'):\n"
+        "    assert client.get(path).status_code == 404, path\n"
+        "assert client.get('/health').status_code == 200\n"
+    )
+    env = {**os.environ, "ENVIRONMENT": "production", "APP_URL": "https://sentinel.example.org"}
+    subprocess.run([sys.executable, "-c", code], env=env, check=True, timeout=60)  # noqa: S603
 
 
 def test_docs_servies_en_local() -> None:

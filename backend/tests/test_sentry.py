@@ -33,6 +33,7 @@ def test_active_avec_dsn(calls: list[dict[str, Any]], monkeypatch: pytest.Monkey
     assert collected["user_info"] is False
     assert collected["http_bodies"] == []
     assert collected["cookies"] == {"mode": "off"}
+    assert collected["url_query_params"] == {"mode": "off"}
     assert collected["stack_frame_variables"] is False
 
 
