@@ -135,6 +135,8 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-Sentinel <no-reply@localhost>}
       SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+      # Meme valeur que le worker : /alerts refuse une unite non collectee.
+      MARKET_TIMEFRAMES: ${MARKET_TIMEFRAMES:-1h,1d}
       ML_SERVICE_URL: http://ml:8100
       SENTRY_DSN: ${SENTRY_DSN:-}
     depends_on:
