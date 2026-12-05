@@ -105,7 +105,7 @@ def users(_: CurrentAdmin, session: SessionDep) -> list[UserOut]:
     )
     out = []
     for user in session.exec(select(User).order_by(col(User.created_at))):
-        assert user.id is not None
+        assert user.id is not None  # noqa: S101 - affine le type pour mypy, jamais faux
         out.append(
             UserOut(
                 **user.model_dump(include={"id", "email", "is_admin", "is_active", "created_at"}),

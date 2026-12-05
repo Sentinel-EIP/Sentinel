@@ -15,7 +15,7 @@ import shutil
 # d'execution plutot que sous un chemin fixe et previsible de /tmp.
 os.environ.setdefault("PROMETHEUS_MULTIPROC_DIR", os.path.expanduser("~/.prometheus-multiproc"))
 
-from prometheus_client import multiprocess  # noqa: E402
+from prometheus_client import multiprocess
 
 bind = "0.0.0.0:8000"
 worker_class = "uvicorn.workers.UvicornWorker"
@@ -24,7 +24,7 @@ worker_class = "uvicorn.workers.UvicornWorker"
 workers = int(os.environ.get("WEB_CONCURRENCY", "2"))
 
 
-def on_starting(server):  # noqa: ARG001 - signature imposee par gunicorn
+def on_starting(server):  # signature imposee par gunicorn
     path = os.environ.get("PROMETHEUS_MULTIPROC_DIR")
     if path:
         # Repartir d'un dossier vide : des fichiers d'un demarrage precedent
@@ -33,6 +33,6 @@ def on_starting(server):  # noqa: ARG001 - signature imposee par gunicorn
         os.makedirs(path, exist_ok=True)
 
 
-def child_exit(server, worker):  # noqa: ARG001 - signature imposee par gunicorn
+def child_exit(server, worker):  # signature imposee par gunicorn
     if os.environ.get("PROMETHEUS_MULTIPROC_DIR"):
         multiprocess.mark_process_dead(worker.pid)

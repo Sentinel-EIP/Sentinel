@@ -75,7 +75,7 @@ async def test_binance_bout_en_bout() -> None:
         await ws.send(mini_ticker("ETHEUR", "50"))
 
     async with serve(handler, "127.0.0.1", 0) as server:
-        port = list(server.sockets)[0].getsockname()[1]
+        port = next(iter(server.sockets)).getsockname()[1]
         provider = BinanceProvider(f"ws://127.0.0.1:{port}")
         async with provider.connect(["BTCEUR", "ETHEUR"]) as prices:
             received = [p async for p in prices]

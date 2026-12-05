@@ -20,6 +20,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: "22", cache: npm, cache-dependency-path: frontend/package-lock.json }
       - run: npm ci
+      # Pendant de pip-audit (_securite.yml) : bloque une faille connue, HIGH ou
+      # CRITICAL, dans une dependance livree aux navigateurs (pas les outils de dev).
+      - name: npm audit, failles connues dans les dependances de production
+        run: npm audit --omit=dev --audit-level=high
       - run: npm run lint
       - run: npx tsc -b
       - run: npm run test

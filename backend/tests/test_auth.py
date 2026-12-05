@@ -1,7 +1,7 @@
 """Inscription sur invitation, sessions par cookie, mot de passe oublie."""
 
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from argon2 import PasswordHasher
@@ -9,7 +9,7 @@ from celery.schedules import crontab
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import Engine
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app import cli
 from app.api.deps import SESSION_COOKIE
@@ -29,7 +29,7 @@ def login(client: TestClient, email_: str = ALICE, password: str = PASSWORD) -> 
 
 def actions(engine: Engine) -> list[str]:
     with Session(engine) as s:
-        return [a.action for a in s.exec(select(AuditLog).order_by(AuditLog.id))]
+        return [a.action for a in s.exec(select(AuditLog).order_by(col(AuditLog.id)))]
 
 
 # ---------------------------------------------------------------- inscription
@@ -46,7 +46,8 @@ def test_inscription_par_invitation(client: TestClient, engine: Engine) -> None:
     # Connecte d'office : le cookie de session est pose.
     assert client.get("/users/me").json()["email"] == ALICE
     cookie = r.headers["set-cookie"].lower()
-    assert "httponly" in cookie and "samesite=lax" in cookie
+    assert "httponly" in cookie
+    assert "samesite=lax" in cookie
 
     # Usage unique. Formulaire renvoye apres l'inscription (double clic lent,
     # nouvel essai apres une erreur reseau) : 409, le compte existe.
@@ -132,7 +133,8 @@ def test_jetons_jamais_stockes_en_clair(client: TestClient, engine: Engine) -> N
     with Session(engine) as s:
         stored = [i.token_hash for i in s.exec(select(Invitation))]
         stored += [u.token_hash for u in s.exec(select(UserSession))]
-    assert token not in stored and session_token not in stored
+    assert token not in stored
+    assert session_token not in stored
     assert security.token_hash(token) in stored
 
 
@@ -455,7 +457,7 @@ def test_email_non_configure(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class FakeSMTP:
-    sent: list[Any] = []
+    sent: ClassVar[list[Any]] = []
     fail = False
 
     def __init__(self, host: str, port: int, timeout: int) -> None:
@@ -499,7 +501,8 @@ def test_cli_inviter(engine: Engine, monkeypatch: pytest.MonkeyPatch, capsys: An
     assert "Invitation admin pour chef@example.com" in out
     with Session(engine) as s:
         invitation = s.exec(select(Invitation)).one()
-    assert invitation.is_admin and invitation.created_by is None
+    assert invitation.is_admin
+    assert invitation.created_by is None
     token = out.strip().splitlines()[-1].split("#")[1]
     assert security.token_hash(token) == invitation.token_hash
 

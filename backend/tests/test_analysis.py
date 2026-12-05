@@ -109,7 +109,8 @@ def test_analyse_stockee_et_journalisee(
     assert result["value"]["upper"] > result["value"]["lower"]
     assert result["value"]["as_of"] == end.isoformat()
     # 500 dernieres bougies, pas de 1 h, dans l'ordre.
-    assert len(seen[0]["closes"]) == 500 and seen[0]["interval_hours"] == 1
+    assert len(seen[0]["closes"]) == 500
+    assert seen[0]["interval_hours"] == 1
 
     history = client.get("/analysis/results?symbol=BTCEUR", headers=auth_headers).json()
     assert [h["id"] for h in history] == [result["id"]]

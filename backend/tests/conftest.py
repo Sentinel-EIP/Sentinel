@@ -1,24 +1,72 @@
-"""Fixtures communes. Les tests tournent sur SQLite en memoire : les routes
-n'utilisent que du SQL portable. Ce qui est propre a TimescaleDB (hypertable,
-compression) est verifie par le smoke test de la CI (migrations + alembic check)."""
+"""Fixtures communes.
+
+Base de test : SQLite en memoire par defaut, sans aucun service. Avec
+TEST_DATABASE_URL (la CI, voir .github/workflows/_backend.yml), toute la suite
+tourne sur PostgreSQL/TimescaleDB, la base de la prod : schema cree par les
+migrations (alembic upgrade head), tables videes avant chaque test. Exemple :
+TEST_DATABASE_URL=postgresql+psycopg://sentinel_app:<mot de passe>@localhost:5432/sentinel_test
+(role applicatif : les migrations refusent le superutilisateur).
+"""
 
 import os
 from collections.abc import Generator
+from pathlib import Path
 from typing import Any
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, event
+from sqlalchemy import Engine, event, make_url, text
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
 
+# Avant tout import de app : les tests ne dependent pas de l'environnement. Le
+# conteneur api de dev definit par exemple SMTP_HOST=mailpit (./scripts/dev.sh
+# test) : sans cela, les emails des tests partiraient vraiment vers Mailpit.
+os.environ.update(
+    API_SECRET_KEY="test-" + "x" * 40,
+    ENVIRONMENT="local",
+    APP_URL="http://localhost:8080",
+    API_CORS_ORIGINS="",
+    SMTP_HOST="",
+)
+
 import app.models  # noqa: F401 - enregistre les tables
 
-os.environ.setdefault("API_SECRET_KEY", "test-" + "x" * 40)
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
+
+
+def alembic_config(url: str) -> Config:
+    """Configuration Alembic du depot, pointee sur la base de test."""
+    cfg = Config(str(Path(__file__).parents[1] / "alembic.ini"))
+    cfg.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
+    return cfg
+
+
+@pytest.fixture(scope="session")
+def postgres_engine() -> Generator[Engine, None, None]:
+    """Base de TEST_DATABASE_URL, migree une fois pour toute la session."""
+    # Chaque test vide toutes les tables : jamais sur une base qui n'est pas de test.
+    if "test" not in (make_url(TEST_DATABASE_URL).database or ""):
+        pytest.exit("TEST_DATABASE_URL doit viser une base de test (nom contenant « test »)")
+    command.upgrade(alembic_config(TEST_DATABASE_URL), "head")
+    eng = create_engine(TEST_DATABASE_URL)
+    yield eng
+    eng.dispose()
 
 
 @pytest.fixture
-def engine() -> Generator[Engine, None, None]:
+def engine(request: pytest.FixtureRequest) -> Generator[Engine, None, None]:
+    """Base vide pour chaque test : PostgreSQL si TEST_DATABASE_URL, sinon SQLite."""
+    if TEST_DATABASE_URL:
+        eng: Engine = request.getfixturevalue("postgres_engine")
+        # Vide aussi les actifs crees par la migration 0002 : meme depart que SQLite.
+        tables = ", ".join(t.name for t in SQLModel.metadata.sorted_tables)
+        with eng.begin() as conn:
+            conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+        yield eng
+        return
     eng = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
@@ -42,7 +90,7 @@ def session(engine: Engine) -> Generator[Session, None, None]:
 
 @pytest.fixture
 def client(engine: Engine) -> Generator[TestClient, None, None]:
-    """Client de l'API branche sur la base SQLite du test."""
+    """Client de l'API branche sur la base du test."""
     from app.db.session import get_session
     from app.main import app
 

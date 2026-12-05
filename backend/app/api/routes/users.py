@@ -38,7 +38,7 @@ def change_password(
 ) -> None:
     """Change le mot de passe (l'ancien est exige). Ferme les autres sessions du
     compte (poste partage, mot de passe compromis) et garde celle-ci."""
-    assert user.id is not None
+    assert user.id is not None  # noqa: S101 - affine le type pour mypy, jamais faux
     if not verify_password(body.current_password, user.password_hash):
         audit.record(session, "password_change_failed", user.id)
         session.commit()

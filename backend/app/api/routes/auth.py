@@ -161,7 +161,7 @@ def forgot_password(body: ForgotIn, background: BackgroundTasks, session: Sessio
     compte, ni si la limite est atteinte."""
     user = accounts.find_user(session, body.email)
     if user is not None and user.is_active:
-        assert user.id is not None
+        assert user.id is not None  # noqa: S101 - affine le type pour mypy, jamais faux
         if accounts.reset_limit_reached(session, user.id):
             return SENT
         _, token = accounts.create_password_reset(session, user)
@@ -182,7 +182,7 @@ def reset_password(body: ResetIn, session: SessionDep) -> None:
     user = session.get(User, reset.user_id) if reset else None
     if reset is None or user is None or not user.is_active:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Lien invalide ou expire")
-    assert user.id is not None
+    assert user.id is not None  # noqa: S101 - affine le type pour mypy, jamais faux
     user.password_hash = hash_password(body.password)
     session.add(user)
     accounts.close_password_resets(session, user.id)

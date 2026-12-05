@@ -71,7 +71,7 @@ async def consume(provider: PriceProvider, symbols: Sequence[str], state: State)
 
 async def publish(redis: Redis, state: State, source: str) -> None:
     task = asyncio.current_task()
-    assert task is not None
+    assert task is not None  # noqa: S101 - affine le type pour mypy, jamais faux
     while True:
         await asyncio.sleep(PUBLISH_EVERY)
         prices, state.latest = list(state.latest.values()), {}
@@ -131,7 +131,7 @@ async def serve() -> None:
     provider = get_provider(settings)
     redis = Redis.from_url(settings.redis_url)
     task = asyncio.current_task()
-    assert task is not None
+    assert task is not None  # noqa: S101 - affine le type pour mypy, jamais faux
     # python est le processus 1 du conteneur : sans gestionnaire, il ignorerait
     # SIGTERM et Docker le tuerait au bout de 10 s.
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)

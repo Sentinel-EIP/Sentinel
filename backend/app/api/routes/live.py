@@ -221,6 +221,6 @@ async def live_prices(websocket: WebSocket, session: SessionDep, redis: RedisDep
         pass  # le client est parti
     except* SessionEndedError:
         await connection.close(CLOSE_UNAUTHORIZED, "Session terminee")
-    except* Exception as errors:
+    except* Exception as errors:  # noqa: BLE001 - toute panne ferme proprement le flux
         log.warning("live.failed", errors=[type(e).__name__ for e in errors.exceptions])
         await connection.close(status.WS_1011_INTERNAL_ERROR, "Erreur interne")

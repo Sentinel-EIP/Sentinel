@@ -6,11 +6,12 @@ Convention : drawdowns et volatilite en fractions positives (0.12 = 12 %).
 
 import math
 from collections.abc import Sequence
+from itertools import pairwise
 from statistics import stdev
 
 
 def log_returns(closes: Sequence[float]) -> list[float]:
-    return [math.log(b / a) for a, b in zip(closes, closes[1:], strict=False)]
+    return [math.log(b / a) for a, b in pairwise(closes)]
 
 
 def realized_volatility(closes: Sequence[float], periods_per_year: float) -> float | None:

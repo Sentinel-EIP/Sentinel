@@ -85,7 +85,7 @@ def valid_invitation(session: Session, token: str) -> Invitation | None:
 
 # ---------------------------------------------------------------- sessions
 def open_session(session: Session, user: User) -> str:
-    assert user.id is not None
+    assert user.id is not None  # noqa: S101 - affine le type pour mypy, jamais faux
     token, now = new_token(), utcnow()
     session.add(
         UserSession(
@@ -143,7 +143,7 @@ def set_active(session: Session, user: User, active: bool) -> None:
     """Active ou desactive un compte. Desactive : ses sessions sont fermees, et
     resolve_session comme la connexion le refusent (flux /ws/prices compris,
     coupe a son controle suivant de la session)."""
-    assert user.id is not None
+    assert user.id is not None  # noqa: S101 - affine le type pour mypy, jamais faux
     user.is_active = active
     session.add(user)
     if not active:
@@ -174,7 +174,7 @@ def purge_expired(session: Session) -> dict[str, int]:
 
 # ---------------------------------------------------------------- reinitialisation
 def create_password_reset(session: Session, user: User) -> tuple[PasswordReset, str]:
-    assert user.id is not None
+    assert user.id is not None  # noqa: S101 - affine le type pour mypy, jamais faux
     token = new_token()
     reset = PasswordReset(
         token_hash=token_hash(token),
