@@ -2,6 +2,11 @@
 # Tous les ports sont publies sur 127.0.0.1 : jamais sur le reseau local.
 # Depuis Docker 28, un port publie reste joignable par IP depuis les autres
 # conteneurs de l'hote, quel que soit le reseau : pas de donnees reelles en dev.
+#
+# Les images dev tournent en root sur le code monte depuis l'hote (fichiers de
+# l'utilisateur) : sans capacites, root ne pourrait plus y ecrire (alembic
+# revision, caches de pytest et de Vite). `cap_drop: !reset []` annule donc le
+# cap_drop de la compose de base pour ces services ; no-new-privileges reste.
 services:
 
   # db et redis : volontairement non publies, meme en dev. Le reseau data reste
@@ -9,6 +14,7 @@ services:
   # (role applicatif) et docker compose exec redis redis-cli.
 
   api:
+    cap_drop: !reset []
     build:
       target: dev
     command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
@@ -35,15 +41,18 @@ services:
     networks: [app]
 
   worker:
+    cap_drop: !reset []
     # Cible dev obligatoire : watchmedo (extra dev) n'existe pas dans l'image prod.
     build:
       target: dev
     command: ["watchmedo", "auto-restart", "--directory=/app", "--pattern=*.py",
-              "--recursive", "--", "celery", "-A", "app.worker.celery_app", "worker", "-l", "info"]
+              "--recursive", "--", "celery", "-A", "app.worker.celery_app", "worker", "-l", "info",
+              "--concurrency", "2"]
     volumes:
       - ./backend:/app:z
 
   feed:
+    cap_drop: !reset []
     build:
       target: dev
     # SIGTERM : arret propre (l'etat du flux est efface de Redis aussitot).
@@ -53,6 +62,7 @@ services:
       - ./backend:/app:z
 
   scheduler:
+    cap_drop: !reset []
     build:
       target: dev
     command: ["watchmedo", "auto-restart", "--directory=/app", "--pattern=*.py",
@@ -62,6 +72,7 @@ services:
       - ./backend:/app:z
 
   ml:
+    cap_drop: !reset []
     build:
       target: dev
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8100", "--reload"]
@@ -73,6 +84,7 @@ services:
     ports: ["127.0.0.1:8100:8100"]
 
   frontend:
+    cap_drop: !reset []
     build:
       target: dev
     command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]

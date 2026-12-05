@@ -3,8 +3,11 @@
 # ou simplement ./scripts/dev.sh up
 #
 # Cloisonnement :
-#   data (internal) : db, redis <- api, worker   aucune route sortante, aucun port
-#   app             : api, worker, ml, frontend, proxy
+#   data (internal) : db, redis <- api, worker, feed, scheduler, backup
+#                     aucune route sortante, aucun port
+#   app             : api, worker, feed, ml, frontend, proxy
+#   egress          : backup seul (sortie Internet pour BACKUP_PING_URL, sans
+#                     acces a ml, frontend ni proxy)
 # Chaque service ne recoit que les variables dont il a besoin (pas d'env_file
 # global) ; les valeurs viennent du .env par interpolation.
 
@@ -26,6 +29,14 @@ x-db-env: &db-env
   POSTGRES_DB: ${POSTGRES_DB:-sentinel}
   POSTGRES_HOST: db
   POSTGRES_PORT: "5432"
+
+# Durcissement des services applicatifs, qui tournent tous en non-root et
+# n'ecoutent que sur des ports > 1024 : aucune capacite Linux, et aucun gain
+# de droits par un binaire setuid. Pas pour db et redis, dont l'entrypoint
+# change d'utilisateur au demarrage.
+x-durci: &durci
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
 
 x-redis-env: &redis-env
   REDIS_HOST: redis
@@ -77,6 +88,10 @@ services:
     container_name: sentinel-backup
     restart: unless-stopped
     entrypoint: ["/bin/sh", "/usr/local/bin/sauvegarde-base.sh"]
+    # Reste root (le volume db-backups appartient a root), mais sans aucune
+    # capacite : root ecrit dans ses propres fichiers sans CAP_DAC_OVERRIDE.
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
     environment:
       TZ: ${TZ:-Europe/Paris}
       PGHOST: db
@@ -84,16 +99,22 @@ services:
       PGPASSWORD: ${APP_DB_PASSWORD:?APP_DB_PASSWORD manquant (openssl rand -hex 32)}
       PGDATABASE: ${POSTGRES_DB:-sentinel}
       BACKUP_HOUR: ${BACKUP_HOUR:-03}
+      # Moniteur push appele apres chaque sauvegarde reussie ; vide : aucun.
+      BACKUP_PING_URL: ${BACKUP_PING_URL:-}
     volumes:
       - ./infra/db/sauvegarde-base.sh:/usr/local/bin/sauvegarde-base.sh:ro,z
       - db-backups:/sauvegardes
     depends_on:
       db: { condition: service_healthy }
     logging: *logging
-    networks: [data]
+    # egress : sortie Internet pour BACKUP_PING_URL. Pas app : ce conteneur
+    # detient le mot de passe de la base et les dumps, il n'a rien a faire
+    # aupres de ml, frontend ou proxy (api, worker, feed restent sur data).
+    networks: [data, egress]
 
   redis:
-    image: redis:8-alpine
+    # Version et digest epingles, comme db ; Dependabot propose les montees.
+    image: redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
     container_name: sentinel-redis
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes",
@@ -113,6 +134,7 @@ services:
 
   # --------------------------------------------- Couche 6 : API / presentation
   api:
+    <<: *durci
     build:
       context: .
       dockerfile: infra/docker/Dockerfile.backend
@@ -139,6 +161,8 @@ services:
       MARKET_TIMEFRAMES: ${MARKET_TIMEFRAMES:-1h,1d}
       ML_SERVICE_URL: http://ml:8100
       SENTRY_DSN: ${SENTRY_DSN:-}
+      # Processus gunicorn (gunicorn.conf.py), selon la taille du serveur.
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -153,12 +177,15 @@ services:
 
   # ------------------------------------- Jobs asynchrones (ingestion, batchs)
   worker:
+    <<: *durci
     build:
       context: .
       dockerfile: infra/docker/Dockerfile.backend
     container_name: sentinel-worker
     restart: unless-stopped
-    command: ["celery", "-A", "app.worker.celery_app", "worker", "-l", "info"]
+    # 2 processus : par defaut, Celery en lance un par CPU de l'hote.
+    command: ["celery", "-A", "app.worker.celery_app", "worker", "-l", "info",
+              "--concurrency", "2"]
     environment:
       <<: [*common-env, *db-env, *redis-env]
       # Collecte des bougies (API publique, sans cle) : sortie Internet par app.
@@ -189,6 +216,7 @@ services:
   # execute. Un seul planificateur : deux en parallele doubleraient les taches.
   # Ni base, ni Internet : il ne parle qu'a Redis.
   scheduler:
+    <<: *durci
     build:
       context: .
       dockerfile: infra/docker/Dockerfile.backend
@@ -209,6 +237,7 @@ services:
   # seconde. L'api les relaie aux navigateurs sur /ws/prices.
   # Base : liste des actifs suivis, relue chaque minute. Internet : par app.
   feed:
+    <<: *durci
     build:
       context: .
       dockerfile: infra/docker/Dockerfile.backend
@@ -232,6 +261,7 @@ services:
   # ni l'image de l'API ni ses rebuilds.
   # Aucun secret, aucun acces a data.
   ml:
+    <<: *durci
     build:
       context: .
       dockerfile: infra/docker/Dockerfile.ml
@@ -251,6 +281,7 @@ services:
 
   # --------------------------------------------- Couche 6 : interface web
   frontend:
+    <<: *durci
     build:
       context: .
       dockerfile: infra/docker/Dockerfile.frontend
@@ -268,6 +299,7 @@ services:
 
   # ------------------------------------------------ Reverse proxy local
   proxy:
+    <<: *durci
     build:                          # nginx non-root (uid 101), config dans l'image
       context: .
       dockerfile: infra/docker/Dockerfile.proxy
@@ -291,6 +323,7 @@ networks:
   data:      # db + redis + services qui y accedent : ni port publiable, ni Internet
     internal: true
   app:       # services applicatifs + proxy
+  egress:    # sortie Internet seule (backup)
 
 volumes:
   db-data-pg18:

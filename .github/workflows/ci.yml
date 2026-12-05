@@ -54,6 +54,7 @@ jobs:
               - infra/docker/**
               - infra/nginx/**
               - infra/db/**
+              - scripts/ci/**
               - docker-compose*.yml
               - docker-bake.hcl
               - .dockerignore

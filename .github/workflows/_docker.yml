@@ -40,6 +40,17 @@ jobs:
               || status=1
           done
           exit "$status"
+      # Images tierces de la compose (db, backup, redis) : failles signalees
+      # dans le journal, jamais bloquantes (corrections a la charge de
+      # l'editeur, sans rapport avec la PR). Montees : Dependabot.
+      - name: Trivy, images tierces (information, non bloquant)
+        continue-on-error: true
+        run: |
+          for image in $(docker compose --env-file /dev/null config --no-interpolate --images \
+                           | grep -v '^sentinel-' | sort -u); do
+            echo "== $image"
+            trivy image --quiet --severity CRITICAL,HIGH --ignore-unfixed --exit-code 0 "$image"
+          done
 
       - name: Preparer le .env (secrets jetables)
         run: |
@@ -87,6 +98,71 @@ jobs:
           docker compose exec -T -e TOKEN="$token" api python - < scripts/ci/smoke_live.py
           curl -fsS -b "$jar" -c "$jar" -X POST $api/auth/logout
           test "$(curl -s -o /dev/null -w '%{http_code}' -b "$jar" $api/users/me)" = 401
+      - name: En-tetes de securite, cache et compression du front via le proxy
+        run: |
+          base=http://127.0.0.1:8080
+          exiger() {  # $1 : en-tetes recus, $2 : ligne attendue (casse ignoree)
+            grep -qiF "$2" <<< "$1" || { echo "$1"; echo "manque : $2"; exit 1; }
+          }
+          h=$(curl -fsS -D - -o /dev/null $base/)
+          exiger "$h" 'x-content-type-options: nosniff'
+          exiger "$h" 'referrer-policy: same-origin'
+          exiger "$h" "content-security-policy: frame-ancestors 'none'"
+          exiger "$h" 'cache-control: no-cache'
+          if grep -qi '^server: nginx/' <<< "$h"; then echo "version de nginx affichee"; exit 1; fi
+          # Aussi sur les reponses de l'API et sur les erreurs (always).
+          exiger "$(curl -fsS -D - -o /dev/null $base/api/health)" 'x-content-type-options: nosniff'
+          exiger "$(curl -s -D - -o /dev/null $base/api/metrics)" "content-security-policy: frame-ancestors 'none'"
+          # Bundle hache : cache d'un an, compresse.
+          asset=$(curl -fsS $base/ | grep -o -m1 '/assets/[^"]*\.js')
+          h=$(curl -fsS -D - -o /dev/null -H 'Accept-Encoding: gzip' "$base$asset")
+          exiger "$h" 'cache-control: public, max-age=31536000, immutable'
+          exiger "$h" 'content-encoding: gzip'
+          # Fichier absent sous /assets/ : 404, jamais index.html (page blanche).
+          test "$(curl -s -o /dev/null -w '%{http_code}' $base/assets/absent-0000.js)" = 404
+          # Route du front inconnue : index.html (routage cote navigateur).
+          curl -fsS $base/une/route/du/front | grep '<div id="root">' > /dev/null
+          # Identifiant de requete dans le journal du proxy (transmis a l'API).
+          docker compose logs proxy | grep -E 'rid=[0-9a-f]{32}' > /dev/null
+      - name: Limite de /api/auth/ par client derriere un frontal (X-Forwarded-For)
+        run: |
+          login() {  # $1 : X-Forwarded-For pose par le frontal
+            curl -s -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: $1" \
+              -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8080/api/auth/login
+          }
+          for _ in $(seq 25); do code=$(login 203.0.113.1); done
+          echo "203.0.113.1 apres 25 essais -> $code"
+          test "$code" = 429
+          # Un autre client garde son propre quota.
+          code=$(login 203.0.113.2); echo "203.0.113.2 -> $code"; test "$code" != 429
+          # Une adresse inventee a gauche par le client ne change rien : seule
+          # celle ajoutee par le frontal (a droite) compte.
+          code=$(login '198.51.100.7, 203.0.113.1'); echo "usurpation -> $code"; test "$code" = 429
+      - name: Sauvegarde de la base et ping de surveillance
+        run: |
+          # Sauvegarde reelle (backup sans aucune capacite). Cible du ping : le
+          # proxy, branche le temps du test sur le reseau egress de backup ;
+          # l'appel se retrouve dans son journal.
+          egress=${COMPOSE_PROJECT_NAME}_egress
+          docker network connect "$egress" sentinel-proxy
+          docker compose exec -T -e BACKUP_PING_URL=http://sentinel-proxy:8080/api/health backup \
+            sh /usr/local/bin/sauvegarde-base.sh maintenant | tee sauvegarde.log
+          docker network disconnect "$egress" sentinel-proxy
+          grep -q '^sauvegarde.ok ' sauvegarde.log
+          docker compose logs proxy | grep '/api/health' | grep 'Wget' > /dev/null
+          # Reseaux data et egress seulement : ml (reseau app seul) injoignable.
+          if docker compose exec -T backup wget -q -T 5 -O /dev/null http://ml:8100/health; then
+            echo "backup joint ml"; exit 1
+          fi
+          # Heure invalide : le service refuse de demarrer (code 1, message
+          # sauvegarde.config). timeout : sans la validation, la boucle de
+          # sauvegarde ne rendrait jamais la main ; -k : le client docker
+          # transmet SIGTERM au sh du conteneur (PID 1), qui l'ignore.
+          rc=0
+          out=$(timeout -k 10 60 docker compose run --rm -T --no-deps -e BACKUP_HOUR=24 backup 2>&1) || rc=$?
+          echo "$out"
+          test "$rc" = 1
+          grep -qF 'sauvegarde.config BACKUP_HOUR invalide (24)' <<< "$out"
       - name: Metriques exposees en interne, jamais publiees par le proxy
         run: |
           for path in /api/metrics /api/metrics/ /api//metrics /api/%6detrics; do
@@ -96,6 +172,14 @@ jobs:
           done
           docker compose exec -T api python -c "import urllib.request, sys; \
             sys.exit(b'http_requests_total' not in urllib.request.urlopen('http://localhost:8000/metrics').read())"
+      # Conteneurs durcis (cap_drop, no-new-privileges) : aucun ne doit avoir
+      # redemarre, y compris feed et scheduler, qui n'ont pas de healthcheck.
+      - name: Aucun conteneur n'a redemarre
+        run: |
+          docker compose ps -aq \
+            | xargs docker inspect -f '{{.Name}} {{.State.Status}} redemarrages={{.RestartCount}}' \
+            | tee etat.txt
+          if grep -v ' running redemarrages=0$' etat.txt; then exit 1; fi
       - name: Journaux en cas d'echec
         if: failure()
         run: docker compose logs --no-color
