@@ -140,15 +140,29 @@ jobs:
           code=$(login '198.51.100.7, 203.0.113.1'); echo "usurpation -> $code"; test "$code" = 429
       - name: Sauvegarde de la base et ping de surveillance
         run: |
-          # Ping vers le proxy (reseau app) : l'appel se retrouve dans son journal.
-          docker compose exec -T -e BACKUP_PING_URL=http://proxy:8080/api/health backup \
+          # Sauvegarde reelle (backup sans aucune capacite). Cible du ping : le
+          # proxy, branche le temps du test sur le reseau egress de backup ;
+          # l'appel se retrouve dans son journal.
+          egress=${COMPOSE_PROJECT_NAME}_egress
+          docker network connect "$egress" sentinel-proxy
+          docker compose exec -T -e BACKUP_PING_URL=http://sentinel-proxy:8080/api/health backup \
             sh /usr/local/bin/sauvegarde-base.sh maintenant | tee sauvegarde.log
+          docker network disconnect "$egress" sentinel-proxy
           grep -q '^sauvegarde.ok ' sauvegarde.log
           docker compose logs proxy | grep '/api/health' | grep 'Wget' > /dev/null
-          # Heure invalide : le service refuse de demarrer.
-          if docker compose run --rm -T --no-deps -e BACKUP_HOUR=24 backup; then
-            echo "BACKUP_HOUR=24 accepte"; exit 1
+          # Reseaux data et egress seulement : ml (reseau app seul) injoignable.
+          if docker compose exec -T backup wget -q -T 5 -O /dev/null http://ml:8100/health; then
+            echo "backup joint ml"; exit 1
           fi
+          # Heure invalide : le service refuse de demarrer (code 1, message
+          # sauvegarde.config). timeout : sans la validation, la boucle de
+          # sauvegarde ne rendrait jamais la main ; -k : le client docker
+          # transmet SIGTERM au sh du conteneur (PID 1), qui l'ignore.
+          rc=0
+          out=$(timeout -k 10 60 docker compose run --rm -T --no-deps -e BACKUP_HOUR=24 backup 2>&1) || rc=$?
+          echo "$out"
+          test "$rc" = 1
+          grep -qF 'sauvegarde.config BACKUP_HOUR invalide (24)' <<< "$out"
       - name: Metriques exposees en interne, jamais publiees par le proxy
         run: |
           for path in /api/metrics /api/metrics/ /api//metrics /api/%6detrics; do

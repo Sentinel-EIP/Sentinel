@@ -5,7 +5,9 @@
 # Cloisonnement :
 #   data (internal) : db, redis <- api, worker, feed, scheduler, backup
 #                     aucune route sortante, aucun port
-#   app             : api, worker, feed, ml, frontend, proxy, backup
+#   app             : api, worker, feed, ml, frontend, proxy
+#   egress          : backup seul (sortie Internet pour BACKUP_PING_URL, sans
+#                     acces a ml, frontend ni proxy)
 # Chaque service ne recoit que les variables dont il a besoin (pas d'env_file
 # global) ; les valeurs viennent du .env par interpolation.
 
@@ -86,8 +88,10 @@ services:
     container_name: sentinel-backup
     restart: unless-stopped
     entrypoint: ["/bin/sh", "/usr/local/bin/sauvegarde-base.sh"]
-    # Reste root (le volume db-backups appartient a root) ; aucun gain de droits.
+    # Reste root (le volume db-backups appartient a root), mais sans aucune
+    # capacite : root ecrit dans ses propres fichiers sans CAP_DAC_OVERRIDE.
     security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
     environment:
       TZ: ${TZ:-Europe/Paris}
       PGHOST: db
@@ -103,8 +107,10 @@ services:
     depends_on:
       db: { condition: service_healthy }
     logging: *logging
-    # app : sortie Internet pour BACKUP_PING_URL.
-    networks: [data, app]
+    # egress : sortie Internet pour BACKUP_PING_URL. Pas app : ce conteneur
+    # detient le mot de passe de la base et les dumps, il n'a rien a faire
+    # aupres de ml, frontend ou proxy (api, worker, feed restent sur data).
+    networks: [data, egress]
 
   redis:
     # Version et digest epingles, comme db ; Dependabot propose les montees.
@@ -317,6 +323,7 @@ networks:
   data:      # db + redis + services qui y accedent : ni port publiable, ni Internet
     internal: true
   app:       # services applicatifs + proxy
+  egress:    # sortie Internet seule (backup)
 
 volumes:
   db-data-pg18:
