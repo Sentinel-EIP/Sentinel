@@ -1,5 +1,9 @@
-# Mises a jour des dependances proposees par PR vers dev, chaque lundi, une PR
-# groupee par ecosysteme (aucune si rien n'a bouge).
+# Mises a jour des dependances proposees par PR vers dev, chaque lundi.
+# Par ecosysteme : une PR groupee pour les versions mineures et correctives,
+# et une PR par version majeure (elles cassent souvent la compatibilite : on
+# les evalue une par une). Aucune PR si rien n'a bouge.
+# Les correctifs de securite (failles connues) arrivent en plus, sans attendre
+# le lundi.
 version: 2
 
 updates:
@@ -12,6 +16,7 @@ updates:
     groups:
       python:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
 
   - package-ecosystem: npm
     directory: /frontend
@@ -21,6 +26,7 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
 
   # Images de base des Dockerfiles (python, node, nginx). Les versions de
   # Python et de Node se changent a la main : elles touchent aussi la CI.
@@ -32,6 +38,7 @@ updates:
     groups:
       images:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
     ignore:
       - dependency-name: python
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
@@ -47,6 +54,7 @@ updates:
     groups:
       compose:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
 
   # Actions epinglees par SHA : Dependabot met a jour le SHA et le commentaire.
   - package-ecosystem: github-actions
@@ -57,3 +65,4 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+        update-types: ["minor", "patch"]

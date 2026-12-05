@@ -4,7 +4,6 @@ from functools import lru_cache
 from typing import Literal
 from urllib.parse import quote
 
-from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,12 +24,24 @@ class Settings(BaseSettings):
     REDIS_PORT: int = 6379
     REDIS_PASSWORD: str = ""
 
-    API_SECRET_KEY: str = ""  # signe les jetons JWT ; 32 caracteres minimum
-    ACCESS_TOKEN_MINUTES: int = 60
-    # Inscription libre. Non renseignee : ouverte en local seulement, fermee sur
-    # tout environnement partage (shared-dev, staging, production). true ou false
-    # force le choix, par exemple pour ouvrir une beta. Lire `registration_open`.
-    AUTH_ALLOW_REGISTRATION: bool | None = None
+    # Cle des empreintes HMAC des jetons (sessions, invitations, reinitialisations).
+    # 32 caracteres minimum. La changer deconnecte tout le monde.
+    API_SECRET_KEY: str = ""
+    # Adresse publique de l'application : liens des emails, et seule origine
+    # (avec API_CORS_ORIGINS) acceptee pour une requete qui modifie quelque chose.
+    APP_URL: str = "http://localhost:8080"
+    SESSION_IDLE_DAYS: int = 7  # inactivite avant deconnexion
+    SESSION_MAX_DAYS: int = 30  # duree maximale d'une session
+    INVITATION_DAYS: int = 7
+    PASSWORD_RESET_MINUTES: int = 60
+    # Envoi des emails (SMTP standard, tout fournisseur). SMTP_HOST vide : aucun
+    # email ; l'admin transmet lui-meme le lien d'invitation ou de reinitialisation.
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM: str = "Sentinel <no-reply@localhost>"
+    SMTP_STARTTLS: bool = True
     API_CORS_ORIGINS: str = "http://localhost:5173"
     ML_SERVICE_URL: str = "http://ml:8100"
 
@@ -38,21 +49,26 @@ class Settings(BaseSettings):
     # ne sert que les donnees de marche, sans le blocage geographique (HTTP 451)
     # d'api.binance.com.
     BINANCE_BASE_URL: str = "https://data-api.binance.vision"
-    MARKET_SYMBOLS: str = "BTCEUR,ETHEUR"
+    # Actifs collectes : table `assets` (is_active), plus de liste en config.
     MARKET_TIMEFRAMES: str = "1h,1d"
     MARKET_BACKFILL_DAYS: int = 90  # historique charge au premier passage
 
-    @field_validator("AUTH_ALLOW_REGISTRATION", mode="before")
-    @classmethod
-    def _vide_vaut_non_renseigne(cls, value: object) -> object:
-        # La compose transmet une chaine vide quand la variable n'est pas definie.
-        return None if value == "" else value
+    # Prix en direct (service feed, app/feed). Fournisseur du flux : une cle de
+    # app.feed.providers.PROVIDERS, egale a la colonne `source` des actifs qu'il
+    # diffuse. Changer de source : ecrire un module, puis changer cette variable.
+    FEED_PROVIDER: str = "binance"
+    # Flux temps reel de Binance reserve aux donnees de marche (pendant de
+    # data-api.binance.vision pour l'historique).
+    BINANCE_STREAM_URL: str = "wss://data-stream.binance.vision"
 
     @property
-    def registration_open(self) -> bool:
-        if self.AUTH_ALLOW_REGISTRATION is not None:
-            return self.AUTH_ALLOW_REGISTRATION
-        return self.ENVIRONMENT == "local"
+    def cookie_secure(self) -> bool:
+        """Cookie de session en HTTPS seulement, sauf en local (http://localhost)."""
+        return self.ENVIRONMENT != "local"
+
+    @property
+    def allowed_origins(self) -> set[str]:
+        return {self.APP_URL.rstrip("/"), *self.cors_origins}
 
     @property
     def database_url(self) -> str:
@@ -70,10 +86,6 @@ class Settings(BaseSettings):
     @property
     def cors_origins(self) -> list[str]:
         return _split(self.API_CORS_ORIGINS)
-
-    @property
-    def market_symbols(self) -> list[str]:
-        return [s.upper() for s in _split(self.MARKET_SYMBOLS)]
 
     @property
     def market_timeframes(self) -> list[str]:

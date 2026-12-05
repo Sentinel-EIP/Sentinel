@@ -35,7 +35,11 @@ services:
 
   # ------------------------------------------------ Couche 1-2 : donnees
   db:
-    image: timescale/timescaledb:latest-pg16
+    # Version et digest epingles : meme image en local, en CI et en deploiement.
+    # Dependabot (docker-compose) propose les montees de version. Changer de
+    # version majeure de PostgreSQL (pg18 -> pg19) exige un dump/restore et un
+    # nouveau volume (db-data-pg19).
+    image: timescale/timescaledb:2.32.2-pg18@sha256:6b38681d5832254df944b5af2afaaacbe624fe51d6a3027d0a6413da4240eedf
     container_name: sentinel-db
     restart: unless-stopped
     environment:
@@ -46,7 +50,11 @@ services:
       APP_DB_USER: ${APP_DB_USER:-sentinel_app}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?APP_DB_PASSWORD manquant (openssl rand -hex 32)}
     volumes:
-      - db-data:/var/lib/postgresql/data
+      # Depuis PostgreSQL 18, l'image range ses donnees dans
+      # /var/lib/postgresql/18/docker : le volume se monte un niveau au-dessus.
+      # Volume nomme par version majeure : l'ancien (db-data, PostgreSQL 16)
+      # n'est jamais reutilise par erreur.
+      - db-data-pg18:/var/lib/postgresql
       # :z : label SELinux partage, sinon un hote Fedora refuse la lecture du
       # script (Permission denied). Sans effet sans SELinux.
       - ./infra/db/init/10-app-role.sh:/docker-entrypoint-initdb.d/10-app-role.sh:ro,z
@@ -60,8 +68,31 @@ services:
     networks: [data]
     logging: *logging
 
+  # Sauvegarde nocturne de la base (#191). Meme image que db : pg_dump a la
+  # version exacte du serveur. Role APPLICATIF : le superutilisateur reste dans
+  # db. Restauration et envoi hors du serveur : docs/SAUVEGARDE-BASE.md.
+  backup:
+    image: timescale/timescaledb:2.32.2-pg18@sha256:6b38681d5832254df944b5af2afaaacbe624fe51d6a3027d0a6413da4240eedf
+    container_name: sentinel-backup
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/usr/local/bin/sauvegarde-base.sh"]
+    environment:
+      TZ: ${TZ:-Europe/Paris}
+      PGHOST: db
+      PGUSER: ${APP_DB_USER:-sentinel_app}
+      PGPASSWORD: ${APP_DB_PASSWORD:?APP_DB_PASSWORD manquant (openssl rand -hex 32)}
+      PGDATABASE: ${POSTGRES_DB:-sentinel}
+      BACKUP_HOUR: ${BACKUP_HOUR:-03}
+    volumes:
+      - ./infra/db/sauvegarde-base.sh:/usr/local/bin/sauvegarde-base.sh:ro,z
+      - db-backups:/sauvegardes
+    depends_on:
+      db: { condition: service_healthy }
+    logging: *logging
+    networks: [data]
+
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     container_name: sentinel-redis
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes",
@@ -93,10 +124,14 @@ services:
     environment:
       <<: [*common-env, *db-env, *redis-env]
       API_SECRET_KEY: ${API_SECRET_KEY:?API_SECRET_KEY manquant (openssl rand -hex 32)}
-      ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-60}
-      # Vide : l'API decide selon ENVIRONMENT (ouverte en local seulement).
-      AUTH_ALLOW_REGISTRATION: ${AUTH_ALLOW_REGISTRATION:-}
+      APP_URL: ${APP_URL:-http://localhost:8080}
       API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:5173}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-Sentinel <no-reply@localhost>}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
       ML_SERVICE_URL: http://ml:8100
     depends_on:
       db: { condition: service_healthy }
@@ -121,7 +156,6 @@ services:
     environment:
       <<: [*common-env, *db-env, *redis-env]
       # Collecte des bougies (API publique, sans cle) : sortie Internet par app.
-      MARKET_SYMBOLS: ${MARKET_SYMBOLS:-BTCEUR,ETHEUR}
       MARKET_TIMEFRAMES: ${MARKET_TIMEFRAMES:-1h,1d}
       MARKET_BACKFILL_DAYS: ${MARKET_BACKFILL_DAYS:-90}
       # Seul consommateur futur des cles d'exchange (ordres) ; inutilisees.
@@ -163,6 +197,29 @@ services:
     depends_on:
       redis: { condition: service_healthy }
     networks: [data]
+    logging: *logging
+
+  # ------------------------------------------- Prix en direct (#177)
+  # Une seule connexion au flux de prix du fournisseur (Binance : flux public,
+  # sans cle) pour les actifs suivis ; publie les prix dans Redis chaque
+  # seconde. L'api les relaie aux navigateurs sur /ws/prices.
+  # Base : liste des actifs suivis, relue chaque minute. Internet : par app.
+  feed:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.backend
+    container_name: sentinel-feed
+    restart: unless-stopped
+    command: ["python", "-m", "app.feed"]
+    environment:
+      <<: [*common-env, *db-env, *redis-env]
+      FEED_PROVIDER: ${FEED_PROVIDER:-binance}
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      # Table assets creee par les migrations de l'api.
+      api: { condition: service_healthy }
+    networks: [data, app]
     logging: *logging
 
   # ----------------------------------- Couche 2 : modeles IA, image separee
@@ -232,6 +289,7 @@ networks:
   app:       # services applicatifs + proxy
 
 volumes:
-  db-data:
+  db-data-pg18:
+  db-backups:
   redis-data:
   ml-models:

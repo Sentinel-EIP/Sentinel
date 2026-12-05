@@ -1,6 +1,6 @@
 # SENTINEL
 
-**Plateforme d'aide à la décision d'investissement, locale-first et orientée risque**
+**Plateforme d'aide à la décision d'investissement, orientée risque**
 
 
 Sentinel est un projet EIP centre sur la robustesse, la transparence et le
@@ -14,7 +14,7 @@ controle utilisateur. Le projet combine :
 ## Fonctionnalités clés
 
 - **Architecture modulaire** : ingestion données, analyse IA, synthèse, risk governor, exécution, interface.
-- **Approche local-first** : limitation de la dépendance cloud et meilleure maîtrise des données.
+- **Application web hébergée** : la bêta (mars-mai 2027) tournera sur le serveur de l'équipe ; seul le pont MetaTrader 5 (un Expert Advisor, « Sentinel Bridge ») s'installera chez l'utilisateur.
 - **IA explicable** : recommandations traçables et auditables.
 - **Résilience** : mode dégradé et continuité de service en cas de panne d'un module.
 
@@ -28,34 +28,52 @@ done
 ./scripts/dev.sh up            # l'api applique les migrations a son demarrage
 ```
 
-API sur http://localhost:8000/docs, frontend sur http://localhost:5173 : creer
-un compte depuis l'ecran de connexion. Les bougies BTCEUR et ETHEUR arrivent
-dans la minute (collecte au demarrage du worker, puis tous les quarts d'heure).
+API sur http://localhost:8000/docs, frontend sur http://localhost:5173.
+
+Les comptes se creent sur invitation. Pour le premier :
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml \
+  exec api python -m app.cli inviter <email> --admin
+```
+
+puis ouvrir le lien affiche. Les emails du dev sont visibles sur
+http://localhost:8025 (Mailpit). Les bougies BTCEUR et ETHEUR arrivent dans la
+minute (collecte au demarrage du worker, puis tous les quarts d'heure).
 Voir [CONTRIBUTING.md](CONTRIBUTING.md) pour les commandes et conventions.
 
 ## API
 
-Toutes les routes, sauf `/health*` et `/auth/*`, exigent un jeton
-(`Authorization: Bearer ...`, obtenu par `/auth/login`).
+Toutes les routes, sauf `/health*` et `/auth/*`, exigent une session : un
+cookie httpOnly pose par `/auth/login` ou `/auth/register`. Les routes `/admin/*`
+sont reservees aux administrateurs. Une requete qui modifie quelque chose doit
+venir de l'application (`APP_URL` ou `API_CORS_ORIGINS`).
 
 | Route                         | Role                                              |
 | ----------------------------- | ------------------------------------------------- |
-| `POST /auth/register`, `/auth/login` | inscription, connexion (JWT)               |
+| `POST /auth/login`, `/auth/logout` | connexion par email, deconnexion (cookie de session) |
+| `POST /auth/invitation`, `/auth/register` | verifier une invitation, creer le compte |
+| `POST /auth/password/forgot`, `/auth/password/reset` | lien par email, nouveau mot de passe |
+| `POST /admin/invitations`, `GET` et `DELETE` | inviter (lien toujours renvoye), lister, revoquer |
+| `GET /admin/users`, `POST /admin/users/{id}/password-reset` | comptes, lien de reinitialisation de secours |
 | `GET /users/me`, `/users/me/activity` | compte et journal d'actions               |
+| `GET /market/assets`, `/market/assets/{symbol}` | actifs suivis, dernier prix, historique disponible |
 | `GET /market/symbols`, `/market/candles` | historique de marche (TimescaleDB)     |
 | `POST /analysis/volatility`   | cone de volatilite (service ML), enregistre       |
 | `GET /analysis/results`       | historique des resultats IA de l'utilisateur      |
 | `GET /risk/summary`, `/alerts` | volatilite, drawdowns, alertes de seuil          |
+| `WS /ws/prices`               | prix en direct des actifs suivis (protocole : `backend/app/api/routes/live.py`) |
 
 Services : `api`, `worker` (collecte, jobs), `scheduler` (planification),
-`ml` (modeles), `db` (PostgreSQL + TimescaleDB), `redis`, `frontend`, `proxy`.
+`feed` (prix en direct, une connexion au flux Binance), `ml` (modeles), `db` (PostgreSQL + TimescaleDB), `backup` (sauvegarde nocturne
+de la base, voir `docs/SAUVEGARDE-BASE.md`), `redis`, `frontend`, `proxy`.
 
 ## Stack
 
 | Couche        | Technologies                                        |
 | ------------- | --------------------------------------------------- |
 | Backend       | Python 3.11, FastAPI, SQLModel, Alembic, Celery      |
-| Donnees       | PostgreSQL 16 + TimescaleDB, Redis                   |
+| Donnees       | PostgreSQL 18 + TimescaleDB, Redis                   |
 | IA / ML       | PyTorch, scikit-learn, ta, transformers              |
 | Frontend      | React 19, Vite, Zustand, TradingView Lightweight Charts |
 | Infra         | Docker, Docker Compose, Nginx                        |

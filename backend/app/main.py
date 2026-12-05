@@ -5,10 +5,11 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_fastapi_instrumentator import Instrumentator
 
-from app.api.routes import analysis, auth, health, market, risk, users
+from app.api.routes import admin, analysis, auth, health, live, market, risk, users
 from app.core.config import get_settings
 from app.core.errors import install_error_handlers
 from app.core.logging import configure_logging, log
+from app.core.origin import check_origin
 from app.core.security import check_secret_key
 
 configure_logging()
@@ -25,7 +26,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="Sentinel API",
     version="0.1.0",
-    description="Aide a la decision d'investissement, locale-first et orientee risque.",
+    description="Outil d'aide a la decision pour les traders, oriente risque.",
     lifespan=lifespan,
 )
 
@@ -37,13 +38,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.middleware("http")(check_origin)
 install_error_handlers(app)
 app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(users.router)
+app.include_router(admin.router)
 app.include_router(market.router)
 app.include_router(analysis.router)
 app.include_router(risk.router)
+app.include_router(live.router)
 
 # /metrics : scrape interne par Prometheus (api:8000/metrics), jamais expose par
 # le proxy (infra/nginx/nginx.conf). Sous gunicorn, les compteurs des workers

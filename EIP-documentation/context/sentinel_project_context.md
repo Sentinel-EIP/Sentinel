@@ -1,9 +1,9 @@
 # Présentation initiale du projet
 
 > [!WARNING]
-> Cette présentation date du lancement du projet, avant le recentrage du 30 août 2026. Depuis, la vision validée fait de Sentinel un outil d'accompagnement visuel et de prévention, pas un robot de trading automatique, et l'exécution des trades est repoussée après le MVP. La vision à jour est dans la page « Vision et périmètre du MVP » de l'espace Outline de l'équipe.
+> Cette présentation date du lancement du projet, avant le recentrage du 30 août 2026. Depuis, la vision validée fait de Sentinel un outil d'accompagnement visuel et de prévention, pas un robot de trading automatique, et l'exécution des trades est repoussée après le MVP. Le 2026-12-01, le projet passe en SaaS : la bêta (mars-mai 2027) tournera sur le serveur de l'équipe, en application web, et seul le pont MetaTrader 5 (un Expert Advisor, « Sentinel Bridge ») s'installera chez l'utilisateur. La vision à jour est dans la page « Vision et périmètre du MVP » de l'espace Outline de l'équipe.
 
-Sentinel est un système d’IA local d’aide et d’exécution d’investissement, conçu pour analyser les marchés financiers de manière disciplinée, compréhensible et contrôlable par l’utilisateur.
+Sentinel est un système d’IA d’aide et d’exécution d’investissement, conçu pour analyser les marchés financiers de manière disciplinée, compréhensible et contrôlable par l’utilisateur.
 
 Aujourd’hui, beaucoup de systèmes d'investissement automatisé promettent des performances irréalistes, reposent sur des boîtes noires ou exposent inutilement le capital. Résultat : perte de contrôle, sur-optimisation et risques mal maîtrisés.
 
@@ -13,14 +13,13 @@ L’objectif n’est pas de « battre le marché », mais de survivre aux march�
 
 ## À propos de nous
 
-Sentinel est un système d’IA local d’aide et d’exécution d’investissement qui analyse les marchés de façon disciplinée, transparente et sous le contrôle de l’utilisateur. Contrairement aux solutions automatisées opaques et orientées performance à tout prix, Sentinel privilégie la maîtrise du risque et la robustesse. Son objectif n’est pas de battre le marché, mais d’y survivre, quels que soient les régimes.
+Sentinel est un système d’IA d’aide et d’exécution d’investissement qui analyse les marchés de façon disciplinée, transparente et sous le contrôle de l’utilisateur. Contrairement aux solutions automatisées opaques et orientées performance à tout prix, Sentinel privilégie la maîtrise du risque et la robustesse. Son objectif n’est pas de battre le marché, mais d’y survivre, quels que soient les régimes.
 
 ## Contexte et problématique
 
 Les systèmes automatisés d’investissement se démocratisent rapidement, notamment grâce à l’IA et aux plateformes de trading accessibles au grand public. Cependant, ces solutions présentent plusieurs limites :
 
 - fonctionnement souvent opaque (« boîte noire ») ;
-- dépendance à des infrastructures cloud ;
 - optimisation centrée sur la performance plutôt que la gestion du risque ;
 - perte de contrôle pour l’utilisateur.
 
@@ -28,7 +27,7 @@ Ce projet s’inscrit dans une démarche visant à proposer une alternative plus
 
 ## Vision
 
-L’objectif du projet Sentinel est de concevoir un système local capable :
+L’objectif du projet Sentinel est de concevoir un système capable :
 
 - d’analyser les marchés financiers via plusieurs modèles d’IA spécialisés ;
 - de synthétiser ces analyses en signaux compréhensibles ;
@@ -49,7 +48,6 @@ Plusieurs solutions existent déjà dans le domaine.
 
 Ils offrent plus de flexibilité mais nécessitent souvent des compétences techniques importantes et restent orientés performance. Sentinel se distingue par :
 
-- une exécution locale ;
 - une gouvernance forte du risque ;
 - une architecture explicable ;
 - une priorité donnée à la robustesse.
@@ -76,12 +74,11 @@ Le système collecte différents types de données :
 
 - prix de marché (OHLCV) ;
 - volumes ;
-- indicateurs techniques calculés localement ;
+- indicateurs techniques calculés par Sentinel ;
 - éventuellement flux macroéconomiques ou news.
 
-Les données sont stockées localement afin de garantir :
+Les données sont stockées sur le serveur de l’équipe afin de garantir :
 
-- indépendance vis-à-vis du cloud ;
 - confidentialité ;
 - traçabilité complète des décisions.
 
@@ -109,7 +106,7 @@ Ce module garantit que l’exécution reste toujours dans un cadre maîtrisé.
 
 ## Interface utilisateur
 
-Sentinel intègre une interface locale accessible via navigateur. Elle permet :
+Sentinel intègre une interface web accessible via navigateur. Elle permet :
 
 - le suivi de l’état du marché et du système ;
 - la consultation des positions ouvertes ;
@@ -181,7 +178,6 @@ Sentinel propose une approche prudente de l’automatisation de l’investisseme
 
 - transparence ;
 - contrôle utilisateur ;
-- gestion stricte du risque ;
-- autonomie locale.
+- gestion stricte du risque.
 
 Ce projet vise à démontrer la faisabilité d’un système d’IA financière discipliné, explicable et centré sur la robustesse.

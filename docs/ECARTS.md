@@ -43,11 +43,12 @@ Dernière revue : 2026-10-04.
 - **Exposition** : faible. La base n'est sur aucun reseau publie (`data` est
   `internal`) ; ces binaires servent a l'initialisation ou sont inutilises.
 - **Controle** : aucun scan automatique de cette image (la CI ne scanne que les
-  images construites par le depot). Dependabot en propose les mises a jour ;
-  version a epingler (issue #193).
+  images construites par le depot). Depuis le 2026-12-01, l'image est epinglee
+  par version et digest (`2.32.2-pg18@sha256:...`, #193) ; Dependabot en propose
+  les mises a jour.
 - **Pour rendre le scan bloquant un jour** :
   1. Image derivee `infra/docker/Dockerfile.db`, `FROM` un tag precis
-     (`timescale/timescaledb:<version>-pg16`) epingle par digest, avec
+     (`timescale/timescaledb:<version>-pg18`) epingle par digest, avec
      `apk upgrade --no-cache` (corrige `libexpat`).
   2. Retirer ce qui ne sert pas a l'execution :
      - `timescaledb-parallel-copy` : outil d'import en ligne de commande,
@@ -127,9 +128,10 @@ publique depuis septembre 2026). Reste a la deployer pour de vrai.
 
 ## E7 — Images de base par tag mobile
 
-- `python:3.11-slim`, `node:22-alpine`, `timescale/timescaledb:latest-pg16`,
-  `redis:7-alpine` : tags mobiles, pas de digest. Deux builds du meme commit
-  peuvent differer. nginx est epingle par version (`1.31.7-alpine`).
+- `python:3.11-slim`, `node:22-alpine`, `redis:7-alpine` : tags mobiles, pas
+  de digest. Deux builds du meme commit peuvent differer. nginx est epingle par
+  version (`1.31.7-alpine`), TimescaleDB par version et digest
+  (`2.32.2-pg18`, depuis le 2026-12-03, #193).
 - Dependabot (`.github/dependabot.yml`) propose chaque semaine une PR groupee
   par ecosysteme : images, uv, npm, GitHub Actions.
 - L'`apk upgrade` des images nginx et l'`apt-get upgrade` des images Python sont
@@ -208,23 +210,24 @@ le 2026-09-30, puis retirer cette entrée.
   technique (US3.1, US3.3, US3.4 ; plan de test bêta, F6 et F8 ; plan CI/CD,
   section 3).
 
-## E11 — Securite basique : limites connues de l'authentification
+## E11 — Authentification : resolu en grande partie le 2026-12-03 (#210)
 
-Authentification par jeton JWT (HS256, `API_SECRET_KEY`, 60 min) et mots de
-passe argon2. Suffisant pour un usage local a quatre ; a reprendre avant tout
-environnement partage :
+Les limites relevees ici (pas de limitation des tentatives, jeton lisible par le
+JavaScript, pas de revocation, inscription libre) sont corrigees :
 
-- **Pas de limitation des tentatives de connexion** : un mot de passe faible se
-  devine par force brute. Les echecs sont journalises (`login_failed`).
-- **Jeton en `sessionStorage`** : une faille XSS dans le frontend permettrait de
-  le voler. Alternative : cookie `HttpOnly` + protection CSRF.
-- **Pas de revocation** : un jeton reste valide jusqu'a son expiration, meme
-  apres deconnexion. Pas de jeton de rafraichissement : reconnexion toutes les
-  heures.
-- **Inscription** : sans `AUTH_ALLOW_REGISTRATION`, elle n'est ouverte qu'avec
-  `ENVIRONMENT=local`, et fermee sur tout environnement partage. Ouvrir une
-  beta demande `AUTH_ALLOW_REGISTRATION=true`, a combiner avec une limitation
-  des tentatives (ci-dessus) avant toute exposition.
+- comptes **sur invitation** seulement (lien a usage unique, 7 jours) ;
+- session dans un **cookie httpOnly** (Secure hors local, SameSite=Lax), stockee
+  cote serveur sous forme d'empreinte HMAC : **deconnexion reelle**, et toutes
+  les sessions fermees apres une reinitialisation du mot de passe ;
+- **controle de l'origine** des requetes qui modifient quelque chose (CSRF) ;
+- **limitation des tentatives** sur `/api/auth/` par le proxy (10 par minute et
+  par IP, puis 429).
+
+Reste connu :
+
+- pas de double authentification ni de verrouillage de compte apres des echecs
+  (les echecs sont journalises, `login_failed`) ;
+- sans le proxy (dev sur les ports 8000 et 5173), pas de limitation ;
 - `/docs` et `/openapi.json` restent publics via le proxy (`/api/docs`).
 
 ## E12 — Donnees de marche : une seule source

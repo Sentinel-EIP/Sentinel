@@ -2,60 +2,42 @@ import { create } from "zustand";
 
 import { apiFetch } from "../api/client";
 
-// Jeton en sessionStorage : survit a un rechargement, pas a la fermeture de
-// l'onglet. Stockage indisponible (navigation privee...) : session en memoire.
-const KEY = "sentinel.session";
-
-interface Session {
-  token: string;
-  username: string;
-}
-
-function load(): Session | null {
-  try {
-    const raw = sessionStorage.getItem(KEY);
-    return raw ? (JSON.parse(raw) as Session) : null;
-  } catch {
-    return null;
-  }
-}
-
-function save(session: Session | null): void {
-  try {
-    if (session) sessionStorage.setItem(KEY, JSON.stringify(session));
-    else sessionStorage.removeItem(KEY);
-  } catch {
-    // stockage indisponible : la session reste en memoire
-  }
+// La session vit dans un cookie httpOnly gere par l'API : rien n'est stocke
+// cote navigateur. Au chargement, /users/me dit si la session est encore valide.
+interface User {
+  id: number;
+  email: string;
+  is_admin: boolean;
 }
 
 interface AuthState {
-  token: string | null;
-  username: string | null;
-  login: (username: string, password: string) => Promise<void>;
-  register: (username: string, password: string) => Promise<void>;
-  logout: () => void;
+  user: User | null;
+  restore: () => Promise<void>;
+  login: (email: string, password: string) => Promise<void>;
+  register: (invitationToken: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
 }
 
-const initial = load();
-
-export const useAuth = create<AuthState>((set, get) => ({
-  token: initial?.token ?? null,
-  username: initial?.username ?? null,
-  login: async (username, password) => {
-    const { access_token } = await apiFetch<{ access_token: string }>("/auth/login", {
-      method: "POST",
-      body: { username, password },
-    });
-    save({ token: access_token, username });
-    set({ token: access_token, username });
+export const useAuth = create<AuthState>((set) => ({
+  user: null,
+  restore: async () => {
+    try {
+      set({ user: await apiFetch<User>("/users/me") });
+    } catch {
+      set({ user: null });
+    }
   },
-  register: async (username, password) => {
-    await apiFetch("/auth/register", { method: "POST", body: { username, password } });
-    await get().login(username, password);
+  login: async (email, password) => {
+    set({ user: await apiFetch<User>("/auth/login", { method: "POST", body: { email, password } }) });
   },
-  logout: () => {
-    save(null);
-    set({ token: null, username: null });
+  register: async (token, password) => {
+    set({ user: await apiFetch<User>("/auth/register", { method: "POST", body: { token, password } }) });
+  },
+  logout: async () => {
+    try {
+      await apiFetch("/auth/logout", { method: "POST" });
+    } finally {
+      set({ user: null });
+    }
   },
 }));

@@ -6,7 +6,7 @@ Sentinel — projet innovant Epitech (Tech4)
 
 ### Origine du projet
 
-Sentinel est né de l'observation que les systèmes d'investissement automatisés deviennent de plus en plus accessibles au grand public, mais que la plupart des solutions souffrent de défauts critiques : opacité (systèmes « boîte noire »), dépendance au cloud, optimisation centrée sur la performance au détriment de la gestion du risque, et perte de contrôle pour l'utilisateur.
+Sentinel est né de l'observation que les systèmes d'investissement automatisés deviennent de plus en plus accessibles au grand public, mais que la plupart des solutions souffrent de défauts critiques : opacité (systèmes « boîte noire »), optimisation centrée sur la performance au détriment de la gestion du risque, et perte de contrôle pour l'utilisateur.
 
 Ce projet est né de la volonté de créer une alternative qui privilégie la transparence, le contrôle utilisateur et la préservation du capital plutôt que la performance maximale.
 
@@ -14,19 +14,17 @@ Ce projet est né de la volonté de créer une alternative qui privilégie la tr
 
 Les solutions d'investissement automatisé actuelles présentent plusieurs limites :
 - **Fonctionnement opaque** : les utilisateurs ne peuvent pas comprendre comment les décisions sont prises
-- **Dépendance au cloud** : les données et l'exécution reposent sur des infrastructures externes
 - **Obsession de la performance** : les systèmes sont optimisés pour les rendements plutôt que la gestion du risque
 - **Perte de contrôle** : les utilisateurs ne peuvent pas intervenir ou comprendre le comportement du système
 - **Trading émotionnel** : les émotions humaines mènent à de mauvaises décisions d'investissement
 
 ### Solution proposée
 
-Sentinel est un **système d'IA local d'aide et d'exécution d'investissement** qui :
+Sentinel est un **système d'IA d'aide et d'exécution d'investissement** qui :
 - Analyse les marchés financiers via plusieurs modèles d'IA spécialisés
 - Synthétise les analyses en signaux compréhensibles
 - Propose ou exécute des décisions disciplinées
 - Maintient un contrôle utilisateur permanent
-- Fonctionne entièrement en local (aucune dépendance au cloud)
 
 **Philosophie fondamentale** : privilégier la survie du capital face aux différentes conditions de marché plutôt que la recherche d'une performance maximale.
 
@@ -78,9 +76,9 @@ Actuellement, le projet est développé en interne par l'équipe. Des partenaria
 
 | Composant | Technologie | Objectif |
 |-----------|-------------|----------|
-| Conteneurisation | Docker | Déploiement local |
+| Conteneurisation | Docker | Déploiement des services |
 | Orchestration | Docker Compose | Gestion multi-services |
-| Reverse proxy | Nginx | Serveur web local |
+| Reverse proxy | Nginx | Point d'entrée web |
 
 ### User stories
 

@@ -95,13 +95,20 @@ def _graded(
     return None
 
 
+def late_candles(last: datetime, step: timedelta, now: datetime) -> float:
+    """Bougies attendues mais absentes apres `last` (ouverture de la derniere).
+
+    Une bougie est close une periode apres son ouverture : au-dela de
+    stale_after_candles periodes de retard, la collecte ne suit plus.
+    """
+    return (now - last - step) / step
+
+
 def evaluate(
     summary: RiskSummary, step: timedelta, now: datetime, thresholds: Thresholds
 ) -> list[Alert]:
     alerts: list[Alert] = []
-    # Une bougie est close une periode apres son ouverture ; au-dela de
-    # stale_after_candles periodes de retard, la collecte ne suit plus.
-    late = (now - summary.as_of - step) / step
+    late = late_candles(summary.as_of, step, now)
     if late > thresholds.stale_after_candles:
         alerts.append(
             Alert(
