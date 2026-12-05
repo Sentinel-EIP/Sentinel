@@ -1,0 +1,81 @@
+"""Comportements propres a PostgreSQL/TimescaleDB, que SQLite ne reproduit pas.
+
+Lances seulement avec TEST_DATABASE_URL (la CI) : toute la suite tourne alors
+sur PostgreSQL, et ces tests ajoutent ce que SQLite ignorerait (cles
+etrangeres, fuseaux horaires, hypertable). Le schema vient des migrations
+(conftest.py) ; leur accord avec les modeles est verifie par alembic check dans
+le smoke test (_docker.yml).
+"""
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, delete, text
+from sqlmodel import Session, col, select
+
+from app.models import AuditLog, Candle, PasswordReset, User, UserSession
+from app.services import accounts
+from app.services.market import upsert_candles
+from tests.conftest import TEST_DATABASE_URL
+
+pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL absent")
+
+
+def test_bougies_en_hypertable(engine: Engine) -> None:
+    with engine.connect() as conn:
+        hypertables = conn.execute(
+            text("SELECT hypertable_name FROM timescaledb_information.hypertables")
+        ).scalars()
+        assert list(hypertables) == ["candles"]
+
+
+def test_suppression_d_un_compte(engine: Engine) -> None:
+    with Session(engine) as s:
+        user = User(email="alice@example.com", password_hash="h")
+        s.add(user)
+        s.commit()
+        s.refresh(user)
+        assert user.id is not None
+        accounts.open_session(s, user)
+        accounts.create_password_reset(s, user)
+        s.add(AuditLog(user_id=user.id, action="login", detail={}))
+        s.commit()
+
+        s.exec(delete(User).where(col(User.id) == user.id))
+        s.commit()
+        # Sessions et liens partent avec le compte ; le journal reste, anonyme.
+        assert s.exec(select(UserSession)).all() == []
+        assert s.exec(select(PasswordReset)).all() == []
+        assert s.exec(select(AuditLog.user_id)).all() == [None]
+
+
+def test_fin_avec_decalage_horaire(
+    client: TestClient, engine: Engine, auth_headers: dict[str, str]
+) -> None:
+    start = datetime(2026, 10, 1, tzinfo=UTC)
+    with Session(engine) as s:
+        upsert_candles(
+            s,
+            [
+                Candle(
+                    symbol="BTCEUR",
+                    timeframe="1h",
+                    ts=start + timedelta(hours=h),
+                    open=100,
+                    high=101,
+                    low=99,
+                    close=100,
+                    volume=1,
+                )
+                for h in range(24)
+            ],
+        )
+    # 12:00 a Paris (+02:00) = 10:00 UTC : derniere bougie de 10:00 UTC.
+    r = client.get(
+        "/market/candles",
+        params={"symbol": "BTCEUR", "end": "2026-10-01T12:00:00+02:00"},
+        headers=auth_headers,
+    )
+    assert r.status_code == 200
+    assert r.json()[-1]["ts"] == "2026-10-01T10:00:00Z"

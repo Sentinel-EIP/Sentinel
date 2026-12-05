@@ -30,7 +30,7 @@ def fake_binance(calls: list[dict[str, Any]], page_size: int = 1000) -> httpx.Cl
             return httpx.Response(400, json={"code": -1121, "msg": "Invalid symbol."})
         start = int(params["startTime"])
         end = int(params.get("endTime", market.to_ms(NOW)))
-        rows = []
+        rows: list[list[int | str]] = []
         t = start - start % HOUR_MS
         while t <= end and len(rows) < page_size:
             price = 100 + (t // HOUR_MS) % 7
@@ -175,6 +175,8 @@ def test_tache_interrompue_au_dela_de_la_limite_souple(
 def test_collecte_bornee_dans_le_temps() -> None:
     """Une tache bloquee est interrompue, une tache restee en file expire."""
     task = worker.collect_candles
+    assert task.soft_time_limit is not None
+    assert task.time_limit is not None
     assert task.soft_time_limit < task.time_limit < worker.COLLECT_EVERY
     entry = worker.celery_app.conf.beat_schedule["collect-candles"]
     assert task.time_limit < entry["options"]["expires"] < entry["schedule"]

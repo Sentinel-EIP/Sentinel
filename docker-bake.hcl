@@ -5,12 +5,13 @@
 # En local : `docker buildx bake -f docker-bake.hcl` (sans -f, bake lit aussi
 # docker-compose.yml et exige ses secrets).
 
-# Publication sur GHCR (workflow images.yml) : REGISTRY="ghcr.io/sentinel-eip/"
-# et TAGS="dev,<sha>". Sans REGISTRY (par defaut), les noms locaux ci-dessous.
+# La CI publie sur GHCR les images chargees, sans bake (_docker.yml). Publication
+# a la main si besoin : REGISTRY="ghcr.io/sentinel-eip/" TAGS="dev,<sha>"
+# docker buildx bake -f docker-bake.hcl --push. Sans REGISTRY, noms locaux.
 variable "REGISTRY" { default = "" }
 variable "TAGS" { default = "" }
-# Commit construit, renvoye par /health (backend). images.yml le fixe au SHA
-# publie ; ailleurs (CI des PR, poste), "dev".
+# Commit construit, renvoye par /health (backend). _docker.yml le fixe au SHA
+# construit ; en local, "dev".
 variable "GIT_SHA" { default = "dev" }
 
 function "noms" {

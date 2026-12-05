@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.models import AuditLog, Invitation, PasswordReset, UserSession
 from tests.conftest import PASSWORD, register
@@ -96,7 +96,7 @@ def bob_connecte(client: TestClient, engine: Engine) -> tuple[TestClient, int]:
 
 def actions(engine: Engine) -> list[tuple[str, int | None]]:
     with Session(engine) as s:
-        return [(a.action, a.user_id) for a in s.exec(select(AuditLog).order_by(AuditLog.id))]
+        return [(a.action, a.user_id) for a in s.exec(select(AuditLog).order_by(col(AuditLog.id)))]
 
 
 def test_desactiver_et_reactiver(

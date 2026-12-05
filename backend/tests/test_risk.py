@@ -2,6 +2,7 @@
 
 import math
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -31,7 +32,7 @@ def test_volatilite_annualisee() -> None:
 
 
 def summary_for(
-    closes: list[float], late_hours: float = 0, **thresholds: float
+    closes: list[float], late_hours: float = 0, **thresholds: Any
 ) -> list[tuple[str, str]]:
     as_of = T0 + HOUR * (len(closes) - 1)
     now = as_of + HOUR + timedelta(hours=late_hours)
@@ -116,7 +117,7 @@ def test_routes(client: TestClient, engine: Engine, auth_headers: dict[str, str]
     assert body["alerts"][0]["level"] == "critical"
 
     alerts = client.get("/alerts", headers=auth_headers).json()
-    assert [(a["symbol"], a["level"]) for a in alerts][0] == ("BTCEUR", "critical")
+    assert (alerts[0]["symbol"], alerts[0]["level"]) == ("BTCEUR", "critical")
     assert ("ETHEUR", "stale", "data_stale") in [
         (a["symbol"], a["level"], a["code"]) for a in alerts
     ]

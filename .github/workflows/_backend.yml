@@ -14,6 +14,22 @@ jobs:
     timeout-minutes: 15
     defaults:
       run: { working-directory: backend }
+    # Base des tests : meme image (version et digest) que le service db de
+    # docker-compose.yml. Mots de passe jetables, base detruite avec le job.
+    services:
+      db:
+        image: timescale/timescaledb:2.32.2-pg18@sha256:6b38681d5832254df944b5af2afaaacbe624fe51d6a3027d0a6413da4240eedf
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres-ci
+          POSTGRES_DB: sentinel_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d sentinel_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      # Role applicatif cree ci-dessous : les migrations refusent le superutilisateur.
+      TEST_DATABASE_URL: postgresql+psycopg://sentinel_app:sentinel-ci@localhost:5432/sentinel_test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -27,8 +43,20 @@ jobs:
       - run: uv sync --locked --extra dev
       - name: Ruff (lint, dont les regles de securite, et format)
         run: uv run ruff check . && uv run ruff format --check .
+      # Reglages dans pyproject.toml ; les tests aussi (faux objets fideles aux vrais).
       - name: Mypy
-        run: uv run mypy app
-      # Tests sur SQLite en memoire (tests/conftest.py) ; seuil dans pyproject.toml.
-      - name: Tests et couverture
+        run: uv run mypy app tests
+      # Meme script que la compose (infra/db/init) : role et schema applicatifs.
+      - name: Role applicatif de la base de test
+        env:
+          DB: ${{ job.services.db.id }}
+        run: |
+          docker exec -i -e APP_DB_USER=sentinel_app -e APP_DB_PASSWORD=sentinel-ci "$DB" \
+            sh -s < ../infra/db/init/10-app-role.sh
+      # Toute la suite sur PostgreSQL/TimescaleDB (tests/conftest.py) : schema par
+      # alembic upgrade head. Sans TEST_DATABASE_URL (en local), SQLite en memoire.
+      - name: Tests et couverture (lignes et branches, seuil global dans pyproject.toml)
         run: uv run pytest
+      # Module critique : 90 % minimum, mesure sur les donnees des tests ci-dessus.
+      - name: Couverture de app/risk (90 % minimum)
+        run: uv run coverage report --include='app/risk/*' --fail-under=90

@@ -40,6 +40,7 @@ jobs:
             backend:
               - *ci
               - backend/**
+              - infra/db/init/**   # role applicatif de la base des tests
             ml:
               - *ci
               - ml/**
@@ -59,6 +60,7 @@ jobs:
               - docker-bake.hcl
               - .dockerignore
               - .env.example
+              - scripts/ci/**   # executes par le smoke test
 
   backend:
     name: Backend
@@ -81,8 +83,17 @@ jobs:
   docker:
     name: Docker
     needs: zones
-    if: needs.zones.outputs.docker == 'true'
+    # Sur un push (dev, main), toujours : c'est lui qui publie les images sur
+    # GHCR, construites depuis tout le contenu de la branche. Le filtre ne voit
+    # rien a publier apres une fusion dev -> main (meme contenu que dev), ni les
+    # changements d'un run en attente annule par un push plus recent.
+    if: needs.zones.outputs.docker == 'true' || github.event_name == 'push'
     uses: ./.github/workflows/_docker.yml
+    # Publication GHCR sur push seulement (_docker.yml). Pour une PR d'un fork,
+    # GitHub ne donne de toute facon qu'un jeton en lecture.
+    permissions:
+      contents: read
+      packages: write
 
   securite:
     name: Securite

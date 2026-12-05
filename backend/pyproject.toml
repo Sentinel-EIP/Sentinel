@@ -36,7 +36,6 @@ dev = [
   "celery-types>=0.26",   # stubs : celery ne publie pas de py.typed
   "pip-audit>=2.7",
   "watchdog>=6.0",
-  "schemathesis>=3.38",
   "fakeredis>=2.41",
 ]
 
@@ -47,15 +46,28 @@ include = ["app*"]
 line-length = 100
 target-version = "py311"
 [tool.ruff.lint]
-select = ["E", "F", "I", "N", "UP", "B", "S", "C4"]
-ignore = ["S101"]          # assert autorise dans les tests
+# BLE : except Exception trop large ; DTZ : dates sans fuseau ; PT : style
+# pytest ; RUF : regles de ruff (dont RUF100, noqa inutile).
+select = ["E", "F", "I", "N", "UP", "B", "S", "C4", "BLE", "DTZ", "PT", "RUF"]
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S105", "S106"]   # mots de passe factices des tests
+# assert (S101) et mots de passe factices (S105, S106) : dans les tests seulement.
+"tests/**" = ["S101", "S105", "S106"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q --cov=app --cov-report=term-missing --cov-fail-under=70"
+addopts = "-q --cov=app --cov-report=term-missing --cov-fail-under=90"
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.coverage.run]
+branch = true
 
 [tool.coverage.report]
 exclude_lines = ["pragma: no cover", "if TYPE_CHECKING:"]
+
+# `mypy app tests` (CI et ./scripts/dev.sh lint). Toute fonction est annotee,
+# et son contenu verifie ; le plugin pydantic controle les modeles et Settings.
+[tool.mypy]
+plugins = ["pydantic.mypy"]
+check_untyped_defs = true
+disallow_untyped_defs = true

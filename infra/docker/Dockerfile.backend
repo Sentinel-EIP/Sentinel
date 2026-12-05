@@ -39,7 +39,7 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
  && useradd -m -u 10001 sentinel
 WORKDIR /app
 COPY backend/ ./
-# Commit construit (docker-bake.hcl, fixe par images.yml) : renvoye par /health
+# Commit construit (docker-bake.hcl, fixe par _docker.yml) : renvoye par /health
 # et rattache aux erreurs Sentry. "dev" pour un build local.
 ARG GIT_SHA=dev
 ENV GIT_SHA=$GIT_SHA

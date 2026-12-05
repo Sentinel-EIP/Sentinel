@@ -1,5 +1,7 @@
 """Configuration : valeurs de production verifiees au demarrage, secrets masques."""
 
+from typing import Any
+
 import pytest
 from pydantic import ValidationError
 
@@ -7,7 +9,7 @@ from app.core.config import Settings
 from app.db.session import engine
 
 
-def settings(**values: str) -> Settings:
+def settings(**values: Any) -> Settings:
     # _env_file=None : le test ne depend pas d'un .env present sur le poste.
     return Settings(_env_file=None, **values)  # type: ignore[call-arg]
 

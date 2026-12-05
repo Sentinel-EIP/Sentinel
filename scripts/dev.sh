@@ -48,7 +48,7 @@ case "${1:-help}" in
     $COMPOSE exec frontend npm run test
     ;;
   lint)      # memes verifications que la CI
-    $COMPOSE exec api sh -c 'ruff check . && ruff format --check . && mypy app'
+    $COMPOSE exec api sh -c 'ruff check . && ruff format --check . && mypy app tests'
     $COMPOSE exec ml sh -c 'ruff check . && ruff format --check . && mypy app'
     $COMPOSE exec frontend sh -c 'npm run lint && npx tsc -b'
     ;;

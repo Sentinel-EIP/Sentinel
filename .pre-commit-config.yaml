@@ -1,0 +1,22 @@
+# Verifications rapides avant chaque commit, sans Docker (facultatif) :
+#   uvx pre-commit install           une fois par clone
+#   uvx pre-commit run --all-files   a la demande
+# La CI reste le verdict (mypy, tests). Version de ruff : la meme que dans
+# backend/uv.lock et ml/uv.lock, sinon le format differe entre le hook et la CI.
+# Dependabot (ecosysteme pre-commit) met a jour le SHA et le commentaire frozen.
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10  # frozen: v0.17.6
+    hooks:
+      # ruff lit le pyproject.toml le plus proche : celui de backend/ ou de ml/.
+      - id: ruff-check
+        args: [--fix]
+        files: ^(backend|ml)/
+      - id: ruff-format
+        files: ^(backend|ml)/
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
+    hooks:
+      - id: check-merge-conflict
+      - id: detect-private-key

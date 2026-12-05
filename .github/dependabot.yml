@@ -56,6 +56,18 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
 
+  # Hooks de .pre-commit-config.yaml, epingles par SHA (commentaire frozen).
+  # La version de ruff doit suivre celle des uv.lock (PR uv du meme lundi).
+  - package-ecosystem: pre-commit
+    directory: /
+    target-branch: dev
+    schedule: { interval: weekly, day: monday }
+    commit-message: { prefix: "chore(deps)" }
+    groups:
+      pre-commit:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
   # Actions epinglees par SHA : Dependabot met a jour le SHA et le commentaire.
   - package-ecosystem: github-actions
     directory: /

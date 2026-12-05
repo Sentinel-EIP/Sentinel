@@ -19,7 +19,10 @@ from app.core.logging import configure_logging
 configure_logging()
 config = context.config
 
-config.set_main_option("sqlalchemy.url", get_settings().database_url.replace("%", "%%"))
+# Une URL deja posee par l'appelant (les tests sur PostgreSQL, tests/conftest.py)
+# prime ; sinon celle de la configuration (variables POSTGRES_*).
+if not config.get_main_option("sqlalchemy.url"):
+    config.set_main_option("sqlalchemy.url", get_settings().database_url.replace("%", "%%"))
 target_metadata = SQLModel.metadata
 
 
