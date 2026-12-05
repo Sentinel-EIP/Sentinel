@@ -7,8 +7,9 @@ Les erreurs sont rattachees a l'environnement et au commit deploye (GIT_SHA).
 
 Aucune donnee personnelle : ni identite, ni cookie, ni corps de requete, ni
 parametres d'URL (?email=...), ni variables locales des traces, ni parametres
-SQL (data_collection, qui remplace send_default_pii depuis sentry-sdk 3). Seuls User-Agent et X-Request-ID sont
-gardes parmi les en-tetes, pour relier l'erreur aux journaux.
+SQL (data_collection, qui remplace send_default_pii depuis sentry-sdk 3).
+Seuls User-Agent et X-Request-ID sont gardes parmi les en-tetes, pour relier
+l'erreur aux journaux.
 """
 
 from typing import TYPE_CHECKING
