@@ -29,11 +29,10 @@ def test_lifespan_verifie_les_caches(tmp_path: Path, monkeypatch: pytest.MonkeyP
     from app.main import app
 
     monkeypatch.setenv("ML_MODEL_CACHE", str(tmp_path / "models"))
-    monkeypatch.setenv("HF_HOME", str(tmp_path / "models" / "hf"))
     get_settings.cache_clear()
     try:
         with TestClient(app) as client:
             assert client.get("/health").status_code == 200
-        assert (tmp_path / "models" / "hf").is_dir()
+        assert (tmp_path / "models").is_dir()
     finally:
         get_settings.cache_clear()

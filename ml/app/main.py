@@ -1,13 +1,15 @@
 """Service des modeles IA — couche 2 (analyse).
 
-Isole du backend : les dependances lourdes (PyTorch, transformers) ne doivent
-pas ralentir les rebuilds de l'API.
+Isole du backend : les dependances des futurs modeles ne doivent ni alourdir
+l'image de l'API ni ralentir ses rebuilds.
 
 Modules prevus, conformes au dossier technique :
-  - indicateurs techniques (ta)
-  - volatilite : modele de cone de volatilite
+  - volatilite : modele de cone de volatilite (seul module ecrit)
+  - indicateurs techniques
   - sentiment : scoring du flux de news
   - anomalies : detection de regimes de stress
+Leurs dependances (PyTorch, transformers...) arrivent avec le premier modele qui
+s'en sert, pas avant.
 
 Chaque sortie porte son niveau de confiance et son explication (US3.4).
 Une direction de prix (tendance, signal achat / vente) peut etre produite,
@@ -23,7 +25,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, status
 from prometheus_fastapi_instrumentator import Instrumentator
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.config import get_settings
 from app.volatility import MIN_RETURNS, MODEL_VERSION
@@ -51,10 +53,7 @@ def check_model_cache(*paths: str) -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    caches = [get_settings().ML_MODEL_CACHE]
-    if os.environ.get("HF_HOME"):
-        caches.append(os.environ["HF_HOME"])
-    check_model_cache(*caches)
+    check_model_cache(get_settings().ML_MODEL_CACHE)
     yield
 
 
@@ -66,6 +65,10 @@ Instrumentator().instrument(app).expose(app, include_in_schema=False)
 
 
 class VolatilityConeRequest(BaseModel):
+    # Champ inconnu = 422 : un champ renomme d'un seul cote (backend ou ML) ne
+    # retombe pas en silence sur sa valeur par defaut (interval_hours=1).
+    model_config = ConfigDict(extra="forbid")
+
     symbol: str = Field(examples=["BTCEUR"])
     horizon_hours: int = Field(default=4, ge=1, le=168)
     # Prix de cloture, du plus ancien au plus recent, a pas regulier.
@@ -102,8 +105,8 @@ def health() -> dict[str, str]:
 
 @app.get("/models")
 def list_models() -> dict[str, list[str]]:
-    """Inventaire des modules. Le cone de volatilite est un calcul, sans poids."""
-    return {"loaded": ["volatility_cone"], "available": ["volatility_cone", "sentiment", "regime"]}
+    """Inventaire des modules ecrits. Le cone de volatilite est un calcul, sans poids."""
+    return {"loaded": ["volatility_cone"], "available": ["volatility_cone"]}
 
 
 @app.post("/volatility/cone", response_model=VolatilityConeResponse)

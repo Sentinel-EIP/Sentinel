@@ -10,5 +10,6 @@ def test_health() -> None:
 
 
 def test_models_inventory() -> None:
+    """N'annonce que les modules ecrits (pas sentiment ni regime, encore absents)."""
     body = client.get("/models").json()
-    assert "available" in body
+    assert body == {"loaded": ["volatility_cone"], "available": ["volatility_cone"]}
