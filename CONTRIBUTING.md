@@ -120,7 +120,8 @@ Avec la stack de dev demarree (`./scripts/dev.sh up`) :
 ## Commits
 
 Conventional Commits, verifies par `commitlint` sur chaque PR : le titre de la
-PR (reverifie a chaque renommage) et chaque commit propre a la PR. Le scope est
+PR (reverifie a chaque renommage) et, vers `dev`, chaque commit propre a la PR
+(vers `main`, les commits sont les squash deja sur `dev`). Le scope est
 **obligatoire**. Avec le squash merge, le commit de `dev` reprend le **titre de
 la PR**, ou celui du commit s'il est seul.
 

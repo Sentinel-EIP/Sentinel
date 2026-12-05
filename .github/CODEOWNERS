@@ -75,21 +75,27 @@
 # (CLAUDE.md). Memes proprietaires que /backend/ aujourd'hui : ces lignes
 # nomment le code sensible et le gardent a Paulo et Jerem si /backend/ change.
 # A garder apres /backend/.
-# broker : le code des ordres n'existe pas encore (#179). execution/ existe
-# (vide) ; broker/ couvre d'avance l'autre nom possible.
-# auth : pas de dossier, le code tient dans trois fichiers ; ses reglages (cle
-# des jetons, duree, ouverture de l'inscription, CORS) sont dans
-# core/config.py et main.py, sous /backend/, memes proprietaires. Un nouveau
-# fichier d'authentification s'ajoute ici.
-/backend/app/execution/          @paulverpilleux @jeremyarmijo
-/backend/app/broker/             @paulverpilleux @jeremyarmijo
-/backend/app/risk/               @paulverpilleux @jeremyarmijo
-/backend/app/api/routes/risk.py  @paulverpilleux @jeremyarmijo
-/backend/app/api/routes/auth.py  @paulverpilleux @jeremyarmijo
-/backend/app/core/security.py    @paulverpilleux @jeremyarmijo
-/backend/app/api/deps.py         @paulverpilleux @jeremyarmijo
-/backend/tests/test_risk.py      @paulverpilleux @jeremyarmijo
-/backend/tests/test_auth.py      @paulverpilleux @jeremyarmijo
+# broker : le code des ordres n'existe pas encore (#179) ; execution/ et
+# broker/ couvrent d'avance les deux noms possibles.
+# auth : pas de dossier. Sessions par cookie, invitations, reinitialisation du
+# mot de passe et controle d'origine sont dans les fichiers ci-dessous ; leurs
+# reglages (API_SECRET_KEY, SESSION_*, INVITATION_DAYS, APP_URL,
+# API_CORS_ORIGINS) sont dans core/config.py, sous /backend/, memes
+# proprietaires. Un nouveau fichier d'authentification s'ajoute ici.
+/backend/app/execution/              @paulverpilleux @jeremyarmijo
+/backend/app/broker/                 @paulverpilleux @jeremyarmijo
+/backend/app/risk/                   @paulverpilleux @jeremyarmijo
+/backend/app/api/routes/risk.py      @paulverpilleux @jeremyarmijo
+/backend/app/api/routes/auth.py      @paulverpilleux @jeremyarmijo
+/backend/app/api/routes/admin.py     @paulverpilleux @jeremyarmijo
+/backend/app/api/deps.py             @paulverpilleux @jeremyarmijo
+/backend/app/core/security.py        @paulverpilleux @jeremyarmijo
+/backend/app/core/origin.py          @paulverpilleux @jeremyarmijo
+/backend/app/services/accounts.py    @paulverpilleux @jeremyarmijo
+/backend/app/cli.py                  @paulverpilleux @jeremyarmijo
+/backend/tests/test_risk.py          @paulverpilleux @jeremyarmijo
+/backend/tests/test_auth.py          @paulverpilleux @jeremyarmijo
+/backend/tests/test_admin.py         @paulverpilleux @jeremyarmijo
 
 # ------------------------------------------------------- frontend et UX
 /frontend/                @Peres-Aurelien @JulesDRS
