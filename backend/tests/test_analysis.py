@@ -106,7 +106,7 @@ def test_analyse_stockee_et_journalisee(
     assert [h["id"] for h in history] == [result["id"]]
     assert client.get("/analysis/results?kind=autre", headers=auth_headers).json() == []
     activity = client.get("/users/me/activity", headers=auth_headers).json()
-    assert activity[0]["action"] == "analysis.volatility"
+    assert activity[0]["action"] == "volatility_analysis"
 
 
 def test_resultats_limites_a_l_utilisateur_connecte(

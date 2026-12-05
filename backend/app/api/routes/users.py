@@ -1,15 +1,17 @@
-"""Compte de l'utilisateur connecte et son journal d'actions."""
+"""Compte de l'utilisateur connecte : profil, mot de passe, journal d'actions."""
 
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException, Query, status
+from pydantic import BaseModel, Field
 from sqlmodel import col, select
 
-from app.api.deps import CurrentUser, SessionDep
-from app.api.routes.auth import UserPublic
+from app.api.deps import CurrentUser, SessionDep, SessionToken
+from app.api.routes.auth import Password, UserPublic
+from app.core.security import hash_password, verify_password
 from app.models import AuditLog, User
+from app.services import accounts, audit
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -23,6 +25,30 @@ class Activity(BaseModel):
 @router.get("/me", response_model=UserPublic)
 def me(user: CurrentUser) -> User:
     return user
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Password
+
+
+@router.post("/me/password", status_code=status.HTTP_204_NO_CONTENT)
+def change_password(
+    body: PasswordChange, user: CurrentUser, session: SessionDep, token: SessionToken
+) -> None:
+    """Change le mot de passe (l'ancien est exige). Ferme les autres sessions du
+    compte (poste partage, mot de passe compromis) et garde celle-ci."""
+    assert user.id is not None
+    if not verify_password(body.current_password, user.password_hash):
+        audit.record(session, "password_change_failed", user.id)
+        session.commit()
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Mot de passe actuel incorrect")
+    user.password_hash = hash_password(body.new_password)
+    session.add(user)
+    accounts.close_password_resets(session, user.id)
+    accounts.close_all_sessions(session, user.id, keep=token)
+    audit.record(session, "password_changed", user.id)
+    session.commit()
 
 
 @router.get("/me/activity", response_model=list[Activity])
