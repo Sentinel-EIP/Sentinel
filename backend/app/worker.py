@@ -1,7 +1,8 @@
-"""Jobs asynchrones : ingestion OHLCV, collecte news, recalculs batch.
+"""Taches de fond (Celery) : collecte periodique des bougies Binance.
 
-Le service `scheduler` (celery beat) declenche les taches periodiques ; le
-service `worker` les execute.
+Le service `scheduler` (celery beat) declenche la collecte tous les quarts
+d'heure ; le service `worker` l'execute. Aucun resultat de tache n'est relu :
+pas de backend de resultats, Redis ne sert que de file d'attente.
 """
 
 from datetime import UTC, datetime
@@ -9,6 +10,7 @@ from typing import Any
 
 import httpx
 from celery import Celery
+from celery.exceptions import SoftTimeLimitExceeded
 from celery.schedules import crontab
 from celery.signals import setup_logging, worker_ready
 
@@ -28,7 +30,16 @@ def keep_json_logging(**_: Any) -> None:
     configure_logging()
 
 
-celery_app = Celery("sentinel", broker=settings.redis_url, backend=settings.redis_url)
+COLLECT_EVERY = 15 * 60  # secondes
+# Un passage normal dure quelques secondes. Une tache bloquee (Binance tres lent,
+# verrou en base) est interrompue avant le passage suivant, et une tache restee
+# en file plus d'une periode (worker arrete) est abandonnee : la suivante la
+# remplace, sans rafale de passages au redemarrage.
+COLLECT_SOFT_LIMIT = 10 * 60
+COLLECT_HARD_LIMIT = 12 * 60
+COLLECT_EXPIRES = 14 * 60
+
+celery_app = Celery("sentinel", broker=settings.redis_url)
 celery_app.conf.update(
     task_serializer="json",
     accept_content=["json"],
@@ -38,7 +49,11 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     beat_schedule={
         # Bougies 1h : un passage tous les quarts d'heure suffit a rester a jour.
-        "collect-candles": {"task": "sentinel.collect_candles", "schedule": 15 * 60.0},
+        "collect-candles": {
+            "task": "sentinel.collect_candles",
+            "schedule": float(COLLECT_EVERY),
+            "options": {"expires": COLLECT_EXPIRES},
+        },
         # Sessions et liens de reinitialisation expires : une fois par jour.
         "purge-expired": {"task": "sentinel.purge_expired", "schedule": crontab(hour=3, minute=0)},
     },
@@ -48,20 +63,21 @@ celery_app.conf.update(
 @worker_ready.connect
 def collect_on_start(**_: Any) -> None:
     """Premiere collecte des le demarrage du worker, sans attendre le planificateur."""
-    celery_app.send_task("sentinel.collect_candles")
+    celery_app.send_task("sentinel.collect_candles", expires=COLLECT_EXPIRES)
 
 
-@celery_app.task(name="sentinel.ping")
-def ping() -> str:
-    return "pong"
-
-
-@celery_app.task(name="sentinel.collect_candles")
+@celery_app.task(
+    name="sentinel.collect_candles",
+    soft_time_limit=COLLECT_SOFT_LIMIT,
+    time_limit=COLLECT_HARD_LIMIT,
+)
 def collect_candles() -> dict[str, int]:
     """Collecte chaque actif suivi (table `assets`) dans chaque timeframe configure.
 
     Un symbole en erreur (Binance indisponible, symbole inconnu) n'empeche pas
-    les autres : l'erreur est journalisee, le prochain passage reprend.
+    les autres : l'erreur est journalisee, le prochain passage reprend. Au-dela
+    de COLLECT_SOFT_LIMIT, le passage s'arrete ; au suivant, chaque symbole
+    repart de sa derniere bougie stockee.
     """
     # Imports differes : le scheduler importe ce module sans acces a la base.
     from sqlmodel import Session
@@ -82,6 +98,10 @@ def collect_candles() -> dict[str, int]:
                     written[key] = collect(
                         session, client, symbol, timeframe, now, settings.MARKET_BACKFILL_DAYS
                     )
+                except SoftTimeLimitExceeded:
+                    session.rollback()
+                    log.warning("market.collect_timeout", key=key)
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     session.rollback()
                     log.warning("market.collect_failed", key=key, error=type(exc).__name__)

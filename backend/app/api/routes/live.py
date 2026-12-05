@@ -33,7 +33,7 @@ from typing import Annotated, Any, Literal
 
 import anyio
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect, status
-from pydantic import BaseModel, Field, StringConstraints, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from redis.asyncio import Redis
 from redis.asyncio.client import PubSub
 from sqlmodel import Session
@@ -46,7 +46,7 @@ from app.core.logging import log
 from app.core.origin import origin_allowed
 from app.feed import bus
 from app.services.accounts import resolve_session
-from app.services.market import active_symbols
+from app.services.market import Symbol, active_symbols
 
 router = APIRouter(tags=["live"])
 
@@ -55,8 +55,6 @@ MAX_SYMBOLS = 50  # par connexion
 STATUS_EVERY = 5.0  # secondes entre deux lectures de l'etat du flux
 SESSION_EVERY = 60.0  # secondes entre deux controles de la session
 HINT = 'Attendu : {"type": "subscribe" | "unsubscribe", "symbols": ["BTCEUR", ...]}'
-
-Symbol = Annotated[str, StringConstraints(pattern=r"^[A-Z0-9]{2,20}$")]
 
 
 class ClientMessage(BaseModel):

@@ -6,9 +6,8 @@ d'afficher un graphique trompeur.
 """
 
 from datetime import UTC, datetime
-from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Path, Query, status
+from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlmodel import col
@@ -16,13 +15,18 @@ from sqlmodel import select as sqlmodel_select
 
 from app.api.deps import CurrentUser, SessionDep
 from app.models import Asset, Candle
+from app.models.base import as_utc
 from app.risk.alerts import DEFAULT_THRESHOLDS, late_candles
-from app.services.market import TIMEFRAMES, as_utc, last_ts, read_candles
+from app.services.market import (
+    TIMEFRAMES,
+    Symbol,
+    Timeframe,
+    active_symbols,
+    last_ts,
+    read_candles,
+)
 
 router = APIRouter(prefix="/market", tags=["market"])
-
-Symbol = Annotated[str, Query(pattern=r"^[A-Z0-9]{2,20}$", examples=["BTCEUR"])]
-Timeframe = Literal["1m", "15m", "1h", "4h", "1d"]
 
 
 class SymbolInfo(BaseModel):
@@ -79,18 +83,17 @@ def timeframe_info(
     )
 
 
-def timeframe_infos(session: SessionDep, symbol: str | None = None) -> list[SymbolInfo]:
+def timeframe_infos(session: SessionDep, symbols: list[str]) -> list[SymbolInfo]:
     """Par symbole et unite de temps : premiere et derniere bougie, nombre,
     bougies manquantes et fraicheur."""
     # select de SQLAlchemy : celui de sqlmodel est limite a 4 colonnes.
     sym, tf_col, ts = col(Candle.symbol), col(Candle.timeframe), col(Candle.ts)
     query = (
         select(sym, tf_col, func.min(ts), func.max(ts), func.count())
+        .where(sym.in_(symbols))
         .group_by(sym, tf_col)
         .order_by(sym, tf_col)
     )
-    if symbol is not None:
-        query = query.where(sym == symbol)
     now = datetime.now(UTC)
     return [
         timeframe_info(s, tf, first, last, n, now)
@@ -100,18 +103,23 @@ def timeframe_infos(session: SessionDep, symbol: str | None = None) -> list[Symb
 
 @router.get("/symbols", response_model=list[SymbolInfo])
 def symbols(_: CurrentUser, session: SessionDep) -> list[SymbolInfo]:
-    return timeframe_infos(session)
+    """Historique disponible des actifs suivis. Un actif desactive n'y figure
+    plus, meme si ses bougies restent en base."""
+    return timeframe_infos(session, active_symbols(session))
 
 
 def asset_detail_of(session: SessionDep, asset: Asset) -> AssetDetail:
     latest = session.exec(
-        sqlmodel_select(Candle).where(Candle.symbol == asset.symbol).order_by(col(Candle.ts).desc())
+        sqlmodel_select(Candle)
+        .where(Candle.symbol == asset.symbol)
+        .order_by(col(Candle.ts).desc())
+        .limit(1)
     ).first()
     return AssetDetail(
         **asset.model_dump(include=set(AssetDetail.model_fields) - {"timeframes"}),
         last_price=latest.close if latest else None,
         last_price_ts=as_utc(latest.ts) if latest else None,
-        timeframes=timeframe_infos(session, asset.symbol),
+        timeframes=timeframe_infos(session, [asset.symbol]),
     )
 
 
@@ -126,7 +134,7 @@ def assets(_: CurrentUser, session: SessionDep) -> list[AssetDetail]:
 def asset_detail(
     _: CurrentUser,
     session: SessionDep,
-    symbol: Annotated[str, Path(pattern=r"^[A-Z0-9]{2,20}$", examples=["BTCEUR"])],
+    symbol: Symbol,
 ) -> AssetDetail:
     """Detail d'un actif suivi : identite, dernier prix, historique disponible.
 

@@ -9,6 +9,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
+from sqlalchemy.event import listen
 from sqlmodel import Session
 
 from app.models import Candle
@@ -16,10 +17,17 @@ from app.services import ml_client
 from app.services.market import upsert_candles
 from tests.conftest import register
 
-START = datetime(2026, 9, 1, tzinfo=UTC)
+HOUR = timedelta(hours=1)
 
 
-def seed(engine: Engine, n: int) -> None:
+def last_closed_hour() -> datetime:
+    """Ouverture de la derniere bougie 1h cloturee."""
+    return datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - HOUR
+
+
+def seed(engine: Engine, n: int, end: datetime | None = None) -> None:
+    """n bougies 1h, la derniere ouverte a `end` (par defaut : a jour)."""
+    start = (end or last_closed_hour()) - HOUR * (n - 1)
     with Session(engine) as s:
         upsert_candles(
             s,
@@ -27,7 +35,7 @@ def seed(engine: Engine, n: int) -> None:
                 Candle(
                     symbol="BTCEUR",
                     timeframe="1h",
-                    ts=START + timedelta(hours=i),
+                    ts=start + HOUR * i,
                     open=100,
                     high=101,
                     low=99,
@@ -90,7 +98,8 @@ def test_analyse_stockee_et_journalisee(
     auth_headers: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    seed(engine, 600)
+    end = last_closed_hour()
+    seed(engine, 600, end)
     seen = fake_ml(monkeypatch, ml_cone)
     r = client.post("/analysis/volatility", json=BODY, headers=auth_headers)
     assert r.status_code == 201, r.text
@@ -98,7 +107,7 @@ def test_analyse_stockee_et_journalisee(
     assert result["kind"] == "volatility_cone"
     assert result["reliability"] == 0.79
     assert result["value"]["upper"] > result["value"]["lower"]
-    assert result["value"]["as_of"].startswith("2026-09-25T23:00:00")
+    assert result["value"]["as_of"] == end.isoformat()
     # 500 dernieres bougies, pas de 1 h, dans l'ordre.
     assert len(seen[0]["closes"]) == 500 and seen[0]["interval_hours"] == 1
 
@@ -135,6 +144,46 @@ def test_historique_insuffisant(
     r = client.post("/analysis/volatility", json=BODY, headers=auth_headers)
     assert r.status_code == 409
     assert "10 bougies" in r.json()["error"]["message"]
+
+
+def test_donnees_perimees(
+    client: TestClient,
+    engine: Engine,
+    auth_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Collecte arretee depuis 2 jours : pas de cone « pour les 4 prochaines
+    heures » calcule sur un vieux prix, ni enregistre."""
+    seed(engine, 100, last_closed_hour() - timedelta(days=2))
+    seen = fake_ml(monkeypatch, ml_cone)
+    r = client.post("/analysis/volatility", json=BODY, headers=auth_headers)
+    assert r.status_code == 409
+    assert "Donnees perimees" in r.json()["error"]["message"]
+    assert seen == []
+    assert client.get("/analysis/results", headers=auth_headers).json() == []
+
+
+def test_connexion_rendue_pendant_l_appel_ml(
+    client: TestClient,
+    engine: Engine,
+    auth_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """La connexion a la base retourne au pool avant l'appel ML (jusqu'a 10 s)."""
+    seed(engine, 100)
+    events: list[str] = []
+    listen(engine, "checkin", lambda *_: events.append("connexion rendue"))
+    listen(engine, "checkout", lambda *_: events.append("connexion prise"))
+
+    def cone(request: httpx.Request) -> httpx.Response:
+        events.append("appel ml")
+        return ml_cone(request)
+
+    fake_ml(monkeypatch, cone)
+    r = client.post("/analysis/volatility", json=BODY, headers=auth_headers)
+    assert r.status_code == 201, r.text
+    before_ml = events[: events.index("appel ml")]
+    assert before_ml[-1] == "connexion rendue"
 
 
 def test_symbole_jamais_collecte(client: TestClient, auth_headers: dict[str, str]) -> None:

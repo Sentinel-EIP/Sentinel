@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, delete, select
 
 from app.models import Asset, Candle
+from app.models.base import as_utc
 from app.services import market
 from tests.test_collect import HOUR_MS, NOW, fake_binance
 
@@ -53,28 +54,22 @@ def candle(
     ],
 )
 def test_bougie_invalide(bad: Candle, reason: str) -> None:
-    assert market.check_candle(bad, None) == reason
+    assert market.check_candle(bad) == reason
 
 
 def test_bougie_valide() -> None:
-    assert market.check_candle(candle(), None) is None
-    assert market.check_candle(candle(), previous_close=100) is None
+    assert market.check_candle(candle()) is None
 
 
-def test_prix_aberrant() -> None:
-    jump = candle(o=300, h=310, low=290, c=305)
-    assert market.check_candle(jump, previous_close=100) == "prix_aberrant"
-
-
-def test_nettoyage_garde_les_valides_et_compare_au_dernier_garde() -> None:
+def test_nettoyage_garde_les_valides_et_un_vrai_krach() -> None:
     rows = [
         candle(hour=0),
-        candle(o=300, h=310, low=290, c=305, hour=1),  # aberrant
+        candle(o=40, h=45, low=30, c=35, hour=1),  # -65 % : mouvement reel, garde
         candle(v=-1, hour=2),  # volume negatif
-        candle(hour=3),  # compare a la bougie 0, pas a la 1 rejetee
+        candle(hour=3),
     ]
     kept = market.clean_candles(rows)
-    assert [market.as_utc(c.ts).hour for c in kept] == [0, 3]
+    assert [as_utc(c.ts).hour for c in kept] == [0, 1, 3]
 
 
 def test_collecte_rejette_une_bougie_fausse(session: Session) -> None:

@@ -7,7 +7,7 @@ from functools import lru_cache
 from typing import Literal, Self
 from urllib.parse import quote, urlsplit
 
-from pydantic import SecretStr, model_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Hotes qui ne designent que la machine elle-meme : jamais une adresse publique.
@@ -73,6 +73,8 @@ class Settings(BaseSettings):
     # d'api.binance.com.
     BINANCE_BASE_URL: str = "https://data-api.binance.vision"
     # Actifs collectes : table `assets` (is_active), plus de liste en config.
+    # Unites de temps collectees par le worker ; l'API la lit aussi (/alerts
+    # refuse une unite non collectee) : meme valeur pour les deux services.
     MARKET_TIMEFRAMES: str = "1h,1d"
     MARKET_BACKFILL_DAYS: int = 90  # historique charge au premier passage
 
@@ -101,6 +103,21 @@ class Settings(BaseSettings):
     @property
     def is_local(self) -> bool:
         return self.ENVIRONMENT == "local"
+
+    @field_validator("MARKET_TIMEFRAMES")
+    @classmethod
+    def _known_timeframes(cls, value: str) -> str:
+        """Une unite inconnue est refusee au demarrage, pas a chaque collecte."""
+        # Import differe : app.services.market importe lui-meme la configuration.
+        from app.services.market import TIMEFRAMES
+
+        unknown = [t for t in _split(value) if t not in TIMEFRAMES]
+        if unknown:
+            raise ValueError(
+                f"unites de temps inconnues : {', '.join(unknown)}"
+                f" (connues : {', '.join(TIMEFRAMES)})"
+            )
+        return value
 
     @property
     def cookie_secure(self) -> bool:

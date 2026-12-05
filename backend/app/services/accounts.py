@@ -7,7 +7,7 @@ valide elle-meme la prolongation ou la suppression de la session : elle tourne
 dans la dependance get_current_user, avant que la route n'ecrive quoi que ce soit.
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from typing import Any, cast
 
 from sqlalchemy import CursorResult, delete, func, update
@@ -16,6 +16,7 @@ from sqlmodel import Session, col, select
 from app.core.config import get_settings
 from app.core.security import new_token, token_hash
 from app.models import Invitation, PasswordReset, User, UserSession
+from app.models.base import as_utc, utcnow
 
 # Une session active n'est prolongee qu'une fois par heure : pas une ecriture
 # en base a chaque requete.
@@ -24,15 +25,6 @@ SESSION_TOUCH = timedelta(hours=1)
 # ne part (meme reponse) : personne ne peut inonder une boite mail ni epuiser
 # le quota du fournisseur SMTP avec l'email d'un testeur.
 RESET_MAX_PER_HOUR = 3
-
-
-def _now() -> datetime:
-    return datetime.now(UTC)
-
-
-def _utc(ts: datetime) -> datetime:
-    """SQLite (tests) rend des dates naives : elles sont en UTC."""
-    return ts if ts.tzinfo else ts.replace(tzinfo=UTC)
 
 
 def normalize_email(email: str) -> str:
@@ -59,7 +51,7 @@ def create_invitation(
         token_hash=token_hash(token),
         is_admin=is_admin,
         created_by=created_by,
-        expires_at=_now() + timedelta(days=get_settings().INVITATION_DAYS),
+        expires_at=utcnow() + timedelta(days=get_settings().INVITATION_DAYS),
     )
     session.add(invitation)
     return invitation, token
@@ -71,7 +63,7 @@ def invitation_status(invitation: Invitation) -> str:
         return "used"
     if invitation.revoked_at is not None:
         return "revoked"
-    if _utc(invitation.expires_at) <= _now():
+    if as_utc(invitation.expires_at) <= utcnow():
         return "expired"
     return "pending"
 
@@ -94,7 +86,7 @@ def valid_invitation(session: Session, token: str) -> Invitation | None:
 # ---------------------------------------------------------------- sessions
 def open_session(session: Session, user: User) -> str:
     assert user.id is not None
-    token, now = new_token(), _now()
+    token, now = new_token(), utcnow()
     session.add(
         UserSession(
             token_hash=token_hash(token),
@@ -112,18 +104,18 @@ def resolve_session(session: Session, token: str) -> User | None:
     si le compte est desactive. Prolonge une session active (glissante, plafonnee
     a SESSION_MAX_DAYS depuis la connexion)."""
     user_session = session.get(UserSession, token_hash(token))
-    now = _now()
+    now = utcnow()
     if user_session is None:
         return None
-    if _utc(user_session.expires_at) <= now:
+    if as_utc(user_session.expires_at) <= now:
         session.delete(user_session)
         session.commit()
         return None
-    if now - _utc(user_session.last_seen_at) >= SESSION_TOUCH:
+    if now - as_utc(user_session.last_seen_at) >= SESSION_TOUCH:
         settings = get_settings()
         user_session.last_seen_at = now
         user_session.expires_at = min(
-            _utc(user_session.created_at) + timedelta(days=settings.SESSION_MAX_DAYS),
+            as_utc(user_session.created_at) + timedelta(days=settings.SESSION_MAX_DAYS),
             now + timedelta(days=settings.SESSION_IDLE_DAYS),
         )
         session.add(user_session)
@@ -170,7 +162,7 @@ def purge_expired(session: Session) -> dict[str, int]:
     """Supprime les sessions et les liens de reinitialisation expires (utilises
     ou non : un lien vit PASSWORD_RESET_MINUTES). Le journal d'actions et les
     invitations sont gardes."""
-    now = _now()
+    now = utcnow()
     sessions = session.execute(delete(UserSession).where(col(UserSession.expires_at) <= now))
     resets = session.execute(delete(PasswordReset).where(col(PasswordReset.expires_at) <= now))
     # Un DELETE rend un CursorResult (nombre de lignes), que le typage ignore.
@@ -187,7 +179,7 @@ def create_password_reset(session: Session, user: User) -> tuple[PasswordReset, 
     reset = PasswordReset(
         token_hash=token_hash(token),
         user_id=user.id,
-        expires_at=_now() + timedelta(minutes=get_settings().PASSWORD_RESET_MINUTES),
+        expires_at=utcnow() + timedelta(minutes=get_settings().PASSWORD_RESET_MINUTES),
     )
     session.add(reset)
     return reset, token
@@ -195,7 +187,7 @@ def create_password_reset(session: Session, user: User) -> tuple[PasswordReset, 
 
 def reset_limit_reached(session: Session, user_id: int) -> bool:
     """Vrai si le compte a deja recu RESET_MAX_PER_HOUR liens dans l'heure."""
-    since = _now() - timedelta(hours=1)
+    since = utcnow() - timedelta(hours=1)
     recent = session.exec(
         select(func.count())
         .select_from(PasswordReset)
@@ -210,12 +202,12 @@ def close_password_resets(session: Session, user_id: int) -> None:
     session.execute(
         update(PasswordReset)
         .where(col(PasswordReset.user_id) == user_id, col(PasswordReset.used_at).is_(None))
-        .values(used_at=_now())
+        .values(used_at=utcnow())
     )
 
 
 def valid_password_reset(session: Session, token: str) -> PasswordReset | None:
     reset = session.get(PasswordReset, token_hash(token))
-    if reset is None or reset.used_at is not None or _utc(reset.expires_at) <= _now():
+    if reset is None or reset.used_at is not None or as_utc(reset.expires_at) <= utcnow():
         return None
     return reset

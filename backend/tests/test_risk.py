@@ -1,4 +1,4 @@
-"""Risk-governor : indicateurs, seuils, donnees perimees, routes."""
+"""Risque : indicateurs, seuils, donnees perimees ou absentes, routes."""
 
 import math
 from datetime import UTC, datetime, timedelta
@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlmodel import Session
 
-from app.models import Candle
+from app.models import Asset, Candle
 from app.risk import metrics
 from app.risk.alerts import Thresholds, summarize
 from app.services.market import upsert_candles
@@ -94,8 +94,17 @@ def seed(engine: Engine, symbol: str, closes: list[float], end: datetime) -> Non
         )
 
 
+def follow(engine: Engine, symbol: str, is_active: bool = True) -> None:
+    """Ajoute l'actif a la table des actifs suivis."""
+    with Session(engine) as s:
+        s.add(Asset(symbol=symbol, base=symbol[:3], quote="EUR", name=symbol, is_active=is_active))
+        s.commit()
+
+
 def test_routes(client: TestClient, engine: Engine, auth_headers: dict[str, str]) -> None:
     fresh = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - HOUR
+    follow(engine, "BTCEUR")
+    follow(engine, "ETHEUR")
     seed(engine, "BTCEUR", [100.0] * 30 + [70.0], fresh)  # drawdown critique
     seed(engine, "ETHEUR", [100.0] * 30, fresh - timedelta(days=2))  # perimees
 
@@ -108,12 +117,39 @@ def test_routes(client: TestClient, engine: Engine, auth_headers: dict[str, str]
 
     alerts = client.get("/alerts", headers=auth_headers).json()
     assert [(a["symbol"], a["level"]) for a in alerts][0] == ("BTCEUR", "critical")
-    assert ("ETHEUR", "stale") in [(a["symbol"], a["level"]) for a in alerts]
+    assert ("ETHEUR", "stale", "data_stale") in [
+        (a["symbol"], a["level"], a["code"]) for a in alerts
+    ]
 
 
-def test_symbole_sans_donnees(client: TestClient, auth_headers: dict[str, str]) -> None:
+def test_actif_suivi_sans_donnees(
+    client: TestClient, engine: Engine, auth_headers: dict[str, str]
+) -> None:
+    """Pas de bougie : une alerte no_data, jamais un faux « rien a signaler »."""
+    follow(engine, "XRPEUR")
     assert client.get("/risk/summary?symbol=XRPEUR", headers=auth_headers).status_code == 404
+    alerts = client.get("/alerts", headers=auth_headers).json()
+    assert [(a["symbol"], a["level"], a["code"]) for a in alerts] == [
+        ("XRPEUR", "stale", "no_data")
+    ]
+
+
+def test_actif_desactive_sans_alerte(
+    client: TestClient, engine: Engine, auth_headers: dict[str, str]
+) -> None:
+    """Un actif desactive garde ses bougies, qui vieillissent : aucune alerte
+    data_stale permanente pour lui."""
+    follow(engine, "ETHEUR", is_active=False)
+    seed(engine, "ETHEUR", [100.0] * 30, datetime.now(UTC) - timedelta(days=2))
     assert client.get("/alerts", headers=auth_headers).json() == []
+
+
+def test_alertes_sur_unite_non_collectee(client: TestClient, auth_headers: dict[str, str]) -> None:
+    """4h n'est pas collecte par defaut : 400 plutot que des no_data partout."""
+    r = client.get("/alerts?timeframe=4h", headers=auth_headers)
+    assert r.status_code == 400
+    assert "4h" in r.json()["error"]["message"]
+    assert client.get("/alerts?timeframe=1m", headers=auth_headers).status_code == 422
 
 
 def test_authentification_requise(client: TestClient) -> None:
