@@ -80,8 +80,9 @@ Regles de PR, imposees par les rulesets `protection-dev` et `protection-main` :
 - PR obligatoire, avec l'approbation d'un code owner de chaque zone touchee
   (`.github/CODEOWNERS`) et les conversations resolues ; ni push direct, ni
   force-push, ni suppression de `dev` ou `main` ;
-- `dev` : **squash merge** seul. Le titre de la PR devient le commit : il est
-  controle par commitlint (check `Titre de PR`) ;
+- `dev` : **squash merge** seul. Le commit reprend le titre de la PR (ou celui
+  de son commit, s'il est seul) et, dans son corps, les messages des commits :
+  commitlint controle le titre et chaque commit (check `Titre de PR`) ;
 - `main` : **merge commit** seul, pour les livraisons `dev -> main`. Un squash
   recreerait une divergence entre les deux branches ;
 - checks requis : `CI — ok` et `Titre de PR — Conventional Commits` ;
@@ -101,7 +102,7 @@ les branches de la pile ; apres un squash sur `dev`, la PR suivante se rebase.
 | `_backend.yml`, `_ml.yml`, `_frontend.yml` | Lint, types et tests de chaque partie |
 | `_docker.yml` | Build des images (`docker-bake.hcl`), Trivy, puis la stack demarre et repond (smoke) |
 | `_securite.yml` | gitleaks (secrets) et pip-audit (dependances Python) |
-| `pr-titre.yml` | Titre de PR conforme a Conventional Commits |
+| `pr-titre.yml` | Titre de PR et messages de ses commits conformes a Conventional Commits (pour Dependabot : le titre seul) |
 | `copie-ecole.yml` | Copie du depot vers celui de l'ecole a chaque push sur `main` |
 
 Une PR ne lance que les briques des parties qu'elle touche ; modifier un
@@ -118,9 +119,19 @@ Avec la stack de dev demarree (`./scripts/dev.sh up`) :
 
 ## Commits
 
-Conventional Commits, verifies par `commitlint`. Le scope est **obligatoire**.
-Avec le squash merge, c'est le **titre de la PR** qui devient le commit de
-`dev` : il est verifie lui aussi, et reverifie a chaque renommage.
+Conventional Commits, verifies par `commitlint` sur chaque PR : le titre de la
+PR (reverifie a chaque renommage) et, vers `dev`, chaque commit propre a la PR
+(vers `main`, les commits sont les squash deja sur `dev`). Le scope est
+**obligatoire**. Avec le squash merge, le commit de `dev` reprend le **titre de
+la PR**, ou celui du commit s'il est seul.
+
+- Corps du commit : 100 caracteres au plus par ligne.
+- Une suggestion validee depuis l'interface GitHub cree un commit : lui donner
+  un message conforme dans la fenetre de validation (« Apply suggestions from
+  code review » est refuse).
+- Les commits de fusion (« Merge branch ... »), `fixup!`, `amend!` et
+  `Revert "..."` ne sont pas controles. Seul dans une PR, un tel commit
+  donnerait son titre au squash : le corriger dans la fenetre de fusion.
 
 ```
 feat(risk): ajoute le plafond de pertes consecutives

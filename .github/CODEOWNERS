@@ -16,9 +16,10 @@
 # - Une PR qui touche plusieurs zones attend une approbation par zone.
 # - Les PR en brouillon ne declenchent aucune demande de relecture.
 #
-# Trois attributions dependent de l'ordre des lignes. Ne pas les deplacer :
+# Quatre attributions dependent de l'ordre des lignes. Ne pas les deplacer :
 # - /.github/CODEOWNERS apres /.github/ ;
 # - /infra/db/ apres /infra/ ;
+# - le bloc broker, risk et auth apres /backend/ ;
 # - les motifs Dockerfile et compose en toute fin de fichier.
 #
 # Roles. Un suppleant est proprietaire au meme titre : c'est le second nom
@@ -68,6 +69,33 @@
 /backend/                 @paulverpilleux @jeremyarmijo
 # Initialisation de la base (roles, schema) : base de donnees, pas DevOps.
 /infra/db/                @paulverpilleux @jeremyarmijo
+
+# ----------------------------------------- broker, risk et auth : code sensible
+# Ordres reels, limites du trader, acces : relecture humaine complete
+# (CLAUDE.md). Memes proprietaires que /backend/ aujourd'hui : ces lignes
+# nomment le code sensible et le gardent a Paulo et Jerem si /backend/ change.
+# A garder apres /backend/.
+# broker : le code des ordres n'existe pas encore (#179) ; execution/ et
+# broker/ couvrent d'avance les deux noms possibles.
+# auth : pas de dossier. Sessions par cookie, invitations, reinitialisation du
+# mot de passe et controle d'origine sont dans les fichiers ci-dessous ; leurs
+# reglages (API_SECRET_KEY, SESSION_*, INVITATION_DAYS, APP_URL,
+# API_CORS_ORIGINS) sont dans core/config.py, sous /backend/, memes
+# proprietaires. Un nouveau fichier d'authentification s'ajoute ici.
+/backend/app/execution/              @paulverpilleux @jeremyarmijo
+/backend/app/broker/                 @paulverpilleux @jeremyarmijo
+/backend/app/risk/                   @paulverpilleux @jeremyarmijo
+/backend/app/api/routes/risk.py      @paulverpilleux @jeremyarmijo
+/backend/app/api/routes/auth.py      @paulverpilleux @jeremyarmijo
+/backend/app/api/routes/admin.py     @paulverpilleux @jeremyarmijo
+/backend/app/api/deps.py             @paulverpilleux @jeremyarmijo
+/backend/app/core/security.py        @paulverpilleux @jeremyarmijo
+/backend/app/core/origin.py          @paulverpilleux @jeremyarmijo
+/backend/app/services/accounts.py    @paulverpilleux @jeremyarmijo
+/backend/app/cli.py                  @paulverpilleux @jeremyarmijo
+/backend/tests/test_risk.py          @paulverpilleux @jeremyarmijo
+/backend/tests/test_auth.py          @paulverpilleux @jeremyarmijo
+/backend/tests/test_admin.py         @paulverpilleux @jeremyarmijo
 
 # ------------------------------------------------------- frontend et UX
 /frontend/                @Peres-Aurelien @JulesDRS

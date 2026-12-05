@@ -144,8 +144,10 @@ publique depuis septembre 2026). Reste a la deployer pour de vrai.
   d'un code owner, conversations resolues, ni force-push ni suppression ;
   squash seul sur `dev`, merge commit seul sur `main` ; checks requis
   `CI — ok` et `Titre de PR`. Detail dans CONTRIBUTING.
-- Le squash etant impose, la CI ne controle plus chaque commit d'une PR : seul
-  le titre devient un commit.
+- Le squash sur `dev` reprend le titre de la PR (ou celui de son commit, s'il
+  est seul) et les messages des commits : la CI controle le titre et chaque
+  commit de la PR (`pr-titre.yml`), sauf pour Dependabot et les livraisons
+  vers `main` (titre seul).
 - Ecart restant : le lead dev (equipe `lead`) peut merger sans approbation, par
   decision d'equipe ; il ne peut pas pousser directement.
 
