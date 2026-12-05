@@ -6,19 +6,20 @@
 
 Les systèmes automatisés d'investissement se démocratisent rapidement grâce à l'IA et aux plateformes de trading accessibles au grand public. Cependant, ces solutions présentent plusieurs limites :
 - Fonctionnement souvent opaque (« boîte noire »)
-- Dépendance à des infrastructures cloud
 - Optimisation centrée sur la performance plutôt que la gestion du risque
 - Perte de contrôle pour l'utilisateur
 
 ### Objectifs
 
-Sentinel est un système d'IA local d'aide et d'exécution d'investissement conçu pour :
+Sentinel est un système d'IA d'aide et d'exécution d'investissement conçu pour :
 - Analyser les marchés financiers via plusieurs modèles d'IA spécialisés
 - Synthétiser ces analyses en signaux compréhensibles
 - Proposer ou exécuter des décisions disciplinées
 - Maintenir un contrôle utilisateur permanent
 
 **Philosophie** : privilégier la survie du capital face aux différentes conditions de marché plutôt que la recherche d'une performance maximale.
+
+**Format de la bêta** : la bêta (mars-mai 2027) tournera sur le serveur de l'équipe, en application web ; seul le pont MetaTrader 5 (un Expert Advisor, « Sentinel Bridge ») s'installera chez le testeur.
 
 ### Architecture
 
@@ -28,7 +29,7 @@ Sentinel repose sur une architecture modulaire séparant clairement :
 3. **Synthèse des signaux** : agrégation des analyses en recommandations
 4. **Gouverneur de risque** : supervision et limitation des risques
 5. **Exécution** : application des décisions selon les contraintes définies
-6. **Interface utilisateur** : contrôle et suivi via navigateur web local
+6. **Interface utilisateur** : contrôle et suivi dans le navigateur, via l'application web hébergée sur le serveur de l'équipe
 
 ## 2. Rôles utilisateurs
 
@@ -56,7 +57,7 @@ Toutes les fonctionnalités listées seront démontrées lors de la présentatio
 | ID | Rôle utilisateur | Nom de la fonctionnalité | Description courte |
 |----|------------------|--------------------------|---------------------|
 | F4 | Utilisateur Standard | Visualiser les données de marché | Afficher les prix OHLCV et volumes en temps réel pour les actifs surveillés |
-| F5 | Utilisateur Standard | Consulter les indicateurs techniques | Afficher les indicateurs techniques calculés localement sur l'interface |
+| F5 | Utilisateur Standard | Consulter les indicateurs techniques | Afficher les indicateurs techniques calculés par Sentinel sur l'interface |
 
 ### 3.3 Analyse IA
 
