@@ -17,7 +17,7 @@ from app.models import Asset
 from tests.conftest import register
 
 TS = datetime(2026, 12, 3, 18, 0, tzinfo=UTC)
-APP_ORIGIN = {"origin": "http://localhost:5173"}  # API_CORS_ORIGINS par defaut
+APP_ORIGIN = {"origin": "http://localhost:8080"}  # APP_URL par defaut
 
 
 @pytest.fixture

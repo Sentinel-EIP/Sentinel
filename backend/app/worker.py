@@ -10,13 +10,23 @@ from typing import Any
 import httpx
 from celery import Celery
 from celery.schedules import crontab
-from celery.signals import worker_ready
+from celery.signals import setup_logging, worker_ready
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging, log
+from app.core.sentry import init_sentry
 
 settings = get_settings()
 configure_logging()
+init_sentry()
+
+
+@setup_logging.connect
+def keep_json_logging(**_: Any) -> None:
+    """Sans ce recepteur, Celery remplace les handlers de la racine par son
+    format texte : ses journaux passent ainsi par le meme rendu JSON."""
+    configure_logging()
+
 
 celery_app = Celery("sentinel", broker=settings.redis_url, backend=settings.redis_url)
 celery_app.conf.update(

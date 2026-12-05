@@ -6,18 +6,18 @@ alembic_version sont creees dans le schema du role, premier de son search_path
 ("$user", public). Une connexion superutilisateur est refusee.
 """
 
-from logging.config import fileConfig
-
 from alembic import context
 from sqlalchemy import Connection, engine_from_config, pool, text
 from sqlmodel import SQLModel
 
 import app.models  # noqa: F401 - enregistre les tables dans SQLModel.metadata
 from app.core.config import get_settings
+from app.core.logging import configure_logging
 
+# Journaux en JSON, comme l'api qui lance les migrations a son demarrage (un
+# seul format dans les journaux du conteneur). Niveau : LOG_LEVEL.
+configure_logging()
 config = context.config
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
 
 config.set_main_option("sqlalchemy.url", get_settings().database_url.replace("%", "%%"))
 target_metadata = SQLModel.metadata

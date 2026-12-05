@@ -1,34 +1,54 @@
-"""Configuration centralisee. Aucune valeur en dur ailleurs dans le code."""
+"""Configuration lue dans l'environnement (et .env) : tout ce qui change d'un
+deploiement a l'autre (adresses, secrets, durees). Les constantes metier
+(seuils, tailles d'historique, delais d'attente) restent pres du code qui les
+utilise."""
 
 from functools import lru_cache
-from typing import Literal
-from urllib.parse import quote
+from typing import Literal, Self
+from urllib.parse import quote, urlsplit
 
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Hotes qui ne designent que la machine elle-meme : jamais une adresse publique.
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}  # noqa: S104 - comparaison, pas d'ecoute
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # hide_input_in_errors : une erreur de configuration (journalisee au
+    # demarrage) ne recopie pas les valeurs recues, secrets compris.
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
-    ENVIRONMENT: Literal["local", "shared-dev", "staging", "production"] = "local"
+    # local : poste de developpement et CI ; /docs et /openapi.json servis.
+    # production : tout serveur (beta) ; /docs coupe, et APP_URL doit etre en
+    # https sur un vrai domaine, sinon l'api, le worker et le feed refusent de
+    # demarrer.
+    ENVIRONMENT: Literal["local", "production"] = "local"
     LOG_LEVEL: str = "INFO"
+    # Commit de l'image (argument de build GIT_SHA, docker-bake.hcl) : renvoye
+    # par /health, et release des erreurs Sentry. "dev" hors image publiee.
+    GIT_SHA: str = "dev"
+    # Erreurs envoyees a Sentry (ou GlitchTip) : vide, rien n'est envoye.
+    SENTRY_DSN: str = ""
 
     # Role APPLICATIF (la compose y met APP_DB_USER), jamais le superutilisateur.
     POSTGRES_USER: str = "sentinel_app"
-    POSTGRES_PASSWORD: str = ""  # role applicatif : APP_DB_PASSWORD, exige par la compose
+    # Role applicatif : APP_DB_PASSWORD, exige par la compose.
+    POSTGRES_PASSWORD: SecretStr = SecretStr("")
     POSTGRES_DB: str = "sentinel"
     POSTGRES_HOST: str = "db"
     POSTGRES_PORT: int = 5432
 
     REDIS_HOST: str = "redis"
     REDIS_PORT: int = 6379
-    REDIS_PASSWORD: str = ""
+    REDIS_PASSWORD: SecretStr = SecretStr("")
 
     # Cle des empreintes HMAC des jetons (sessions, invitations, reinitialisations).
     # 32 caracteres minimum. La changer deconnecte tout le monde.
-    API_SECRET_KEY: str = ""
+    API_SECRET_KEY: SecretStr = SecretStr("")
     # Adresse publique de l'application : liens des emails, et seule origine
     # (avec API_CORS_ORIGINS) acceptee pour une requete qui modifie quelque chose.
+    # En https, le cookie de session porte l'option Secure.
     APP_URL: str = "http://localhost:8080"
     SESSION_IDLE_DAYS: int = 7  # inactivite avant deconnexion
     SESSION_MAX_DAYS: int = 30  # duree maximale d'une session
@@ -39,10 +59,13 @@ class Settings(BaseSettings):
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
     SMTP_USER: str = ""
-    SMTP_PASSWORD: str = ""
+    SMTP_PASSWORD: SecretStr = SecretStr("")
     SMTP_FROM: str = "Sentinel <no-reply@localhost>"
     SMTP_STARTTLS: bool = True
-    API_CORS_ORIGINS: str = "http://localhost:5173"
+    # Autres origines acceptees (CORS et controle d'origine), separees par des
+    # virgules. Vide en production : le front et l'API partagent APP_URL. En dev,
+    # docker-compose.dev.yml y met Vite (5173) et Swagger (8000).
+    API_CORS_ORIGINS: str = ""
     ML_SERVICE_URL: str = "http://ml:8100"
 
     # Donnees de marche : API publique de Binance, sans cle. data-api.binance.vision
@@ -61,10 +84,29 @@ class Settings(BaseSettings):
     # data-api.binance.vision pour l'historique).
     BINANCE_STREAM_URL: str = "wss://data-stream.binance.vision"
 
+    @model_validator(mode="after")
+    def _check_production(self) -> Self:
+        """En production, un APP_URL de dev (http, localhost) est une erreur de
+        .env : on refuse de demarrer plutot que de servir un cookie sans Secure
+        et des liens d'invitation vers localhost."""
+        if self.ENVIRONMENT == "production":
+            url = urlsplit(self.APP_URL)
+            if url.scheme != "https" or (url.hostname or "") in LOCAL_HOSTS:
+                raise ValueError(
+                    f"ENVIRONMENT=production exige un APP_URL public en https "
+                    f"(ex. https://sentinel.example.org), pas {self.APP_URL!r}"
+                )
+        return self
+
+    @property
+    def is_local(self) -> bool:
+        return self.ENVIRONMENT == "local"
+
     @property
     def cookie_secure(self) -> bool:
-        """Cookie de session en HTTPS seulement, sauf en local (http://localhost)."""
-        return self.ENVIRONMENT != "local"
+        """Cookie de session en HTTPS seulement des que l'application l'est :
+        deduit d'APP_URL, qu'un deploiement doit de toute facon renseigner."""
+        return urlsplit(self.APP_URL).scheme == "https"
 
     @property
     def session_cookie(self) -> str:
@@ -81,13 +123,14 @@ class Settings(BaseSettings):
     def database_url(self) -> str:
         return (
             f"postgresql+psycopg://{quote(self.POSTGRES_USER, safe='')}"
-            f":{quote(self.POSTGRES_PASSWORD, safe='')}"
+            f":{quote(self.POSTGRES_PASSWORD.get_secret_value(), safe='')}"
             f"@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
         )
 
     @property
     def redis_url(self) -> str:
-        auth = f":{quote(self.REDIS_PASSWORD, safe='')}@" if self.REDIS_PASSWORD else ""
+        password = self.REDIS_PASSWORD.get_secret_value()
+        auth = f":{quote(password, safe='')}@" if password else ""
         return f"redis://{auth}{self.REDIS_HOST}:{self.REDIS_PORT}/0"
 
     @property

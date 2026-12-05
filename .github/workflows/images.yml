@@ -49,6 +49,9 @@ jobs:
         env:
           REGISTRY: ghcr.io/sentinel-eip/
           TAGS: ${{ env.BRANCHE }},${{ env.SHA }}
+          # Version renvoyee par /health. Pas GITHUB_SHA : pour un workflow_run,
+          # c'est le dernier commit de la branche par defaut, pas celui publie.
+          GIT_SHA: ${{ env.SHA }}
         with:
           source: .
           files: docker-bake.hcl

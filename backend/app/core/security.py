@@ -46,7 +46,7 @@ def check_secret_key() -> None:
 
 
 def _secret() -> str:
-    secret = get_settings().API_SECRET_KEY
+    secret = get_settings().API_SECRET_KEY.get_secret_value()
     if len(secret) < MIN_SECRET_LENGTH:
         raise RuntimeError(
             f"API_SECRET_KEY doit faire au moins {MIN_SECRET_LENGTH} caracteres "

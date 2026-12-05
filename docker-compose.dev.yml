@@ -21,6 +21,9 @@ services:
       SMTP_PORT: "1025"
       SMTP_STARTTLS: "false"
       APP_URL: http://localhost:5173
+      # Origines du dev : Vite (appels vers localhost:8000) et Swagger
+      # (http://localhost:8000/docs : connexion, puis routes protegees et POST).
+      API_CORS_ORIGINS: http://localhost:5173,http://localhost:8000
     depends_on:
       mailpit: { condition: service_started }
 

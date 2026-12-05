@@ -1,9 +1,10 @@
 """Format d'erreur unique de l'API.
 
 Toute erreur renvoie {"error": {"code": ..., "message": ...}} (plus "details"
-pour une requete invalide). Une exception non prevue devient une 500 sans
-detail interne : la trace part dans les logs, jamais dans la reponse. Une base
-injoignable devient une 503 : le client peut reessayer.
+pour une requete invalide), decrit dans l'OpenAPI par ErrorOut. Une exception
+non prevue devient une 500 sans detail interne : la trace part dans les logs,
+jamais dans la reponse. Une base injoignable devient une 503 : le client peut
+reessayer.
 """
 
 from collections.abc import Mapping
@@ -14,11 +15,36 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.core.logging import log
+from app.core.logging import REQUEST_ID_HEADER, current_request_id, log
+
+
+class ErrorDetail(BaseModel):
+    loc: list[str | int]
+    message: str
+    type: str
+
+
+class ErrorBody(BaseModel):
+    code: str  # derive du statut HTTP : not_found, conflict, validation_error...
+    message: str
+    details: list[ErrorDetail] | None = None  # requete invalide (422) seulement
+
+
+class ErrorOut(BaseModel):
+    error: ErrorBody
+
+
+# Reponse « default » de chaque route dans l'OpenAPI : toute erreur a ce format.
+# Elle remplace aussi la 422 que FastAPI documente sinon avec son propre schema
+# (HTTPValidationError), que l'API ne renvoie jamais.
+ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
+    "default": {"model": ErrorOut, "description": "Erreur (401, 403, 404, 409, 422, 503...)"}
+}
 
 
 def error_response(
@@ -73,7 +99,11 @@ async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
         error=type(exc).__name__,
         exc_info=exc,
     )
-    return error_response(500, "internal_error", "Erreur interne")
+    # Cette reponse ne repasse pas par request_id_middleware : l'identifiant,
+    # que le testeur peut citer, est ajoute ici.
+    rid = current_request_id()
+    headers = {REQUEST_ID_HEADER: rid} if rid else None
+    return error_response(500, "internal_error", "Erreur interne", headers=headers)
 
 
 async def database_unavailable(request: Request, exc: Exception) -> JSONResponse:

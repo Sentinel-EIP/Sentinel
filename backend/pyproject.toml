@@ -22,6 +22,7 @@ dependencies = [
   "argon2-cffi>=23.1",
   "websockets>=17.4",
   "anyio>=4.4",
+  "sentry-sdk>=3.0",
 ]
 
 [project.optional-dependencies]
