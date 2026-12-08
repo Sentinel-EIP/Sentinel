@@ -1,4 +1,5 @@
-"""Dependances communes des routes : session de base, utilisateur connecte."""
+"""Dependances communes des routes (session de base, utilisateur connecte) et
+ouverture d'une session avec son cookie."""
 
 from typing import Annotated
 
@@ -16,7 +17,7 @@ from app.services.accounts import open_session, resolve_session
 SESSION_COOKIE = get_settings().session_cookie
 
 SessionDep = Annotated[Session, Depends(get_session)]
-# Cookie httpOnly pose par /auth/login et /auth/register (decrit dans /docs).
+# Cookie httpOnly pose par start_session (decrit dans /docs).
 _session_cookie = APIKeyCookie(name=SESSION_COOKIE, auto_error=False)
 SessionToken = Annotated[str | None, Depends(_session_cookie)]
 

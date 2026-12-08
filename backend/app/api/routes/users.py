@@ -48,6 +48,7 @@ def change_password(
     user.password_hash = hash_password(body.new_password)
     session.add(user)
     accounts.close_password_resets(session, user.id)
+    # Fermer avant d'ouvrir : la suppression en masse emporterait la nouvelle session.
     accounts.close_all_sessions(session, user.id)
     start_session(response, session, user)
     audit.record(session, "password_changed", user.id)
