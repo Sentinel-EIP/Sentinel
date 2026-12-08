@@ -21,8 +21,8 @@ class Settings(BaseSettings):
 
     # local : poste de developpement et CI ; /docs et /openapi.json servis.
     # production : tout serveur (beta) ; /docs coupe, et APP_URL doit etre en
-    # https sur un vrai domaine, sinon l'api, le worker et le feed refusent de
-    # demarrer.
+    # https sur un vrai domaine, sinon l'api, le worker, le scheduler et le feed
+    # refusent de demarrer.
     ENVIRONMENT: Literal["local", "production"] = "local"
     LOG_LEVEL: str = "INFO"
     # Commit de l'image (argument de build GIT_SHA, docker-bake.hcl) : renvoye

@@ -132,6 +132,12 @@ jobs:
           curl -fsS $base/une/route/du/front | grep '<div id="root">' > /dev/null
           # Identifiant de requete dans le journal du proxy (transmis a l'API).
           docker compose logs proxy | grep -E 'rid=[0-9a-f]{32}' > /dev/null
+          # Route du mot de passe (location a part) : comme partout, l'identifiant
+          # envoye par le client est remplace par celui de nginx.
+          faux=0123456789abcdef0123456789abcdef
+          h=$(curl -s -D - -o /dev/null -X POST -H "X-Request-ID: $faux" $base/api/users/me/password)
+          exiger "$h" 'x-request-id:'
+          if grep -qi "^x-request-id: $faux" <<< "$h"; then echo "$h"; echo "X-Request-ID du client transmis"; exit 1; fi
       - name: Limite de /api/auth/ par client derriere un frontal (X-Forwarded-For)
         run: |
           login() {  # $1 : X-Forwarded-For pose par le frontal
@@ -180,6 +186,17 @@ jobs:
           done
           docker compose exec -T api python -c "import urllib.request, sys; \
             sys.exit(b'http_requests_total' not in urllib.request.urlopen('http://localhost:8000/metrics').read())"
+      # La CI tourne en ENVIRONMENT=local. Ici, chaque service qui charge la
+      # configuration du backend la lit en production : il doit recevoir APP_URL
+      # de la compose, sinon il refuserait de demarrer sur le serveur.
+      - name: Configuration de production chargee par chaque service backend
+        run: |
+          for svc in api worker scheduler feed; do
+            echo "== $svc"
+            ENVIRONMENT=production APP_URL=https://sentinel.example.org \
+              docker compose run --rm --no-deps -T "$svc" \
+              python -c "from app.core.config import get_settings; get_settings()"
+          done
       # Conteneurs durcis (cap_drop, no-new-privileges) : aucun ne doit avoir
       # redemarre, y compris feed et scheduler, qui n'ont pas de healthcheck.
       - name: Aucun conteneur n'a redemarre
