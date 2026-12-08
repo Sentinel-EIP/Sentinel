@@ -113,7 +113,8 @@ def resolve_session(session: Session, token: str) -> User | None:
         return None
     user_id = user_session.user_id  # lu avant le commit, qui expire l'objet
     # Requetes ciblees sur le jeton plutot que sur l'objet charge : une session
-    # deja supprimee ne compte aucune ligne, au lieu de lever StaleDataError.
+    # deja supprimee ne compte aucune ligne, au lieu de lever StaleDataError
+    # (prolongation) ou de faire avertir SQLAlchemy (suppression).
     this_session = col(UserSession.token_hash) == user_session.token_hash
     if as_utc(user_session.expires_at) <= now:
         session.execute(delete(UserSession).where(this_session))
