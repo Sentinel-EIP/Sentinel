@@ -1,21 +1,23 @@
-"""Dependances communes des routes : session de base, utilisateur connecte."""
+"""Dependances communes des routes (session de base, utilisateur connecte) et
+ouverture d'une session avec son cookie."""
 
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Response, status
 from fastapi.security import APIKeyCookie
 from sqlmodel import Session
 
 from app.core.config import get_settings
 from app.db.session import get_session
 from app.models import User
-from app.services.accounts import resolve_session
+from app.services.accounts import open_session, resolve_session
 
-# Seul nom du cookie, lu ici et par /ws/prices, pose et efface par /auth.
+# Seul nom du cookie, lu ici et par /ws/prices, pose par start_session et
+# efface par /auth/logout.
 SESSION_COOKIE = get_settings().session_cookie
 
 SessionDep = Annotated[Session, Depends(get_session)]
-# Cookie httpOnly pose par /auth/login et /auth/register (decrit dans /docs).
+# Cookie httpOnly pose par start_session (decrit dans /docs).
 _session_cookie = APIKeyCookie(name=SESSION_COOKIE, auto_error=False)
 SessionToken = Annotated[str | None, Depends(_session_cookie)]
 
@@ -37,3 +39,17 @@ def get_current_admin(user: CurrentUser) -> User:
 
 
 CurrentAdmin = Annotated[User, Depends(get_current_admin)]
+
+
+def start_session(response: Response, session: Session, user: User) -> None:
+    """Ouvre une session pour ce compte et pose son cookie : connexion,
+    inscription, et nouvelle session apres un changement de mot de passe."""
+    settings = get_settings()
+    response.set_cookie(
+        SESSION_COOKIE,
+        open_session(session, user),
+        max_age=settings.SESSION_MAX_DAYS * 86400,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+    )

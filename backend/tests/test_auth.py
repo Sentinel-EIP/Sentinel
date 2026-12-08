@@ -434,7 +434,7 @@ def test_changer_de_mot_de_passe(
         url, json={"current_password": PASSWORD, "new_password": "nouveau-mot-de-passe"}
     )
     assert r.status_code == 204
-    # Cette session reste ouverte, les autres sont fermees.
+    # Ce navigateur reste connecte (avec une nouvelle session), les autres non.
     assert client.get("/users/me").status_code == 200
     assert other.get("/users/me").status_code == 401
     assert login(other).status_code == 401
@@ -443,6 +443,30 @@ def test_changer_de_mot_de_passe(
     body = {"token": pending, "password": "encore-un-autre"}
     assert client.post("/auth/password/reset", json=body).status_code == 404
     assert {"password_change_failed", "password_changed"} <= set(actions(engine))
+
+
+def test_changer_de_mot_de_passe_renouvelle_la_session(client: TestClient, engine: Engine) -> None:
+    # Un attaquant a copie le cookie de la victime. La victime change son mot de
+    # passe depuis ce navigateur : la copie ne doit plus rien ouvrir, et la
+    # victime reste connectee avec un nouveau cookie.
+    register(client, engine, ALICE)
+    copie = TestClient(client.app)
+    copie.cookies.set(SESSION_COOKIE, client.cookies[SESSION_COOKIE])
+    assert copie.get("/users/me").status_code == 200
+
+    body = {"current_password": PASSWORD, "new_password": "nouveau-mot-de-passe"}
+    r = client.post("/users/me/password", json=body)
+    assert r.status_code == 204
+    assert copie.get("/users/me").status_code == 401
+    assert client.get("/users/me").status_code == 200
+    assert client.cookies[SESSION_COOKIE] != copie.cookies[SESSION_COOKIE]
+    cookie = r.headers["set-cookie"].lower()
+    assert "httponly" in cookie
+    assert "samesite=lax" in cookie
+    assert "path=/" in cookie
+    assert f"max-age={get_settings().SESSION_MAX_DAYS * 86400}" in cookie
+    with Session(engine) as s:
+        assert len(s.exec(select(UserSession)).all()) == 1
 
 
 def test_changer_de_mot_de_passe_sans_session(client: TestClient) -> None:

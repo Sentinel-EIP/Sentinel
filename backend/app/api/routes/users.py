@@ -3,11 +3,11 @@
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlmodel import col, select
 
-from app.api.deps import CurrentUser, SessionDep, SessionToken
+from app.api.deps import CurrentUser, SessionDep, start_session
 from app.api.routes.auth import Password, UserPublic
 from app.core.security import hash_password, verify_password
 from app.models import AuditLog, User
@@ -34,10 +34,12 @@ class PasswordChange(BaseModel):
 
 @router.post("/me/password", status_code=status.HTTP_204_NO_CONTENT)
 def change_password(
-    body: PasswordChange, user: CurrentUser, session: SessionDep, token: SessionToken
+    body: PasswordChange, user: CurrentUser, session: SessionDep, response: Response
 ) -> None:
-    """Change le mot de passe (l'ancien est exige). Ferme les autres sessions du
-    compte (poste partage, mot de passe compromis) et garde celle-ci."""
+    """Change le mot de passe (l'ancien est exige). Ferme toutes les sessions du
+    compte, celle-ci comprise, puis en ouvre une nouvelle avec un nouveau cookie :
+    un cookie copie avant le changement (poste partage, vol) ne sert plus, et
+    l'utilisateur reste connecte."""
     assert user.id is not None  # noqa: S101 - affine le type pour mypy, jamais faux
     if not verify_password(body.current_password, user.password_hash):
         audit.record(session, "password_change_failed", user.id)
@@ -46,7 +48,9 @@ def change_password(
     user.password_hash = hash_password(body.new_password)
     session.add(user)
     accounts.close_password_resets(session, user.id)
-    accounts.close_all_sessions(session, user.id, keep=token)
+    # Fermer avant d'ouvrir : la suppression en masse emporterait la nouvelle session.
+    accounts.close_all_sessions(session, user.id)
+    start_session(response, session, user)
     audit.record(session, "password_changed", user.id)
     session.commit()
 

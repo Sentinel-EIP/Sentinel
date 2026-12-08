@@ -58,7 +58,7 @@ venir de l'application (`APP_URL` ou `API_CORS_ORIGINS`).
 | `GET /admin/users`, `POST /admin/users/{id}/password-reset` | comptes (derniere connexion, analyses sur 7 jours), lien de reinitialisation de secours |
 | `POST /admin/users/{id}/deactivate`, `/reactivate`, `DELETE /admin/users/{id}` | couper ou rendre l'acces d'un compte, le supprimer |
 | `GET /users/me`, `/users/me/activity` | compte et journal d'actions               |
-| `POST /users/me/password`     | changer de mot de passe (ferme les autres sessions) |
+| `POST /users/me/password`     | changer de mot de passe (ferme toutes les sessions, en ouvre une nouvelle) |
 | `GET /market/assets`, `/market/assets/{symbol}` | actifs suivis, dernier prix, historique disponible |
 | `GET /market/symbols`, `/market/candles` | historique de marche (TimescaleDB)     |
 | `POST /analysis/volatility`   | cone de volatilite (service ML), enregistre       |
