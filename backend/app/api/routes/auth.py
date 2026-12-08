@@ -11,7 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 
-from app.api.deps import SESSION_COOKIE, SessionDep, SessionToken
+from app.api.deps import SESSION_COOKIE, SessionDep, SessionToken, start_session
 from app.core.config import get_settings
 from app.core.security import hash_password, needs_rehash, verify_password
 from app.models import User
@@ -70,18 +70,6 @@ class Message(BaseModel):
 SENT = Message(message="Si un compte existe pour cet email, un lien vient d'etre envoye.")
 
 
-def _start_session(response: Response, session: SessionDep, user: User) -> None:
-    settings = get_settings()
-    response.set_cookie(
-        SESSION_COOKIE,
-        accounts.open_session(session, user),
-        max_age=settings.SESSION_MAX_DAYS * 86400,
-        httponly=True,
-        secure=settings.cookie_secure,
-        samesite="lax",
-    )
-
-
 @router.post("/login", response_model=UserPublic)
 def login(body: LoginIn, response: Response, session: SessionDep) -> User:
     user = accounts.find_user(session, body.email)
@@ -95,7 +83,7 @@ def login(body: LoginIn, response: Response, session: SessionDep) -> User:
         # Hash fait avec d'anciens reglages argon2 : refait avec les actuels.
         user.password_hash = hash_password(body.password)
         session.add(user)
-    _start_session(response, session, user)
+    start_session(response, session, user)
     audit.record(session, "login", user.id)
     session.commit()
     return user
@@ -148,7 +136,7 @@ def register(body: RegisterIn, response: Response, session: SessionDep) -> User:
             status.HTTP_409_CONFLICT, "Un compte existe deja pour cet email"
         ) from None
     audit.record(session, "register", user.id, invitation_id=invitation.id)
-    _start_session(response, session, user)
+    start_session(response, session, user)
     session.commit()
     session.refresh(user)
     return user

@@ -130,12 +130,9 @@ def close_session(session: Session, token: str) -> None:
         session.delete(user_session)
 
 
-def close_all_sessions(session: Session, user_id: int, keep: str | None = None) -> None:
-    """Ferme les sessions du compte, sauf celle du jeton `keep` s'il est donne."""
-    query = delete(UserSession).where(col(UserSession.user_id) == user_id)
-    if keep is not None:
-        query = query.where(col(UserSession.token_hash) != token_hash(keep))
-    session.execute(query)
+def close_all_sessions(session: Session, user_id: int) -> None:
+    """Ferme toutes les sessions du compte."""
+    session.execute(delete(UserSession).where(col(UserSession.user_id) == user_id))
 
 
 # ---------------------------------------------------------------- comptes
