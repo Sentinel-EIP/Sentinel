@@ -21,10 +21,11 @@ Messages du serveur :
     {"type": "error", "code": "invalid_message" | "unknown_symbol"
      | "too_many_symbols", "message": "..."}
 Fermetures : 4401 sans session valide, ou quand la session se termine en cours
-de route (deconnexion, mot de passe change ou reinitialise, compte desactive) :
-le front renvoie vers la connexion. Apres un changement de mot de passe, le
-navigateur qui l'a fait a deja un nouveau cookie : un flux rouvert avec lui est
-accepte. Une origine etrangere est refusee des la poignee de
+de route (deconnexion, mot de passe change ou reinitialise, compte desactive).
+Apres un changement de mot de passe, le navigateur qui l'a fait a deja un
+nouveau cookie : un flux rouvert avec lui est accepte. Le front verifie donc la
+session (GET /users/me) : valide, il rouvre le flux ; terminee, il renvoie vers
+la connexion. Une origine etrangere est refusee des la poignee de
 main (HTTP 403) : un autre site ne peut pas ouvrir ce flux avec le cookie du
 trader (detournement de WebSocket entre sites).
 """
