@@ -45,15 +45,19 @@ Sentinel est un outil d'aide à la décision pour traders particuliers : tableau
 - Types : feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert
 - Scopes : frontend, api, auth, db, model, data, strategy, broker, risk, core, infra, config, ci, cd, docs, deps, repo
 - Exemple : `fix(risk): corriger le calcul de la perte du jour`
-- Branches : `main` (production), `dev` (intégration), `feat/…`, `fix/…`, `docs/…`, `chore/…`. Les PR vont vers `dev`.
-- Pas de ligne Co-Authored-By.
+- 100 caractères au plus par ligne, pour le titre comme pour le corps du commit. Pas de point final au titre.
+- commitlint (`commitlint.config.cjs`) vérifie le titre de la PR **et chaque commit** d'une PR vers `dev` : un seul commit non conforme bloque la fusion, même avec un bon titre. Le corriger en réécrivant le message du commit.
+- Branches : `main` (production), `dev` (intégration), `feat/<scope>-<sujet>`, `fix/<scope>-<sujet>`, `docs/…`, `chore/…`. Les PR vont vers `dev`.
+- Pas de ligne Co-Authored-By, ni de mention « Generated with … » dans les PR.
+- Le détail (commits de fusion, suggestions validées depuis GitHub) est dans `CONTRIBUTING.md`, section « Commits ».
 
 ## Pull requests
 
-- Une PR = un sujet. Plusieurs tâches possibles si elles portent sur le même sujet, chacune liée à son issue.
-- Fusion en squash : le titre de la PR suit la norme de commit.
-- La CI doit être verte : lint, tests, commitlint.
-- Description : ce qui est fait, comment le tester, ce qui touche broker, risk ou auth, les dépendances ajoutées.
+- Une PR = un sujet. Plusieurs tâches possibles si elles portent sur le même sujet, chacune liée à son issue (`Closes #…`).
+- Fusion en squash vers `dev` : le commit reprend le titre de la PR (ou celui du commit, s'il est seul), qui suit donc la norme de commit.
+- Checks obligatoires : `CI — ok` (lint, types, tests, images Docker, sécurité) et `Titre de PR — Conventional Commits` (titre et commits).
+- Fusion : approbation d'un code owner de chaque zone touchée (`.github/CODEOWNERS`) et conversations résolues.
+- Description : le modèle `.github/PULL_REQUEST_TEMPLATE.md` (ce qui change, Definition of Done, documentation à mettre à jour), complété par : comment tester, ce qui touche broker, risk ou auth, les dépendances ajoutées.
 
 ## Revue de code (Claude en revue de PR)
 
