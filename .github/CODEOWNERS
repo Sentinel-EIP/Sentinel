@@ -89,6 +89,8 @@
 /backend/app/api/routes/auth.py      @paulverpilleux @jeremyarmijo
 /backend/app/api/routes/admin.py     @paulverpilleux @jeremyarmijo
 /backend/app/api/deps.py             @paulverpilleux @jeremyarmijo
+/backend/app/api/routes/users.py     @paulverpilleux @jeremyarmijo
+/backend/app/models/user.py          @paulverpilleux @jeremyarmijo
 /backend/app/core/security.py        @paulverpilleux @jeremyarmijo
 /backend/app/core/origin.py          @paulverpilleux @jeremyarmijo
 /backend/app/services/accounts.py    @paulverpilleux @jeremyarmijo

@@ -23,5 +23,10 @@ data/raw/
 # Configurations locales nommees <outil>.env (ex. backup-cloud.env)
 *.env
 
+# Sauvegardes de la base (pg_dump) : donnees personnelles et de marche,
+# jamais dans le depot (docs/SAUVEGARDE-BASE.md les copie dans le dossier courant).
+*.dump
+*.dump.part
+
 # installation du projet en mode editable
 *.egg-info/
