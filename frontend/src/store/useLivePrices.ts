@@ -15,23 +15,45 @@ interface LivePricesState {
 
 let feed: LiveFeed | null = null;
 const watchers = new Map<string, number>();
+// Vrai entre la reouverture du flux apres un 4401 et le premier etat envoye par
+// le serveur : un nouveau 4401 entre-temps veut dire que la session est terminee.
+let reopened = false;
+
+// 4401 : la session du cookie envoye avec le flux est terminee. Apres un
+// changement de mot de passe, le navigateur a deja un nouveau cookie (dans cet
+// onglet comme dans les autres) : on verifie la session avant de renvoyer vers
+// la connexion, et on rouvre le flux si elle est encore valide.
+async function sessionEnded(current: LiveFeed): Promise<void> {
+  if (reopened) {
+    reopened = false;
+    useAuth.setState({ user: null });
+    return;
+  }
+  await useAuth.getState().restore(); // user a null si la session est terminee
+  if (useAuth.getState().user === null || feed !== current) return;
+  reopened = true;
+  current.start();
+}
 
 export const useLivePrices = create<LivePricesState>((set, get) => ({
   prices: {},
   feed: "offline",
   watch: (symbols) => {
     if (feed === null) {
-      feed = new LiveFeed({
+      const created: LiveFeed = new LiveFeed({
         onPrice: (price) => {
           const current = get().prices[price.symbol];
           // Le dernier prix connu peut arriver juste apres un prix plus frais.
           if (current && current.ts > price.ts) return;
           set({ prices: { ...get().prices, [price.symbol]: price } });
         },
-        onStatus: (status) => set({ feed: status }),
-        // Session terminee : retour a l'ecran de connexion.
-        onUnauthorized: () => useAuth.setState({ user: null }),
+        onStatus: (status) => {
+          if (status !== "offline") reopened = false; // le serveur a accepte le flux
+          set({ feed: status });
+        },
+        onUnauthorized: () => void sessionEnded(created),
       });
+      feed = created;
       feed.start();
     }
     const added = symbols.filter((s) => {
@@ -55,6 +77,7 @@ export const useLivePrices = create<LivePricesState>((set, get) => ({
       if (watchers.size === 0) {
         feed?.stop();
         feed = null;
+        reopened = false;
         set({ feed: "offline" });
       }
     };

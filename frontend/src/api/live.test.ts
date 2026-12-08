@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAuth } from "../store/useAuth";
 import { useLivePrice, useLivePrices } from "../store/useLivePrices";
+import { mockApi } from "../test/mockApi";
 import { LiveFeed, type LivePrice, liveUrl } from "./live";
 
 // WebSocket factice : le test joue le serveur (open, message, close).
@@ -190,11 +191,75 @@ describe("useLivePrices", () => {
     expect(last().readyState).toBe(FakeSocket.CLOSED);
   });
 
-  it("renvoie vers la connexion quand la session est terminee", () => {
-    useAuth.setState({ user: { id: 1, email: "alice@example.com", is_admin: false } });
-    const release = useLivePrices.getState().watch(["BTCEUR"]);
-    act(() => last().serverClose(4401));
-    expect(useAuth.getState().user).toBeNull();
-    release();
+  // 4401 : le cookie envoye avec le flux ne vaut plus. Le front verifie la
+  // session (GET /users/me) avant de renvoyer vers la connexion : apres un
+  // changement de mot de passe, le navigateur a deja un nouveau cookie.
+  describe("session terminee (4401)", () => {
+    const alice = { id: 1, email: "alice@example.com", is_admin: false };
+    const refused = { error: { code: "unauthorized", message: "Authentification requise" } };
+    const me = (status: number) =>
+      mockApi({ "GET /users/me": () => ({ status, body: status === 200 ? alice : refused }) });
+    // Verification asynchrone : horloge reelle, toutes ses promesses sont
+    // reglees une tache plus tard.
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    beforeEach(() => {
+      vi.useRealTimers();
+      useAuth.setState({ user: alice });
+    });
+
+    it("renvoie vers la connexion quand la session est terminee", async () => {
+      me(401);
+      const release = useLivePrices.getState().watch(["BTCEUR"]);
+      last().serverClose(4401);
+      await settle();
+      expect(useAuth.getState().user).toBeNull();
+      expect(FakeSocket.all).toHaveLength(1); // pas de reconnexion
+      release();
+    });
+
+    it("rouvre le flux quand la session est encore valide (mot de passe change)", async () => {
+      const fetchMock = me(200);
+      const release = useLivePrices.getState().watch(["BTCEUR"]);
+      last().open();
+      last().push({ type: "status", feed: "live" });
+      last().serverClose(4401); // flux ouvert avec l'ancien cookie
+      await settle();
+      expect(useAuth.getState().user).toEqual(alice);
+      expect(FakeSocket.all).toHaveLength(2);
+      last().open();
+      expect(last().sent).toEqual([{ type: "subscribe", symbols: ["BTCEUR"] }]);
+      // Flux accepte par le serveur : un 4401 plus tard est verifie a nouveau.
+      last().push({ type: "status", feed: "live" });
+      last().serverClose(4401);
+      await settle();
+      expect(FakeSocket.all).toHaveLength(3);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      release();
+    });
+
+    it("ne boucle pas si le serveur refuse encore le flux rouvert", async () => {
+      const fetchMock = me(200);
+      const release = useLivePrices.getState().watch(["BTCEUR"]);
+      last().serverClose(4401);
+      await settle();
+      expect(FakeSocket.all).toHaveLength(2);
+      last().serverClose(4401); // refuse avant tout message du serveur
+      await settle();
+      expect(useAuth.getState().user).toBeNull();
+      expect(FakeSocket.all).toHaveLength(2);
+      expect(fetchMock).toHaveBeenCalledOnce();
+      release();
+    });
+
+    it("ne rouvre pas le flux si plus personne ne le suit", async () => {
+      me(200);
+      const release = useLivePrices.getState().watch(["BTCEUR"]);
+      last().serverClose(4401);
+      release(); // pendant la verification
+      await settle();
+      expect(useAuth.getState().user).toEqual(alice);
+      expect(FakeSocket.all).toHaveLength(1);
+    });
   });
 });

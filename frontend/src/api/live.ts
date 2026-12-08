@@ -2,7 +2,8 @@
 // backend/app/api/routes/live.py). Le cookie de session part avec la poignee de
 // main, comme pour fetch. Coupure : reconnexion apres 1 s, puis attente doublee
 // jusqu'a 30 s ; les abonnements sont renvoyes a chaque connexion. Fermeture
-// 4401 (session absente ou terminee) : plus de reconnexion.
+// 4401 (session absente ou terminee) : plus de reconnexion ; onUnauthorized
+// decide (store useLivePrices : verifier la session, puis start() ou connexion).
 import { API_URL } from "./client";
 
 export interface LivePrice {
