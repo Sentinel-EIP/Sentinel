@@ -102,25 +102,37 @@ def open_session(session: Session, user: User) -> str:
 def resolve_session(session: Session, token: str) -> User | None:
     """L'utilisateur de cette session, ou None si elle est inconnue, expiree ou
     si le compte est desactive. Prolonge une session active (glissante, plafonnee
-    a SESSION_MAX_DAYS depuis la connexion)."""
+    a SESSION_MAX_DAYS depuis la connexion).
+
+    Une autre requete peut fermer la session entre sa lecture et sa prolongation
+    (deconnexion, mot de passe change, compte desactive) : elle compte alors
+    comme fermee (None), sans erreur."""
     user_session = session.get(UserSession, token_hash(token))
     now = utcnow()
     if user_session is None:
         return None
+    user_id = user_session.user_id  # lu avant le commit, qui expire l'objet
+    # Requetes ciblees sur le jeton plutot que sur l'objet charge : une session
+    # deja supprimee ne compte aucune ligne, au lieu de lever StaleDataError.
+    this_session = col(UserSession.token_hash) == user_session.token_hash
     if as_utc(user_session.expires_at) <= now:
-        session.delete(user_session)
+        session.execute(delete(UserSession).where(this_session))
         session.commit()
         return None
     if now - as_utc(user_session.last_seen_at) >= SESSION_TOUCH:
         settings = get_settings()
-        user_session.last_seen_at = now
-        user_session.expires_at = min(
+        expires_at = min(
             as_utc(user_session.created_at) + timedelta(days=settings.SESSION_MAX_DAYS),
             now + timedelta(days=settings.SESSION_IDLE_DAYS),
         )
-        session.add(user_session)
+        touched = session.execute(
+            update(UserSession).where(this_session).values(last_seen_at=now, expires_at=expires_at)
+        )
         session.commit()
-    user = session.get(User, user_session.user_id)
+        # Un UPDATE rend un CursorResult (nombre de lignes), que le typage ignore.
+        if cast(CursorResult[Any], touched).rowcount == 0:
+            return None
+    user = session.get(User, user_id)
     return user if user is not None and user.is_active else None
 
 
