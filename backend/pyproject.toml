@@ -3,7 +3,7 @@ name = "sentinel-backend"
 version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
-  "fastapi>=0.165.1",
+  "fastapi>=0.167.0",
   "uvicorn[standard]>=0.55.0",
   "gunicorn>=23.0",
   "pydantic>=2.9",
@@ -18,11 +18,11 @@ dependencies = [
   "packaging>=24.0",
   "httpx>=0.28",
   "structlog>=24.4",
-  "prometheus-fastapi-instrumentator>=8.1",
+  "prometheus-fastapi-instrumentator>=8.1.1",
   "argon2-cffi>=23.1",
   "websockets>=17.4",
   "anyio>=4.4",
-  "sentry-sdk>=3.0",
+  "sentry-sdk>=3.1.0",
 ]
 
 [project.optional-dependencies]
@@ -30,8 +30,8 @@ dev = [
   "pytest>=8.3",
   "pytest-cov>=6.0",
   "pytest-asyncio>=0.24",
-  "hypothesis>=6.170.28",
-  "ruff>=0.8",
+  "hypothesis>=6.173.0",
+  "ruff>=0.17.7",
   "mypy>=1.13",
   "celery-types>=0.26",   # stubs : celery ne publie pas de py.typed
   "pip-audit>=2.7",
