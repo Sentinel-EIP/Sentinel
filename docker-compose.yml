@@ -57,7 +57,7 @@ services:
     # Dependabot (docker-compose) propose les montees de version. Changer de
     # version majeure de PostgreSQL (pg18 -> pg19) exige un dump/restore et un
     # nouveau volume (db-data-pg19).
-    image: timescale/timescaledb:2.32.2-pg18@sha256:6b38681d5832254df944b5af2afaaacbe624fe51d6a3027d0a6413da4240eedf
+    image: timescale/timescaledb:2.32.3-pg18@sha256:4deb92527e98e7d694a5726f8a667d9ab40f04f8e38c3dc7f8c778f5cad430e9
     container_name: sentinel-db
     restart: unless-stopped
     environment:
@@ -90,7 +90,7 @@ services:
   # version exacte du serveur. Role APPLICATIF : le superutilisateur reste dans
   # db. Restauration et envoi hors du serveur : docs/SAUVEGARDE-BASE.md.
   backup:
-    image: timescale/timescaledb:2.32.2-pg18@sha256:6b38681d5832254df944b5af2afaaacbe624fe51d6a3027d0a6413da4240eedf
+    image: timescale/timescaledb:2.32.3-pg18@sha256:4deb92527e98e7d694a5726f8a667d9ab40f04f8e38c3dc7f8c778f5cad430e9
     container_name: sentinel-backup
     restart: unless-stopped
     entrypoint: ["/bin/sh", "/usr/local/bin/sauvegarde-base.sh"]
@@ -120,7 +120,7 @@ services:
 
   redis:
     # Version et digest epingles, comme db ; Dependabot propose les montees.
-    image: redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     container_name: sentinel-redis
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes",
