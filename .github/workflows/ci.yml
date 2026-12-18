@@ -116,3 +116,17 @@ jobs:
           for r in $RESULTATS; do
             case "$r" in success|skipped) ;; *) exit 1 ;; esac
           done
+
+  # Serveur de test (_deploy.yml) : seulement sur un push vers dev, CI verte, et
+  # une fois le deploiement active (variable du depot DEPLOY_TEST = true, posee
+  # quand le serveur et ses secrets sont prets). Hors du verdict « CI — ok » :
+  # un serveur injoignable ne bloque pas les PR.
+  deploiement:
+    name: Deploiement
+    needs: ok
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && vars.DEPLOY_TEST == 'true'
+    uses: ./.github/workflows/_deploy.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      packages: read

@@ -1,0 +1,29 @@
+# Surcharge des serveurs (serveur de test aujourd'hui, serveur de la beta
+# ensuite) : les services applicatifs tirent les images publiees par la CI sur
+# GHCR au lieu de les construire. Le job de deploiement l'utilise ainsi
+# (scripts/ci/deployer.sh) :
+#   docker compose -f docker-compose.yml -f docker-compose.deploy.yml \
+#     --env-file .env --env-file deploy.env up -d --no-build
+#
+# IMAGE_TAG : sha du commit deploye, ecrit par le job dans deploy.env ("dev",
+# derniere version de la branche, par defaut). sentinel-ml est un paquet prive :
+# le pull demande une connexion a GHCR, que le job ouvre le temps du pull.
+# Limites memoire : dans docker-compose.yml, communes a toutes les machines.
+
+x-backend: &backend
+  image: ghcr.io/sentinel-eip/sentinel-backend:${IMAGE_TAG:-dev}
+
+services:
+  api: *backend
+  worker: *backend
+  scheduler: *backend
+  feed: *backend
+  ml:
+    image: ghcr.io/sentinel-eip/sentinel-ml:${IMAGE_TAG:-dev}
+  frontend:
+    image: ghcr.io/sentinel-eip/sentinel-frontend:${IMAGE_TAG:-dev}
+  proxy:
+    image: ghcr.io/sentinel-eip/sentinel-proxy:${IMAGE_TAG:-dev}
+    # Toujours sur 127.0.0.1 seulement : l'acces passe par le serveur (Tailscale
+    # serve, ou le relais de la beta), jamais par un port ouvert sur le reseau.
+    ports: !override ["127.0.0.1:${PROXY_PORT:-8080}:8080"]

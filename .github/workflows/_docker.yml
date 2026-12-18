@@ -66,6 +66,8 @@ jobs:
           for v in POSTGRES_PASSWORD APP_DB_PASSWORD REDIS_PASSWORD API_SECRET_KEY; do
             sed -i "s/^$v=.*/$v=$(openssl rand -hex 32)/" .env
           done
+      - name: Surcharge des serveurs valide (docker-compose.deploy.yml)
+        run: docker compose -f docker-compose.yml -f docker-compose.deploy.yml config --quiet
       # --no-build : demarre les images construites et scannees ci-dessus.
       # --wait : attend le healthcheck de chaque service.
       - name: Demarrer la stack

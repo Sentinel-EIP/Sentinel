@@ -92,6 +92,9 @@ services:
       - ./frontend:/app:z
       - /app/node_modules     # garde les deps de l'image, pas celles de l'hote
     ports: ["127.0.0.1:5173:5173"]
+    # Vite (serveur de dev) a besoin de bien plus que le nginx de la prod (64m).
+    mem_limit: 1g
+    memswap_limit: 1g
     healthcheck:              # en dev, c'est Vite (5173) qui repond, pas nginx (8080)
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:5173/"]
 

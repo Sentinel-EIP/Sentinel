@@ -1,0 +1,93 @@
+name: Deploiement
+
+# Brique appelee par ci.yml, sur un push vers dev SEULEMENT, une fois la CI
+# verte et les images du commit publiees sur GHCR. Jamais sur une pull request :
+# le depot est public. Double verrou : ci.yml ne l'appelle que sur un push vers
+# dev, et l'environnement "test" ne donne ses secrets qu'a la branche dev.
+#
+# Le runner rejoint le tailnet (client OAuth Tailscale, tag:ci), copie la
+# compose sur le serveur par SSH (compte deploy, cle propre a la CI), puis y
+# lance scripts/ci/deployer.sh : pull des images du commit, demarrage, controle
+# de sante.
+#
+# Reglages (Settings > Environments > test, branche dev seulement) :
+#   secrets   : TS_OAUTH_CLIENT_ID, TS_OAUTH_SECRET (client OAuth, tag:ci),
+#               DEPLOY_HOST (IP ou nom Tailscale), DEPLOY_USER (deploy),
+#               DEPLOY_SSH_KEY (cle privee de la CI), DEPLOY_KNOWN_HOSTS
+#               (ligne ssh-keyscan du serveur)
+#   variable  : APP_URL (adresse https du site)
+# Changer de serveur (#214) : changer ces valeurs, sans toucher au code.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  packages: read   # jeton passe au serveur pour tirer sentinel-ml (paquet prive)
+
+jobs:
+  test:
+    name: Serveur de test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: test
+      url: ${{ vars.APP_URL }}
+    # Un deploiement a la fois ; le suivant attend au lieu d'annuler.
+    concurrency: { group: deploiement-test, cancel-in-progress: false }
+    env:
+      DOSSIER: sentinel   # dossier de la stack, dans le home du compte deploy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            docker-compose.yml
+            docker-compose.deploy.yml
+            infra/db
+            scripts/ci/deployer.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Rejoindre le tailnet
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          ping: ${{ secrets.DEPLOY_HOST }}
+
+      - name: Acces SSH au compte deploy
+        env:
+          CLE: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOTES: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOTE: ${{ secrets.DEPLOY_HOST }}
+          COMPTE: ${{ secrets.DEPLOY_USER }}
+        run: |
+          for v in CLE HOTES HOTE COMPTE; do
+            [ -n "${!v}" ] || { echo "Reglage manquant dans l'environnement test : $v" >&2; exit 1; }
+          done
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$CLE" > ~/.ssh/deploy
+          chmod 600 ~/.ssh/deploy
+          # Cle d'hote connue d'avance : jamais de confiance au premier contact.
+          printf '%s\n' "$HOTES" > ~/.ssh/known_hosts
+          printf '%s\n' "Host serveur" "  HostName $HOTE" "  User $COMPTE" \
+            "  IdentityFile ~/.ssh/deploy" "  IdentitiesOnly yes" \
+            "  StrictHostKeyChecking yes" > ~/.ssh/config
+
+      # Variables developpees cote runner, avant l'envoi : voulu (SC2029).
+      - name: Copier la compose sur le serveur
+        run: |
+          ssh serveur "mkdir -p $DOSSIER/infra/db/init"
+          scp -q docker-compose.yml docker-compose.deploy.yml scripts/ci/deployer.sh "serveur:$DOSSIER/"
+          scp -q infra/db/sauvegarde-base.sh "serveur:$DOSSIER/infra/db/"
+          scp -q infra/db/init/10-app-role.sh "serveur:$DOSSIER/infra/db/init/"
+
+      - name: Deployer le commit
+        env:
+          JETON: ${{ secrets.GITHUB_TOKEN }}
+          APP_URL: ${{ vars.APP_URL }}
+        run: printf '%s' "$JETON" | ssh serveur "bash $DOSSIER/deployer.sh $GITHUB_SHA '$APP_URL'"
+
+      - name: Effacer la cle SSH du runner
+        if: always()
+        run: rm -f ~/.ssh/deploy
