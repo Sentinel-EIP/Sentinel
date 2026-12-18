@@ -207,6 +207,21 @@ jobs:
             | xargs docker inspect -f '{{.Name}} {{.State.Status}} redemarrages={{.RestartCount}}' \
             | tee etat.txt
           if grep -v ' running redemarrages=0$' etat.txt; then exit 1; fi
+      # Limites memoire (docker-compose.yml) : un processus tue par manque de
+      # memoire et relance par son parent (worker gunicorn ou Celery) ne fait
+      # pas redemarrer le conteneur. Le compteur oom_kill de son cgroup le voit.
+      - name: Aucun processus tue par manque de memoire
+        run: |
+          status=0
+          for id in $(docker compose ps -aq --no-trunc); do
+            nom=$(docker inspect -f '{{.Name}}' "$id")
+            f=$(find /sys/fs/cgroup -path "*$id*" -name memory.events 2>/dev/null | head -1)
+            if [ -z "$f" ]; then echo "$nom : cgroup introuvable"; status=1; continue; fi
+            n=$(awk '$1 == "oom_kill" {print $2}' "$f")
+            echo "$nom oom_kill=$n"
+            [ "$n" = 0 ] || status=1
+          done
+          exit "$status"
 
       # Images deja testees et scannees ci-dessus : aucune reconstruction.
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

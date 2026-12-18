@@ -124,9 +124,14 @@ jobs:
   deploiement:
     name: Deploiement
     needs: ok
-    if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && vars.DEPLOY_TEST == 'true'
+    # !cancelled() : sans fonction de statut, GitHub ajoute success(), qui regarde
+    # aussi les jobs plus haut dans la chaine ; un backend ou un ml saute (normal)
+    # sauterait alors le deploiement. Le resultat de « CI — ok » suffit.
+    # Pas de secrets: inherit : les secrets viennent de l'environnement test.
+    if: >-
+      !cancelled() && needs.ok.result == 'success' && github.event_name == 'push'
+      && github.ref == 'refs/heads/dev' && vars.DEPLOY_TEST == 'true'
     uses: ./.github/workflows/_deploy.yml
-    secrets: inherit
     permissions:
       contents: read
       packages: read

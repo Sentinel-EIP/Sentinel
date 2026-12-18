@@ -69,6 +69,12 @@ services:
     restart: unless-stopped
     mem_limit: 1g
     memswap_limit: 1g
+    # Memoire de PostgreSQL fixee pour 1 Go : timescaledb-tune la regle a la
+    # creation du volume d'apres la machine (8 Go de shared_buffers sur un poste
+    # de 32 Go, puis tue par la limite). La ligne de commande prime sur
+    # postgresql.conf, y compris pour un volume deja cree.
+    command: ["postgres", "-c", "shared_buffers=256MB", "-c", "effective_cache_size=768MB",
+              "-c", "maintenance_work_mem=128MB", "-c", "work_mem=4MB"]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-sentinel}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant (openssl rand -hex 32)}

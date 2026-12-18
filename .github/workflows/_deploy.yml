@@ -70,23 +70,34 @@ jobs:
           chmod 600 ~/.ssh/deploy
           # Cle d'hote connue d'avance : jamais de confiance au premier contact.
           printf '%s\n' "$HOTES" > ~/.ssh/known_hosts
+          # known_hosts doit porter le meme nom ou la meme IP que DEPLOY_HOST.
           printf '%s\n' "Host serveur" "  HostName $HOTE" "  User $COMPTE" \
             "  IdentityFile ~/.ssh/deploy" "  IdentitiesOnly yes" \
-            "  StrictHostKeyChecking yes" > ~/.ssh/config
+            "  StrictHostKeyChecking yes" "  BatchMode yes" "  ConnectTimeout 20" \
+            > ~/.ssh/config
 
-      # Variables developpees cote runner, avant l'envoi : voulu (SC2029).
+      # Dossier d'arrivee propre a ce run : un deploiement encore en cours ne
+      # voit pas ses fichiers remplaces ; deployer.sh les installe sous verrou.
+      # Tout fichier monte par la compose doit etre dans cette liste (infra/db
+      # est copie en entier). Variables developpees cote runner : voulu (SC2029).
       - name: Copier la compose sur le serveur
         run: |
-          ssh serveur "mkdir -p $DOSSIER/infra/db/init"
-          scp -q docker-compose.yml docker-compose.deploy.yml scripts/ci/deployer.sh "serveur:$DOSSIER/"
-          scp -q infra/db/sauvegarde-base.sh "serveur:$DOSSIER/infra/db/"
-          scp -q infra/db/init/10-app-role.sh "serveur:$DOSSIER/infra/db/init/"
+          ARRIVEE="$DOSSIER/.arrivee-$GITHUB_RUN_ID"
+          # shellcheck disable=SC2029
+          ssh serveur "mkdir -p $ARRIVEE/infra"
+          scp -q docker-compose.yml docker-compose.deploy.yml scripts/ci/deployer.sh "serveur:$ARRIVEE/"
+          scp -q -r infra/db "serveur:$ARRIVEE/infra/"
 
       - name: Deployer le commit
         env:
           JETON: ${{ secrets.GITHUB_TOKEN }}
           APP_URL: ${{ vars.APP_URL }}
-        run: printf '%s' "$JETON" | ssh serveur "bash $DOSSIER/deployer.sh $GITHUB_SHA '$APP_URL'"
+        run: |
+          [[ $APP_URL =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]] \
+            || { echo "Variable APP_URL absente ou invalide (https://<nom>)" >&2; exit 1; }
+          # shellcheck disable=SC2029
+          printf '%s' "$JETON" \
+            | ssh serveur "bash $DOSSIER/.arrivee-$GITHUB_RUN_ID/deployer.sh $GITHUB_SHA $APP_URL"
 
       - name: Effacer la cle SSH du runner
         if: always()

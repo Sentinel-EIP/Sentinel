@@ -2,8 +2,8 @@
 # ensuite) : les services applicatifs tirent les images publiees par la CI sur
 # GHCR au lieu de les construire. Le job de deploiement l'utilise ainsi
 # (scripts/ci/deployer.sh) :
-#   docker compose -f docker-compose.yml -f docker-compose.deploy.yml \
-#     --env-file .env --env-file deploy.env up -d --no-build
+#   docker compose -p sentinel-test -f docker-compose.yml \
+#     -f docker-compose.deploy.yml --env-file .env --env-file deploy.env up -d
 #
 # IMAGE_TAG : sha du commit deploye, ecrit par le job dans deploy.env ("dev",
 # derniere version de la branche, par defaut). sentinel-ml est un paquet prive :

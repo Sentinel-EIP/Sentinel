@@ -1,35 +1,52 @@
 #!/usr/bin/env bash
-# Deploie la stack sur le serveur. Copie sur le serveur et lance par le job de
-# deploiement (.github/workflows/_deploy.yml), dans le dossier de la compose :
-#   deployer.sh <sha du commit> <APP_URL>
+# Deploie la stack sur le serveur. Le job de deploiement (_deploy.yml) copie
+# les fichiers dans un dossier d'arrivee propre a son run, a l'interieur du
+# dossier de la stack, puis lance ce script depuis ce dossier :
+#   <stack>/.arrivee-<run>/deployer.sh <sha du commit> <APP_URL>
 # Le jeton GHCR (lecture seule, valable le temps du job) arrive sur l'entree
 # standard : jamais dans la ligne de commande, que les autres comptes voient.
 set -euo pipefail
-cd "$(dirname "$0")"
 
 TAG=${1:?sha du commit manquant}
 URL=${2:?APP_URL manquant}
-case "$URL" in https://*) ;; *) echo "APP_URL doit etre en https : $URL" >&2; exit 1 ;; esac
-umask 077   # .env et deploy.env lisibles par ce seul compte
+[[ $TAG =~ ^[0-9a-f]{40}$ ]] || { echo "sha invalide : $TAG" >&2; exit 1; }
+[[ $URL =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]] || { echo "APP_URL invalide : $URL" >&2; exit 1; }
 
-# Secrets de la stack : crees une seule fois, sur le serveur, jamais transmis ni
-# copies ailleurs. Les perdre ne coute que les donnees de ce serveur de test.
-if [ ! -f .env ]; then
-  for v in POSTGRES_PASSWORD APP_DB_PASSWORD REDIS_PASSWORD API_SECRET_KEY; do
-    echo "$v=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
-  done > .env
-  echo "== .env cree (secrets aleatoires)"
-fi
+ARRIVEE=$(cd "$(dirname "$0")" && pwd)
+cd "$ARRIVEE/.."
+
+# Un deploiement a la fois sur ce serveur, meme si un job annule a laisse le
+# precedent tourner : le suivant attend son tour.
+exec 9> .verrou
+flock 9
+cp -R "$ARRIVEE"/. .
+rm -rf "$ARRIVEE"
+# Scripts montes dans les conteneurs (initialisation de la base, sauvegarde) :
+# lisibles par leur utilisateur (postgres), sinon le role applicatif n'est
+# jamais cree.
+chmod -R a+rX infra
+
+umask 077   # a partir d'ici : .env et deploy.env lisibles par ce seul compte
+
+# Secrets de la stack : generes sur le serveur, jamais transmis ni copies
+# ailleurs. Ceux qui manquent sont ajoutes ; un secret existant ne change
+# jamais (la base et Redis gardent ceux de leur creation).
+touch .env
+for v in POSTGRES_PASSWORD APP_DB_PASSWORD REDIS_PASSWORD API_SECRET_KEY; do
+  if ! grep -q "^$v=" .env; then
+    echo "$v=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" >> .env
+    echo "== $v ajoute au .env (aleatoire)"
+  fi
+done
 
 # Reglages sans secret, reecrits a chaque deploiement.
-cat > deploy.env <<EOF
-ENVIRONMENT=production
-APP_URL=$URL
-IMAGE_TAG=$TAG
-EOF
+printf '%s\n' "ENVIRONMENT=production" "APP_URL=$URL" "IMAGE_TAG=$TAG" > deploy.env
 
+# Nom de projet propre au serveur de test : une stack de dev lancee depuis un
+# clone « Sentinel » (projet « sentinel ») n'a pas les memes volumes. Les
+# container_name fixes empechent de toute facon deux stacks sur une machine.
 compose() {
-  docker compose -p sentinel -f docker-compose.yml -f docker-compose.deploy.yml \
+  docker compose -p sentinel-test -f docker-compose.yml -f docker-compose.deploy.yml \
     --env-file .env --env-file deploy.env "$@"
 }
 
@@ -42,8 +59,9 @@ docker logout ghcr.io >/dev/null
 
 echo "== Demarrage (attend le healthcheck de chaque service)"
 if ! compose up -d --no-build --wait --wait-timeout 300 --remove-orphans; then
-  compose ps
-  compose logs --no-color --tail 50
+  # Etat seulement : les journaux Actions sont publics. Les journaux des
+  # services restent sur le serveur (docker compose -p sentinel-test logs).
+  compose ps --all --format 'table {{.Service}}\t{{.State}}\t{{.Status}}'
   exit 1
 fi
 
@@ -53,7 +71,8 @@ compose exec -T proxy wget -qO- http://127.0.0.1:8080/api/health/ready
 echo
 echo "$TAG" > version-deployee
 
-# Images de Sentinel plus utilisees depuis 7 jours : le disque ne se remplit pas.
+# Images de Sentinel construites il y a plus de 7 jours et plus utilisees par
+# aucun conteneur : le disque ne se remplit pas.
 docker image prune -af --filter "until=168h" \
   --filter "label=org.opencontainers.image.source=https://github.com/Sentinel-EIP/Sentinel" >/dev/null
 echo "== Deploye : $TAG"
