@@ -41,9 +41,11 @@ jobs:
               - *ci
               - backend/**
               - infra/db/init/**   # role applicatif de la base des tests
+              - contracts/**       # exemples d'echange lus par les tests
             ml:
               - *ci
               - ml/**
+              - contracts/**
             frontend:
               - *ci
               - frontend/**
