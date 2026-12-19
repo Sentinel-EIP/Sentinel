@@ -29,7 +29,7 @@ WebSocket, et les règles métier derrière les routes.
 | Format | JSON, `Content-Type: application/json` |
 | Noms de champs | `snake_case` (`last_price`, `created_at`). Le front convertit s'il veut du camelCase. |
 | Dates | ISO 8601 en UTC, avec fuseau (`2026-12-19T18:00:00Z`) |
-| Prix, quantités, montants | nombres JSON. Montants en **devise de cotation** de l'actif : **EUR** pour les paires suivies (`BTCEUR`, `ETHEUR`, `SOLEUR`). Pas de dollar. |
+| Prix, quantités, montants | nombres JSON. Montants en **devise de cotation** de l'actif : **USDC** pour la bêta (`BTCUSDC`, `ETHUSDC`, `SOLUSDC`, décision du 20/12 ci-dessous), affiché « $ » (1 USDC ≈ 1 $). |
 | Pourcentages | en pourcent : `2.5` veut dire 2,5 % |
 | Symbole | `^[A-Z0-9]{2,20}$`, par exemple `BTCEUR` |
 | Unités de temps | bougies : `1h`, `1d` (voir `GET /market/symbols`) ; analyse de volatilité : `1h`, `4h`, `1d` |
@@ -161,17 +161,16 @@ maquette que les testeurs ont vue. Les écarts voulus sont signalés.
   les stops des positions ouvertes étaient touchés, au prix du moment.
 - **Les limites se calculent sur le `capital` déclaré**, fixe, comme dans la
   maquette : un gain latent ne doit pas faire monter le risque permis.
-- **La journée** va de minuit à minuit, heure de Paris. Écart voulu avec la
-  maquette, où le fuseau se règle : un fuseau fixe supprime d'un coup le
-  contournement par changement de fuseau (maquette #44). À rouvrir si des
-  testeurs sont hors de France.
+- **La journée** va de minuit à minuit, heure de Paris (**décidé le 20/12**).
+  Écart voulu avec la maquette, où le fuseau se règle : un fuseau fixe
+  supprime d'un coup le contournement par changement de fuseau (maquette #44).
+  Le choix du fuseau reviendra plus tard, sans priorité (#319).
 - **Trades du jour** (`trades`) : positions prises aujourd'hui. Fermer une
   position ne « rend » pas son trade.
 - **Perte du jour** (`loss_pct`) : perte réalisée par les positions fermées
-  aujourd'hui + perte latente des positions ouvertes, en % du capital.
-  **À trancher** : la maquette ne compte que le résultat réalisé ; compter le
-  latent est plus prudent (on ne peut pas éviter la limite en gardant une
-  position perdante ouverte).
+  aujourd'hui + perte latente des positions ouvertes, en % du capital
+  (**décidé le 20/12**). Écart voulu avec la maquette, qui ne compte que le
+  réalisé : sinon on évite la limite en gardant une position perdante ouverte.
 
 ### 5.2 Les règles du trader
 
@@ -196,20 +195,24 @@ la position est à risque (`quantité × entrée`), comme dans la maquette.
 | `GET /risk/rules` | les trois limites en vigueur, leur état du jour et les changements en attente |
 | `PUT /risk/rules/{kind}` | `{ "value": 2, "mode": "block" }` |
 
-**Le garde-fou anti-contournement**, repris de la maquette (#43, #44) :
-- une limite du jour **atteinte et bloquante** ne se lève pas le jour même.
-  Pendant le blocage, passer en `warn` ou changer son seuil (à la hausse comme
-  à la baisse) est enregistré mais ne s'applique qu'à la **fin du blocage** :
-  le minuit suivant, figé au premier changement (`effective_at`). Revenir à la
-  valeur en vigueur annule l'attente ;
-- hors blocage, un changement s'applique tout de suite.
+**Le garde-fou anti-contournement (décidé le 20/12) : durcir s'applique tout
+de suite, assouplir s'applique au minuit suivant** (heure de Paris), blocage
+ou non.
+- durcir = baisser un seuil, passer de `warn` à `block` ;
+- assouplir = monter un seuil, passer de `block` à `warn` ; la réponse donne
+  `pending.effective_at`, et la règle en vigueur tient jusque-là. Un nouveau
+  changement remplace celui en attente ; revenir à la valeur en vigueur
+  l'annule.
 
-**À trancher** : la règle produit 6 de CONTRIBUTING dit « assouplir attend
-24 h » ; la maquette ne diffère qu'**en cas de blocage**. Elle laisse donc un
-trou, noté par sa PR #44 : assouplir une limite le matin, puis l'atteindre
-l'après-midi. Proposition : **tout assouplissement s'applique au minuit
-suivant**, blocage ou non (durcir reste immédiat). C'est la maquette, plus la
-règle 6, et le texte « Changement appliqué demain » reste juste.
+Pourquoi cette règle plutôt que celle de la maquette : la maquette ne diffère
+un changement que **pendant un blocage**. Elle laisse un trou, noté par sa
+PR #44 : assouplir le matin, puis atteindre la limite l'après-midi. La règle
+« assouplir = demain » ferme ce trou, rejoint la règle produit 6 de
+CONTRIBUTING (assouplir n'est jamais immédiat), garde le texte de la maquette
+(« Changement appliqué demain »), et tient en une phrase. La maquette différait
+aussi les baisses pendant un blocage, à cause d'un champ qui appliquait chaque
+frappe (taper « 10 » passait par « 1 ») : l'API ne reçoit que la valeur
+validée, ce cas n'existe pas.
 
 ```json
 [
@@ -290,10 +293,12 @@ même pendant un blocage (maquette #43).
   maquette ouvre d'ailleurs un ordre limite tout de suite, à l'entrée saisie).
 - Pas de clôture automatique au stop ou à l'objectif : le trader ferme
   lui-même. Prévu ensuite (le worker surveillera les prix).
-- **À trancher** : la maquette a aussi « Ajouter une position » pour
-  **noter un trade passé** (pris ailleurs, avec sa date), qui ne compte pas
-  dans les trades du jour. Utile au journal et à l'analyse du comportement ;
-  non prévu dans cette première version.
+- **Pas de trade passé à noter à la main dans cette version (décidé le
+  20/12).** La maquette a « Ajouter une position » pour noter un trade pris
+  ailleurs. Écarté pour la bêta : l'analyse du comportement repose sur des
+  trades dont Sentinel connaît l'heure et le prix exacts ; un trade saisi à la
+  main ne se vérifie pas et fausserait l'analyse. L'historique réel viendra du
+  pont MT5 (#179), qui le lit chez le courtier.
 
 ### 5.5 Le journal
 
@@ -339,13 +344,40 @@ Le front de `feat/sprint-frontend-aurel` tourne sur des données simulées
 | Réglages du risque sans équivalent : `defaultStopLoss`, `autoStopLoss`, `overtradingDetection`, `tradeConfirmation`, `aiRiskSensitivity` | Hors gilet pour la bêta. `tradeConfirmation` est toujours vrai (le clic du trader), `overtradingDetection` viendra avec #197 |
 
 Écarts à corriger côté front pour la bêta :
-- **la devise** : le front et la maquette affichent des dollars, le backend
-  suit `BTCEUR`, `ETHEUR` et `SOLEUR`. **À trancher par l'équipe** avant de
-  stocker des positions : paires en EUR, ou en USDT (exemple du contrat
-  Sentinel-Lab : `BTCUSDT`) ;
+- **la devise** : la bêta passe aux paires **USDC**, affichées en « $ »
+  (partie 7) : le front et la maquette gardent leurs dollars ;
 - **un seul affichage**, Intermédiaire (#185) ;
 - **le style** : CLAUDE.md interdit Tailwind et Radix dans les composants ;
   le front d'Aurel et la maquette les utilisent, et la fiche projet du 1/12
-  les annonce encore. **À trancher par l'équipe** : la règle, ou le front ;
+  les annonce encore. Demandé à Aurel et Jules de trancher (#320) ;
 - les noms de champs en `snake_case`, ou une conversion à un seul endroit
   (`api/client.ts`).
+
+## 7. Décision : des paires en USDC pour la bêta (20/12)
+
+Les prix de la bêta passent de `BTCEUR`, `ETHEUR`, `SOLEUR` à `BTCUSDC`,
+`ETHUSDC`, `SOLUSDC`, affichés en « $ ». Avant de stocker la moindre position :
+changer ensuite obligerait à convertir les positions et le journal.
+
+| Paire chez Binance (relevé du 20/12) | Volume sur 24 h | Historique depuis | Accessible aux testeurs européens |
+|---|---|---|---|
+| `BTCUSDC` | 170 M$ | décembre 2018 | oui (USDC est conforme à MiCA) |
+| `BTCEUR` (aujourd'hui) | 3 M$ | janvier 2020 | oui |
+| `BTCUSDT` | 815 M$ | 2017 | **non** : Binance a retiré les paires USDT de son marché au comptant pour l'Espace économique européen fin mars 2025 (MiCA) |
+
+Les arguments :
+- **Des prix plus justes** : 55 fois plus de volume que l'euro. Le prix d'une
+  paire peu échangée bouge par à-coups, et c'est sur ce prix que le gilet
+  contrôle et que les positions simulées s'ouvrent.
+- **Plus d'historique pour l'IA** (Sentinel-Lab) : depuis 2018 au lieu de 2020.
+- **Le dollar est la devise du produit** : la maquette et le front affichent
+  des dollars, et les marchés de la cible (forex, or, ETF sur MT5 chez Station
+  X) se cotent surtout en dollars.
+- **Pas l'USDT**, pourtant la plus liquide : un testeur européen ne peut plus
+  l'échanger au comptant sur Binance. Le prix de référence doit être celui
+  d'une paire que le trader peut réellement prendre.
+- Le prix reste celui d'un stablecoin : 1 USDC vaut environ 1 $, pas
+  exactement. Le libellé peut dire « USDC » là où la précision compte.
+
+Côté code, c'est une migration des actifs suivis (et une nouvelle collecte de
+l'historique), pas un changement de logique.
