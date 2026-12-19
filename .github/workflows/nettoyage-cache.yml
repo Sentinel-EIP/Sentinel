@@ -1,0 +1,31 @@
+name: Nettoyage du cache
+
+# Un cache cree par une PR (ref refs/pull/<n>/merge) ne sert qu'a cette PR :
+# apres sa fermeture, il ne sert plus mais occupe la place. Le depot a 10 Go de
+# cache ; au-dela, GitHub efface les entrees les plus anciennes, dont celles de
+# dev, et la CI reconstruit tout. Methode de la documentation de GitHub
+# (« Force deleting cache entries »).
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  actions: write # supprimer des caches
+
+jobs:
+  nettoyer:
+    name: Supprimer les caches de la PR
+    # PR d'un fork, ou fermee par Dependabot : jeton en lecture seule, la
+    # suppression echouerait. Ces caches expirent seuls apres 7 jours sans usage.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository
+      && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Supprimer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: refs/pull/${{ github.event.pull_request.number }}/merge
+        run: gh cache delete --all --ref "$REF" --succeed-on-no-caches
