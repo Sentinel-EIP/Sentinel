@@ -4,13 +4,16 @@
 # les evalue une par une). Aucune PR si rien n'a bouge.
 # Les correctifs de securite (failles connues) arrivent en plus, sans attendre
 # le lundi.
+# Pas de `target-branch` : les PR vont deja vers dev, la branche par defaut. Avec
+# cette option, GitHub n'applique plus le reste du bloc aux PR de securite
+# (prefixe chore(deps) compris) : leur titre « Bump ... » serait refuse par
+# commitlint et la PR resterait bloquee.
 version: 2
 
 updates:
   # Dependances Python verrouillees dans backend/uv.lock et ml/uv.lock.
   - package-ecosystem: uv
     directories: ["/backend", "/ml"]
-    target-branch: dev
     schedule: { interval: weekly, day: monday }
     commit-message: { prefix: "chore(deps)" }
     groups:
@@ -20,7 +23,6 @@ updates:
 
   - package-ecosystem: npm
     directory: /frontend
-    target-branch: dev
     schedule: { interval: weekly, day: monday }
     commit-message: { prefix: "chore(deps)" }
     groups:
@@ -32,7 +34,6 @@ updates:
   # Python et de Node se changent a la main : elles touchent aussi la CI.
   - package-ecosystem: docker
     directory: /infra/docker
-    target-branch: dev
     schedule: { interval: weekly, day: monday }
     commit-message: { prefix: "chore(deps)" }
     groups:
@@ -48,7 +49,6 @@ updates:
   # Images tierces de la compose (timescale, redis).
   - package-ecosystem: docker-compose
     directory: /
-    target-branch: dev
     schedule: { interval: weekly, day: monday }
     commit-message: { prefix: "chore(deps)" }
     groups:
@@ -60,7 +60,6 @@ updates:
   # La version de ruff doit suivre celle des uv.lock (PR uv du meme lundi).
   - package-ecosystem: pre-commit
     directory: /
-    target-branch: dev
     schedule: { interval: weekly, day: monday }
     commit-message: { prefix: "chore(deps)" }
     groups:
@@ -71,7 +70,6 @@ updates:
   # Actions epinglees par SHA : Dependabot met a jour le SHA et le commentaire.
   - package-ecosystem: github-actions
     directory: /
-    target-branch: dev
     schedule: { interval: weekly, day: monday }
     commit-message: { prefix: "chore(deps)" }
     groups:
