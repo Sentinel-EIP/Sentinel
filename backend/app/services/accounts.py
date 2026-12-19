@@ -129,10 +129,14 @@ def resolve_session(session: Session, token: str) -> User | None:
         # Seulement si elle est encore valide : une session marquee expiree par
         # une autre requete depuis sa lecture (revocation) ne revit pas.
         still_valid = col(UserSession.expires_at) > now
+        # synchronize_session=False : l'objet charge n'est pas recompare en Python
+        # a la condition (dates sans fuseau sous SQLite, avec sous PostgreSQL :
+        # TypeError) ; le commit qui suit l'expire de toute facon.
         touched = session.execute(
             update(UserSession)
             .where(this_session, still_valid)
             .values(last_seen_at=now, expires_at=expires_at)
+            .execution_options(synchronize_session=False)
         )
         session.commit()
         # Un UPDATE rend un CursorResult (nombre de lignes), que le typage ignore.
