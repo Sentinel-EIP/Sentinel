@@ -2,6 +2,7 @@
 
 import httpx
 from fastapi import APIRouter, Response, status
+from redis.asyncio import Redis
 from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
 
@@ -27,9 +28,19 @@ def _check_database() -> None:
         conn.execute(text("SELECT 1"))
 
 
+async def _check_redis() -> None:
+    # Prix en direct (feed, WebSocket) et taches de fond (Celery) passent par
+    # Redis. Delai court : un Redis bloque ne doit pas bloquer la sonde.
+    redis = Redis.from_url(get_settings().redis_url, socket_timeout=3, socket_connect_timeout=3)
+    try:
+        await redis.ping()
+    finally:
+        await redis.aclose()
+
+
 @router.get("/health/ready")
 async def ready(response: Response) -> dict[str, object]:
-    """Teste les dependances : base, service ML.
+    """Teste les dependances : base, Redis, service ML.
 
     503 si une dependance manque. Le detail de l'erreur part dans les logs,
     jamais dans la reponse : la route est publique via le proxy.
@@ -42,6 +53,13 @@ async def ready(response: Response) -> dict[str, object]:
     except Exception as exc:  # noqa: BLE001
         log.warning("health.database", error=type(exc).__name__)
         checks["database"] = "error"
+
+    try:
+        await _check_redis()
+        checks["redis"] = "ok"
+    except Exception as exc:  # noqa: BLE001
+        log.warning("health.redis", error=type(exc).__name__)
+        checks["redis"] = "error"
 
     try:
         async with httpx.AsyncClient(timeout=3) as client:
