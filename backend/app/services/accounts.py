@@ -105,8 +105,8 @@ def resolve_session(session: Session, token: str) -> User | None:
     a SESSION_MAX_DAYS depuis la connexion).
 
     Une autre requete peut fermer la session entre sa lecture et sa prolongation
-    (deconnexion, mot de passe change, compte desactive) : elle compte alors
-    comme fermee (None), sans erreur."""
+    (deconnexion, mot de passe change, compte desactive) ou la marquer expiree :
+    elle compte alors comme fermee (None), sans erreur, et n'est pas prolongee."""
     user_session = session.get(UserSession, token_hash(token))
     now = utcnow()
     if user_session is None:
@@ -126,8 +126,13 @@ def resolve_session(session: Session, token: str) -> User | None:
             as_utc(user_session.created_at) + timedelta(days=settings.SESSION_MAX_DAYS),
             now + timedelta(days=settings.SESSION_IDLE_DAYS),
         )
+        # Seulement si elle est encore valide : une session marquee expiree par
+        # une autre requete depuis sa lecture (revocation) ne revit pas.
+        still_valid = col(UserSession.expires_at) > now
         touched = session.execute(
-            update(UserSession).where(this_session).values(last_seen_at=now, expires_at=expires_at)
+            update(UserSession)
+            .where(this_session, still_valid)
+            .values(last_seen_at=now, expires_at=expires_at)
         )
         session.commit()
         # Un UPDATE rend un CursorResult (nombre de lignes), que le typage ignore.
