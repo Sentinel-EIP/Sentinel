@@ -15,6 +15,7 @@ from sqlalchemy import Engine, delete, text
 from sqlmodel import Session, col, select
 
 from app.models import AuditLog, Candle, PasswordReset, User, UserSession
+from app.models.base import as_utc
 from app.services import accounts
 from app.services.market import upsert_candles
 from tests.conftest import TEST_DATABASE_URL
@@ -79,3 +80,45 @@ def test_fin_avec_decalage_horaire(
     )
     assert r.status_code == 200
     assert r.json()[-1]["ts"] == "2026-10-01T10:00:00Z"
+
+
+def test_recollecte_dans_un_chunk_compresse(engine: Engine) -> None:
+    # Regle : la recollecte des trous remonte jusqu'a MARKET_BACKFILL_DAYS (90 j),
+    # alors que les bougies de plus de 30 jours sont compressees (migration 0001).
+    # Ecrire dans un chunk compresse doit donc marcher : corriger une bougie
+    # deja stockee (ON CONFLICT) et combler un trou.
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+
+    def bougie(hour: int, close: float) -> Candle:
+        return Candle(
+            symbol="BTCEUR",
+            timeframe="1h",
+            ts=start + timedelta(hours=hour),
+            open=100,
+            high=110,
+            low=90,
+            close=close,
+            volume=1,
+        )
+
+    with Session(engine) as s:
+        upsert_candles(s, [bougie(h, 100) for h in range(48) if h != 10])
+        s.execute(text("SELECT compress_chunk(c) FROM show_chunks('candles') c"))
+        s.commit()
+        compressed = s.execute(
+            text(
+                "SELECT bool_and(is_compressed) FROM timescaledb_information.chunks "
+                "WHERE hypertable_name = 'candles'"
+            )
+        ).scalar_one()
+        assert compressed is True
+
+        assert upsert_candles(s, [bougie(5, 105), bougie(10, 101)]) == 2
+
+        closes = {
+            as_utc(c.ts): c.close
+            for c in s.exec(select(Candle).where(col(Candle.symbol) == "BTCEUR")).all()
+        }
+    assert len(closes) == 48  # le trou est comble, aucun doublon
+    assert closes[start + timedelta(hours=5)] == 105  # correction appliquee
+    assert closes[start + timedelta(hours=10)] == 101

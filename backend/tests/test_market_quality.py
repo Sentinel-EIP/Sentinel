@@ -127,6 +127,30 @@ def test_trous_bornes_par_passage(session: Session, monkeypatch: pytest.MonkeyPa
     assert market.collect(session, client, "BTCEUR", "1h", NOW, backfill_days=1) == 1
 
 
+def test_trou_recent_recolle_malgre_un_trou_ancien_permanent(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Regle : quand il y a plus de trous que MAX_GAPS, les plus recents passent
+    # d'abord. Un trou ancien que Binance ne comble jamais (maintenance) ne doit
+    # pas empecher de recoller un trou recent, celui que l'analyse lit.
+    monkeypatch.setattr(market, "MAX_GAPS", 1)
+    market.collect(session, fake_binance([]), "BTCEUR", "1h", NOW, backfill_days=1)
+    ancien, recent = T0 + timedelta(hours=2), T0 + timedelta(hours=9)
+    session.exec(delete(Candle).where(Candle.ts.in_([ancien, recent])))  # type: ignore[attr-defined]
+    session.commit()
+    binance = fake_binance([])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params.get("endTime") == str(market.to_ms(ancien)):
+            return httpx.Response(200, json=[])  # trou que la source ne comble pas
+        return binance.get(request.url.path, params=request.url.params)
+
+    client = httpx.Client(base_url="https://b.test", transport=httpx.MockTransport(handler))
+    since = NOW - timedelta(days=1)
+    assert market.collect(session, client, "BTCEUR", "1h", NOW, backfill_days=1) == 1
+    assert market.find_gaps(session, "BTCEUR", "1h", since) == [(ancien, ancien)]
+
+
 def test_pas_de_trou_avant_la_premiere_bougie(session: Session) -> None:
     market.upsert_candles(session, [candle(hour=10), candle(hour=11)])
     assert market.find_gaps(session, "BTCEUR", "1h", T0) == []
