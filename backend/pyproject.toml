@@ -4,7 +4,7 @@ version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.168.1",
-  "uvicorn[standard]>=0.56.0",
+  "uvicorn[standard]>=0.57.0",
   "gunicorn>=23.0",
   # Classe de worker de gunicorn pour uvicorn (gunicorn.conf.py) : remplace
   # uvicorn.workers, deprecie par uvicorn.
