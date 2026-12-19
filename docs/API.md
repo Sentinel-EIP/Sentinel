@@ -267,6 +267,8 @@ le verdict **avant** le clic. Rien n'est ouvert.
 - `stop_issue` : `null`, `missing` (pas de stop) ou `wrong_side` (stop égal à
   l'entrée ou du mauvais côté) ; dans les deux derniers cas, `amount_at_risk`
   vaut toute la position.
+- `reward_risk_ratio` : gain visé / perte acceptée. `null` sans objectif,
+  sans stop valable, ou avec un objectif du mauvais côté de l'entrée.
 - `entry_price` : dernier prix du flux en direct. Flux coupé ou prix de plus
   de 60 s : 503, `code` = `price_unavailable` (on ne contrôle pas sur un prix
   périmé).
