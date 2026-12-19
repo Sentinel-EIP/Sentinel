@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
+from sqlmodel import Session
 
 from app.api.deps import SESSION_COOKIE, SessionDep, SessionToken, start_session
 from app.core.config import get_settings
@@ -70,8 +71,17 @@ class Message(BaseModel):
 SENT = Message(message="Si un compte existe pour cet email, un lien vient d'etre envoye.")
 
 
+def replace_session(response: Response, session: Session, user: User, token: str | None) -> None:
+    """Ouvre la session de `user` a la place de celle du cookie deja present
+    (autre compte, ou connexion repetee). Le navigateur n'en garde qu'une :
+    l'ancienne est fermee en base au lieu de rester valide jusqu'a expiration."""
+    if token:
+        accounts.close_session(session, token)
+    start_session(response, session, user)
+
+
 @router.post("/login", response_model=UserPublic)
-def login(body: LoginIn, response: Response, session: SessionDep) -> User:
+def login(body: LoginIn, response: Response, session: SessionDep, token: SessionToken) -> User:
     user = accounts.find_user(session, body.email)
     valid = verify_password(body.password, user.password_hash if user else None)
     if user is None or not valid or not user.is_active:
@@ -83,7 +93,7 @@ def login(body: LoginIn, response: Response, session: SessionDep) -> User:
         # Hash fait avec d'anciens reglages argon2 : refait avec les actuels.
         user.password_hash = hash_password(body.password)
         session.add(user)
-    start_session(response, session, user)
+    replace_session(response, session, user, token)
     audit.record(session, "login", user.id)
     session.commit()
     return user
@@ -107,7 +117,9 @@ def check_invitation(body: TokenIn, session: SessionDep) -> InvitationInfo:
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED, response_model=UserPublic)
-def register(body: RegisterIn, response: Response, session: SessionDep) -> User:
+def register(
+    body: RegisterIn, response: Response, session: SessionDep, token: SessionToken
+) -> User:
     """Cree le compte de l'invitation (email impose par elle), puis connecte.
     Invitation deja utilisee et compte present (formulaire renvoye apres une
     inscription reussie) : 409 comme un compte existant, pas 404."""
@@ -136,7 +148,7 @@ def register(body: RegisterIn, response: Response, session: SessionDep) -> User:
             status.HTTP_409_CONFLICT, "Un compte existe deja pour cet email"
         ) from None
     audit.record(session, "register", user.id, invitation_id=invitation.id)
-    start_session(response, session, user)
+    replace_session(response, session, user, token)
     session.commit()
     session.refresh(user)
     return user
