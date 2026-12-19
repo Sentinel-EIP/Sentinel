@@ -179,6 +179,47 @@ jobs:
           echo "$out"
           test "$rc" = 1
           grep -qF 'sauvegarde.config BACKUP_HOUR invalide (24)' <<< "$out"
+      # Une sauvegarde jamais restauree n'est pas une sauvegarde : celle de l'etape
+      # precedente est restauree dans une base neuve (procedure de
+      # docs/SAUVEGARDE-BASE.md), puis comparee a la base d'origine.
+      - name: Restauration de la sauvegarde dans une base neuve
+        env:
+          BASE: sentinel_restauration
+        run: |
+          dump=$(awk '$1 == "sauvegarde.ok" {print $2}' sauvegarde.log)
+          # Garde-fou (ADR 0001) : pg_restore tourne en superutilisateur, car les
+          # blocs TimescaleDB vivent dans des schemas internes que le role
+          # applicatif ne peut pas ecrire. Du code cree par le role applicatif
+          # (fonction, trigger, vue...) s'y executerait avec les droits du
+          # superutilisateur : un tel dump est refuse. Les migrations n'en creent aucun.
+          objets='(FUNCTION|PROCEDURE|AGGREGATE|OPERATOR|TRIGGER|RULE|EVENT TRIGGER|VIEW|MATERIALIZED VIEW|TYPE|DOMAIN)'
+          if docker compose exec -T backup pg_restore --list "$dump" | grep -E "^[0-9]+; [0-9]+ [0-9]+ $objets "; then
+            echo "code du role applicatif dans la sauvegarde : restauration refusee"; exit 1
+          fi
+          docker compose exec -T -e BASE db sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres \
+            -c "CREATE DATABASE \"$BASE\"" && psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$BASE" \
+            -c "SELECT timescaledb_pre_restore()"'
+          docker compose exec -T backup cat "$dump" \
+            | docker compose exec -T -e BASE db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$BASE" --exit-on-error'
+          # Puis les droits de la base recreee, comme a l'initialisation (invariant de l'ADR).
+          docker compose exec -T -e BASE db sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$BASE" \
+            -c "SELECT timescaledb_post_restore()" && POSTGRES_DB="$BASE" sh /docker-entrypoint-initdb.d/10-app-role.sh'
+          # Lu par le role applicatif (connexion du service backup). Les bougies ne
+          # sont pas comparees : la collecte peut en ajouter depuis la sauvegarde.
+          etat() {
+            docker compose exec -T -e PGDATABASE="$1" backup psql -v ON_ERROR_STOP=1 -tA -c "SELECT
+              (SELECT string_agg(tablename, ',' ORDER BY tablename) FROM pg_tables WHERE schemaname = current_user),
+              (SELECT count(*) FROM pg_tables WHERE schemaname = current_user AND tableowner <> current_user),
+              (SELECT version_num FROM alembic_version), (SELECT count(*) FROM users),
+              (SELECT count(*) FROM assets), (SELECT count(*) > 0 FROM users WHERE email = 'smoke@example.com')"
+          }
+          origine=$(etat "$(docker compose exec -T db printenv POSTGRES_DB)")
+          restauree=$(etat "$BASE")
+          echo "origine   : $origine"; echo "restauree : $restauree"
+          test "$restauree" = "$origine"
+          grep -q '|0|.*|t$' <<< "$restauree"
+          docker compose exec -T -e BASE db sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres \
+            -c "DROP DATABASE \"$BASE\" WITH (FORCE)"'
       - name: Metriques exposees en interne, jamais publiees par le proxy
         run: |
           for path in /api/metrics /api/metrics/ /api//metrics /api/%6detrics; do

@@ -10,6 +10,8 @@ le smoke test (_docker.yml).
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from alembic import command
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, delete, text
 from sqlmodel import Session, col, select
@@ -18,7 +20,7 @@ from app.models import AuditLog, Candle, PasswordReset, User, UserSession
 from app.models.base import as_utc
 from app.services import accounts
 from app.services.market import upsert_candles
-from tests.conftest import TEST_DATABASE_URL
+from tests.conftest import TEST_DATABASE_URL, alembic_config
 
 pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL absent")
 
@@ -80,6 +82,55 @@ def test_fin_avec_decalage_horaire(
     )
     assert r.status_code == 200
     assert r.json()[-1]["ts"] == "2026-10-01T10:00:00Z"
+
+
+def test_migrations_se_defont_et_se_refont(engine: Engine) -> None:
+    # Regle : chaque migration se defait sans perdre ni refuser les donnees
+    # reelles (email de plus de 64 caracteres, bougies dans un bloc compresse),
+    # puis toute la chaine se rejoue jusqu'a head. Un retour arriere qui echoue
+    # le jour ou on en a besoin (migration ratee en prod) ne sert a rien.
+    long_email = "a" * 70 + "@example.com"
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO users (email, password_hash, is_active, created_at, is_admin) "
+                "VALUES (:email, 'h', true, now(), false)"
+            ),
+            {"email": long_email},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO candles (symbol, timeframe, ts, open, high, low, close, volume) "
+                "SELECT 'BTCEUR', '1h', g, 1, 2, 0.5, 1.5, 10 FROM generate_series("
+                "now() - interval '60 days', now() - interval '40 days', interval '1 hour') g"
+            )
+        )
+        conn.execute(
+            text(
+                "SELECT compress_chunk(c) "
+                "FROM show_chunks('candles', older_than => interval '30 days') c"
+            )
+        )
+    cfg = alembic_config(TEST_DATABASE_URL)
+    head = ScriptDirectory.from_config(cfg).get_current_head()
+
+    command.downgrade(cfg, "0002")
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT username FROM users")).scalars().all() == [long_email]
+
+    command.downgrade(cfg, "base")
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT to_regclass('users')")).scalar() is None
+    command.upgrade(cfg, "head")
+    # Les connexions gardees par le pool ont prepare des requetes sur les tables
+    # supprimees : les tests suivants doivent repartir de connexions neuves.
+    engine.dispose()
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == head
+        hypertables = conn.execute(
+            text("SELECT hypertable_name FROM timescaledb_information.hypertables")
+        ).scalars()
+        assert list(hypertables) == ["candles"]
 
 
 def test_recollecte_dans_un_chunk_compresse(engine: Engine) -> None:

@@ -86,7 +86,8 @@ def downgrade() -> None:
     op.drop_table("invitations")
     op.drop_column("users", "is_admin")
     op.drop_index("ix_users_email", table_name="users")
-    op.alter_column(
-        "users", "email", new_column_name="username", type_=sa.String(64), existing_nullable=False
-    )
+    # La colonne garde sa longueur de 254 : la ramener a 64 echouerait (ou
+    # tronquerait) sur tout email plus long, et la revision 0002 accepte une
+    # colonne plus large. Les emails restent en minuscules (lower() est sans retour).
+    op.alter_column("users", "email", new_column_name="username", existing_nullable=False)
     op.create_index("ix_users_username", "users", ["username"], unique=True)
