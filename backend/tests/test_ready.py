@@ -1,12 +1,15 @@
 """/health/ready : 200 si tout repond, 503 sinon, sans detail d'erreur."""
 
+import asyncio
 from typing import Any
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from app.api.routes import health
+from app.core.config import get_settings
 from app.main import app
 
 client = TestClient(app)
@@ -41,25 +44,48 @@ def db_down() -> None:
     raise ConnectionError("secret interne")
 
 
+async def redis_ok() -> None:
+    pass
+
+
+async def redis_down() -> None:
+    raise ConnectionError("secret interne")
+
+
+# Regle : la sonde ne repond 200 que si la base, Redis et le ML repondent tous.
+# Redis porte les prix en direct et les taches de fond : sans lui, l'application
+# est degradee meme si la base et le ML repondent.
 @pytest.mark.parametrize(
-    ("db", "ml_status", "code", "checks"),
+    ("db", "redis", "ml_status", "code", "checks"),
     [
-        (db_ok, 200, 200, {"database": "ok", "ml": "ok"}),
-        (db_down, 200, 503, {"database": "error", "ml": "ok"}),
-        (db_ok, 500, 503, {"database": "ok", "ml": "error"}),
-        (db_ok, None, 503, {"database": "ok", "ml": "error"}),
+        (db_ok, redis_ok, 200, 200, {"database": "ok", "redis": "ok", "ml": "ok"}),
+        (db_down, redis_ok, 200, 503, {"database": "error", "redis": "ok", "ml": "ok"}),
+        (db_ok, redis_down, 200, 503, {"database": "ok", "redis": "error", "ml": "ok"}),
+        (db_ok, redis_ok, 500, 503, {"database": "ok", "redis": "ok", "ml": "error"}),
+        (db_ok, redis_ok, None, 503, {"database": "ok", "redis": "ok", "ml": "error"}),
     ],
 )
 def test_ready(
     monkeypatch: pytest.MonkeyPatch,
     db: Any,
+    redis: Any,
     ml_status: int | None,
     code: int,
     checks: dict[str, str],
 ) -> None:
     monkeypatch.setattr(health, "_check_database", db)
+    monkeypatch.setattr(health, "_check_redis", redis)
     monkeypatch.setattr(health.httpx, "AsyncClient", fake_ml(ml_status))
     response = client.get("/health/ready")
     assert response.status_code == code
     assert response.json()["checks"] == checks
     assert "secret" not in response.text
+
+
+def test_check_redis_echoue_si_redis_injoignable(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Sans faux client : la vraie verification leve une erreur (que ready
+    # transforme en "error"), au lieu de repondre ok.
+    settings = get_settings().model_copy(update={"REDIS_HOST": "127.0.0.1", "REDIS_PORT": 1})
+    monkeypatch.setattr(health, "get_settings", lambda: settings)
+    with pytest.raises(RedisConnectionError):
+        asyncio.run(health._check_redis())
