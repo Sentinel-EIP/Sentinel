@@ -15,6 +15,23 @@ class MLRejectedError(Exception):
     """Le service ML refuse la requete (donnees insuffisantes ou invalides)."""
 
 
+# Seuls 400 et 422 veulent dire « donnees refusees ». Tout autre code (404 d'une
+# route deplacee, 401, 405...) est une panne de configuration, pas la faute de
+# l'utilisateur : service indisponible.
+REJECTED_STATUS = {400, 422}
+# Message montre a l'utilisateur quand le refus n'a pas de texte lisible (corps
+# non JSON, ou liste d'erreurs de validation de FastAPI : details internes).
+REJECTED_MESSAGE = "Donnees refusees par le service d'analyse"
+
+
+def _json(response: httpx.Response) -> Any:
+    """Corps JSON, ou None s'il n'est pas du JSON."""
+    try:
+        return response.json()
+    except ValueError:
+        return None
+
+
 def volatility_cone(
     symbol: str,
     closes: list[float],
@@ -34,10 +51,13 @@ def volatility_cone(
             response = client.post("/volatility/cone", json=payload)
     except httpx.HTTPError as exc:
         raise MLUnavailableError(type(exc).__name__) from exc
-    if response.status_code >= 500:
-        raise MLUnavailableError(f"http {response.status_code}")
+    if response.status_code in REJECTED_STATUS:
+        body = _json(response)
+        detail = body.get("detail") if isinstance(body, dict) else None
+        raise MLRejectedError(detail if isinstance(detail, str) else REJECTED_MESSAGE)
     if response.status_code != 200:
-        detail = response.json().get("detail", "requete refusee")
-        raise MLRejectedError(str(detail))
-    result: dict[str, Any] = response.json()
+        raise MLUnavailableError(f"http {response.status_code}")
+    result = _json(response)
+    if not isinstance(result, dict):
+        raise MLUnavailableError("reponse illisible")
     return result
