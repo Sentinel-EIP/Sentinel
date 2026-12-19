@@ -129,11 +129,16 @@ Messages du serveur :
 
 ## 5. Proposé pour la bêta : gilet pare-balles en paper trading (#174, #211)
 
-**À valider avant de coder.** La bêta ne passe aucun ordre réel (règle
-produit 2 : analyse, puis paper trading, puis réel encadré ; MT5 viendra
-après). Le trader déclare un capital fictif, ouvre des positions simulées au
-prix du marché, et le gilet contrôle chaque position **avant** qu'elle soit
-prise.
+**À valider avant de coder.** La bêta commence en simulation (décision du
+29/11 : simulation pour tous, réel par MT5 quand le pont sera prêt, #179). Le
+trader déclare son capital, ouvre des positions simulées au prix du marché, et
+le gilet contrôle chaque position **avant** qu'elle soit prise.
+
+**Référence : la maquette du MVP** (dépôt Maquette, PR #43, #44, #58 et #60,
+validées par Jules). Les règles ci-dessous reprennent les siennes (3 limites,
+modes et valeurs par défaut, risque d'un trade, limites du jour « atteintes »,
+garde-fou anti-contournement), pour que le vrai produit se comporte comme la
+maquette que les testeurs ont vue. Les écarts voulus sont signalés.
 
 ### 5.1 Le compte simulé
 
@@ -146,49 +151,73 @@ prise.
 {
   "capital": 10000.0, "currency": "EUR", "equity": 10120.5,
   "realized_pnl": 150.0, "unrealized_pnl": -29.5,
-  "today": { "date": "2026-12-19", "trades": 3, "loss_pct": 0.8, "open_positions": 1 }
+  "today": { "date": "2026-12-19", "trades": 3, "loss_pct": 0.8, "open_positions": 1 },
+  "at_stake": 161.7
 }
 ```
 
-- `equity` = capital + gains réalisés + gains latents.
-- **La journée** va de minuit à minuit, heure de Paris (testeurs en France).
-- **La perte du jour** (`loss_pct`) = perte réalisée par les positions fermées
-  aujourd'hui + perte latente des positions ouvertes, en % de l'`equity` au
-  début de la journée. Choix prudent : une perte latente compte déjà.
+- `equity` = capital + gains réalisés + gains latents (affichage seulement).
+- `at_stake` : le « montant en jeu » de la maquette (#58) : la perte si tous
+  les stops des positions ouvertes étaient touchés, au prix du moment.
+- **Les limites se calculent sur le `capital` déclaré**, fixe, comme dans la
+  maquette : un gain latent ne doit pas faire monter le risque permis.
+- **La journée** va de minuit à minuit, heure de Paris. Écart voulu avec la
+  maquette, où le fuseau se règle : un fuseau fixe supprime d'un coup le
+  contournement par changement de fuseau (maquette #44). À rouvrir si des
+  testeurs sont hors de France.
+- **Trades du jour** (`trades`) : positions prises aujourd'hui. Fermer une
+  position ne « rend » pas son trade.
+- **Perte du jour** (`loss_pct`) : perte réalisée par les positions fermées
+  aujourd'hui + perte latente des positions ouvertes, en % du capital.
+  **À trancher** : la maquette ne compte que le résultat réalisé ; compter le
+  latent est plus prudent (on ne peut pas éviter la limite en gardant une
+  position perdante ouverte).
 
 ### 5.2 Les règles du trader
 
 Chaque limite a une **valeur** et un **mode** choisi par le trader :
 `warn` (avertir) ou `block` (bloquer).
 
-| `kind` | Valeur | Contrôle |
-|---|---|---|
-| `max_risk_per_trade_pct` | % de l'equity | perte si le stop est touché : `|entrée - stop| × quantité` |
-| `max_daily_loss_pct` | % de l'equity du début de journée | perte du jour, après cette position si son stop est touché |
-| `max_daily_trades` | nombre | positions ouvertes aujourd'hui, celle-ci comprise |
-| `max_open_positions` | nombre | positions ouvertes en même temps, celle-ci comprise |
+| `kind` | Valeur | Mode par défaut | Dépassée quand |
+|---|---|---|---|
+| `max_risk_per_trade_pct` | % du capital (1) | `warn` | le risque de **cette** position dépasse la limite |
+| `max_daily_trades` | nombre (8) | `block` | les trades du jour ont **atteint** la limite (8 sur 8 : le 9e est refusé) |
+| `max_daily_loss_pct` | % du capital (3) | `block` | la perte du jour a **atteint** la limite |
+
+Les trois limites existent toujours, avec les valeurs par défaut de la
+maquette entre parenthèses ; le trader les règle.
+
+**Risque d'une position** = `|entrée - stop| × quantité`. **Sans stop, avec un
+stop égal à l'entrée ou du mauvais côté**, il ne limite aucune perte : toute
+la position est à risque (`quantité × entrée`), comme dans la maquette.
 
 | Route | Rôle |
 |---|---|
-| `GET /risk/rules` | règles en vigueur et changements en attente |
+| `GET /risk/rules` | les trois limites en vigueur, leur état du jour et les changements en attente |
 | `PUT /risk/rules/{kind}` | `{ "value": 2, "mode": "block" }` |
-| `DELETE /risk/rules/{kind}` | retirer une limite |
 
-**Durcir est immédiat, assouplir attend 24 h** (règle produit 6) :
-- durcir = baisser la valeur, passer de `warn` à `block`, ajouter une limite ;
-- assouplir = monter la valeur, passer de `block` à `warn`, retirer une limite ;
-  la réponse donne `effective_at` (dans 24 h) et la règle actuelle reste en
-  vigueur jusque-là. Un nouveau changement remplace celui en attente.
+**Le garde-fou anti-contournement**, repris de la maquette (#43, #44) :
+- une limite du jour **atteinte et bloquante** ne se lève pas le jour même.
+  Pendant le blocage, passer en `warn` ou changer son seuil (à la hausse comme
+  à la baisse) est enregistré mais ne s'applique qu'à la **fin du blocage** :
+  le minuit suivant, figé au premier changement (`effective_at`). Revenir à la
+  valeur en vigueur annule l'attente ;
+- hors blocage, un changement s'applique tout de suite.
+
+**À trancher** : la règle produit 6 de CONTRIBUTING dit « assouplir attend
+24 h » ; la maquette ne diffère qu'**en cas de blocage**. Elle laisse donc un
+trou, noté par sa PR #44 : assouplir une limite le matin, puis l'atteindre
+l'après-midi. Proposition : **tout assouplissement s'applique au minuit
+suivant**, blocage ou non (durcir reste immédiat). C'est la maquette, plus la
+règle 6, et le texte « Changement appliqué demain » reste juste.
 
 ```json
 [
-  { "kind": "max_daily_loss_pct", "value": 2.0, "mode": "block",
-    "pending": { "value": 3.0, "mode": "block", "effective_at": "2026-12-20T18:00:00Z" } }
+  { "kind": "max_daily_trades", "value": 8, "mode": "block",
+    "reached": true, "blocking": true, "blocked_until": "2026-12-19T23:00:00Z",
+    "pending": { "value": 10, "mode": "block", "effective_at": "2026-12-19T23:00:00Z" } }
 ]
 ```
-
-Sans règle définie, le gilet n'intervient pas. Le front propose des valeurs
-de départ (celles de la maquette : 1 % par trade, 3 % par jour, 8 trades).
 
 ### 5.3 Le contrôle d'une position : `POST /risk/check`
 
@@ -203,7 +232,7 @@ le verdict **avant** le clic. Rien n'est ouvert.
 {
   "decision": "block",
   "entry_price": 91234.5, "price_ts": "2026-12-19T18:00:00Z",
-  "amount_at_risk": 161.7, "risk_pct": 1.6, "reward_risk_ratio": 2.1,
+  "amount_at_risk": 161.7, "risk_pct": 1.6, "reward_risk_ratio": 2.1, "stop_issue": null,
   "violations": [
     { "kind": "max_risk_per_trade_pct", "mode": "block", "limit": 1.0, "value": 1.6,
       "message": "Cette position risque 1,6 % de votre capital, votre limite est 1 %." }
@@ -213,8 +242,9 @@ le verdict **avant** le clic. Rien n'est ouvert.
 
 - `decision` : `ok` (aucune limite dépassée), `warn` (seulement des limites en
   mode avertir), `block` (au moins une limite en mode bloquer).
-- **Sans stop**, le risque n'est pas borné : `max_risk_per_trade_pct` est
-  dépassée d'office (`value` à `null`, message explicite).
+- `stop_issue` : `null`, `missing` (pas de stop) ou `wrong_side` (stop égal à
+  l'entrée ou du mauvais côté) ; dans les deux derniers cas, `amount_at_risk`
+  vaut toute la position.
 - `entry_price` : dernier prix du flux en direct. Flux coupé ou prix de plus
   de 60 s : 503, `code` = `price_unavailable` (on ne contrôle pas sur un prix
   périmé).
@@ -231,26 +261,39 @@ le verdict **avant** le clic. Rien n'est ouvert.
 
 À l'ouverture, le serveur refait le contrôle (le prix a pu bouger) :
 - `block` : **409**, `code` = `risk_blocked`, le contrôle complet dans
-  `details` ; rien n'est ouvert. Le gilet n'a pas de bouton « passer outre » :
-  pour prendre la position, le trader assouplit sa règle, et attend 24 h.
+  `details` ; rien n'est ouvert. Le gilet n'a pas de bouton « passer outre »
+  (maquette : « Ajouter » désactivé, avec la raison) : le blocage tient
+  jusqu'au minuit suivant.
 - `warn` sans `acknowledge_warnings` : **409**, `code` = `risk_warning`, le
   contrôle dans `details`. Le front montre les avertissements, puis renvoie la
-  demande avec `acknowledge_warnings: true` si le trader confirme.
+  demande avec `acknowledge_warnings: true` si le trader confirme
+  (maquette : « Prendre quand même »).
 - sinon : **201**, la position ouverte au prix du moment.
+
+**Une sortie n'est jamais bloquée** : fermer une position marche toujours,
+même pendant un blocage (maquette #43).
 
 ```json
 {
   "id": 42, "symbol": "BTCEUR", "side": "long", "quantity": 0.05,
   "entry_price": 91234.5, "stop_price": 88000.0, "target_price": 98000.0,
-  "opened_at": "2026-12-19T18:00:01Z", "status": "open",
+  "opened_at": "2026-12-19T18:00:01Z", "status": "open", "mode": "simulation",
   "current_price": 91500.0, "pnl": 13.3, "pnl_pct": 0.3,
   "closed_at": null, "exit_price": null
 }
 ```
 
-Pas de clôture automatique au stop ou à l'objectif dans cette première
-version : le trader ferme lui-même. Prévu ensuite (le worker surveillera les
-prix).
+- `mode` : `simulation` pour toute la bêta ; `real` viendra avec le pont MT5
+  (#179), et le même format servira au contrat v0.2 de Sentinel-Lab
+  (« ordres, exécutions, positions », #138).
+- Ordres au marché seulement : pas d'ordre limite dans cette version (la
+  maquette ouvre d'ailleurs un ordre limite tout de suite, à l'entrée saisie).
+- Pas de clôture automatique au stop ou à l'objectif : le trader ferme
+  lui-même. Prévu ensuite (le worker surveillera les prix).
+- **À trancher** : la maquette a aussi « Ajouter une position » pour
+  **noter un trade passé** (pris ailleurs, avec sa date), qui ne compte pas
+  dans les trades du jour. Utile au journal et à l'analyse du comportement ;
+  non prévu dans cette première version.
 
 ### 5.5 Le journal
 
@@ -289,15 +332,20 @@ Le front de `feat/sprint-frontend-aurel` tourne sur des données simulées
 | `GET /analytics?period=` | Pour la bêta : calculé par le front depuis `GET /portfolio/positions?status=closed` |
 | `PUT /settings/risk` (onglet Risque & Limites) | Partie 5.2, une limite à la fois |
 | `PUT /user/preferences`, `PUT /settings/{section}` (apparence, unité de temps par défaut), `/settings/tickers-order`, `/markets/{id}/favorite` | **Dans le navigateur** (`localStorage`) pour la bêta : rien à stocker côté serveur |
-| `/alerts/{id}/read`, `/alerts/read-all`, `/alerts/active/{id}/dismiss`, `/notifications/*` | Hors bêta. Les alertes de `GET /alerts` sont recalculées à chaque appel : « lu » se garde dans le navigateur |
+| `/alerts/{id}/read`, `/alerts/read-all`, `/alerts/active/{id}/dismiss`, `/notifications/*` | Les notifications sont dans le MVP (fiche projet du 1/12). Pour la bêta, le front les **déduit** de l'état renvoyé par l'API (limite atteinte, position ouverte, alertes de `GET /alerts`) ; « lu » se garde dans le navigateur. Pas de centre de notifications côté serveur, ni d'e-mail |
 | `/settings/security/2fa`, `/settings/security/api-keys/*`, `/settings/connections/*` | Hors bêta : pas de 2FA, pas de clé d'API d'exchange (aucun ordre réel) |
 | `/education/*` | Hors bêta : contenu statique dans le front si besoin |
 | Profil : `username`, `currency`, `timezone`, `avatarColor` | Le compte n'a qu'un e-mail ; devise EUR ; heure de Paris |
 | Réglages du risque sans équivalent : `defaultStopLoss`, `autoStopLoss`, `overtradingDetection`, `tradeConfirmation`, `aiRiskSensitivity` | Hors gilet pour la bêta. `tradeConfirmation` est toujours vrai (le clic du trader), `overtradingDetection` viendra avec #197 |
 
 Écarts à corriger côté front pour la bêta :
-- **montants en EUR**, pas en USD (les paires suivies sont en euros) ;
+- **la devise** : le front et la maquette affichent des dollars, le backend
+  suit `BTCEUR`, `ETHEUR` et `SOLEUR`. **À trancher par l'équipe** avant de
+  stocker des positions : paires en EUR, ou en USDT (exemple du contrat
+  Sentinel-Lab : `BTCUSDT`) ;
 - **un seul affichage**, Intermédiaire (#185) ;
-- **CSS avec les variables de `tokens.css`**, sans Tailwind (règle du dépôt) ;
+- **le style** : CLAUDE.md interdit Tailwind et Radix dans les composants ;
+  le front d'Aurel et la maquette les utilisent, et la fiche projet du 1/12
+  les annonce encore. **À trancher par l'équipe** : la règle, ou le front ;
 - les noms de champs en `snake_case`, ou une conversion à un seul endroit
   (`api/client.ts`).
