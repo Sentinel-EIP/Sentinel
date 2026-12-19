@@ -20,6 +20,7 @@ services:
     command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
     volumes:
       - ./backend:/app:z        # hot-reload : le code local prime sur l'image
+      - ./contracts:/contracts:ro,z   # contrats lus par les tests (contracts/README.md)
     ports: ["127.0.0.1:8000:8000"]
     # En dev, mypy et pytest tournent aussi dans ce conteneur (scripts/dev.sh) :
     # pic mesure a 700 Mo pour mypy, au-dela des 768m de la prod.
@@ -82,6 +83,7 @@ services:
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8100", "--reload"]
     volumes:
       - ./ml:/app:z
+      - ./contracts:/contracts:ro,z   # contrats lus par les tests (contracts/README.md)
       # Volume de modeles DEDIE au dev (conteneur root) : partage avec la prod
       # (uid 10002), il y laissait des fichiers root illisibles. Voir ECARTS.
       - ml-models-dev:/models
