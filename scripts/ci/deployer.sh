@@ -57,6 +57,20 @@ docker login ghcr.io -u deploy --password-stdin >/dev/null
 compose pull --quiet
 docker logout ghcr.io >/dev/null
 
+# Sauvegarde AVANT de demarrer la nouvelle version : l'api applique les
+# migrations a son demarrage, et une migration ratee ou un bug qui abime les
+# donnees doivent pouvoir etre annules. Pas de sauvegarde : pas de deploiement.
+# Premier deploiement : aucune base encore, rien a sauvegarder.
+if [ -n "$(compose ps -q --status running backup)" ]; then
+  echo "== Sauvegarde de la base avant la mise a jour"
+  if ! compose exec -T backup /bin/sh /usr/local/bin/sauvegarde-base.sh maintenant; then
+    echo "Sauvegarde impossible : deploiement arrete, l'ancienne version tourne encore." >&2
+    exit 1
+  fi
+else
+  echo "== Pas de service backup en marche (premier deploiement) : pas de sauvegarde"
+fi
+
 echo "== Demarrage (attend le healthcheck de chaque service)"
 if ! compose up -d --no-build --wait --wait-timeout 300 --remove-orphans; then
   # Etat seulement : les journaux Actions sont publics. Les journaux des
@@ -66,7 +80,7 @@ if ! compose up -d --no-build --wait --wait-timeout 300 --remove-orphans; then
 fi
 
 echo "== Controle de sante a travers le proxy"
-# 503 si la base ou le service ML ne repondent pas : wget echoue.
+# 503 si la base, Redis ou le service ML ne repondent pas : wget echoue.
 compose exec -T proxy wget -qO- http://127.0.0.1:8080/api/health/ready
 echo
 echo "$TAG" > version-deployee
