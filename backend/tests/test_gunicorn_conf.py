@@ -1,5 +1,6 @@
 """Configuration gunicorn de l'image prod (backend/gunicorn.conf.py)."""
 
+import importlib
 import runpy
 from pathlib import Path
 
@@ -23,3 +24,12 @@ def test_workers_par_defaut_a_2(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_workers_lus_dans_web_concurrency(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WEB_CONCURRENCY", "3")
     assert runpy.run_path(str(CONF))["workers"] == 3
+
+
+def test_classe_de_worker_importable() -> None:
+    # Regle : gunicorn doit pouvoir charger la classe configuree, sinon l'API de
+    # prod ne demarre pas. Elle vient du paquet uvicorn-worker, pas de
+    # uvicorn.workers (deprecie, retire dans une prochaine version d'uvicorn).
+    module, _, classe = runpy.run_path(str(CONF))["worker_class"].rpartition(".")
+    assert module == "uvicorn_worker"
+    assert hasattr(importlib.import_module(module), classe)

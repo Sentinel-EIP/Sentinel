@@ -18,7 +18,8 @@ os.environ.setdefault("PROMETHEUS_MULTIPROC_DIR", os.path.expanduser("~/.prometh
 from prometheus_client import multiprocess
 
 bind = "0.0.0.0:8000"
-worker_class = "uvicorn.workers.UvicornWorker"
+# Paquet uvicorn-worker : uvicorn.workers.UvicornWorker est deprecie par uvicorn.
+worker_class = "uvicorn_worker.UvicornWorker"
 # WEB_CONCURRENCY : variable lue par convention par gunicorn, reglee selon la
 # taille du serveur. 2 suffit pour la beta (une vingtaine de testeurs).
 workers = int(os.environ.get("WEB_CONCURRENCY", "2"))
