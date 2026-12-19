@@ -214,6 +214,46 @@ def test_erreurs_du_service_ml(
     assert r.status_code == code
 
 
+@pytest.mark.parametrize(
+    ("ml_status", "ml_body", "code", "message"),
+    [
+        # Route absente ou mal configuree cote ML : pas la faute de l'utilisateur.
+        (404, b'{"detail": "Not Found"}', 503, "Service d'analyse indisponible"),
+        (401, b"", 503, "Service d'analyse indisponible"),
+        # Reponse 200 illisible : 503, jamais une 500.
+        (200, b"<html>proxy</html>", 503, "Service d'analyse indisponible"),
+        (200, b"[1, 2]", 503, "Service d'analyse indisponible"),
+        # Refus sans texte lisible : message generique, sans detail interne.
+        (400, b"oops", 422, ml_client.REJECTED_MESSAGE),
+        (
+            422,
+            b'{"detail": [{"loc": ["body", "closes"], "msg": "x"}]}',
+            422,
+            ml_client.REJECTED_MESSAGE,
+        ),
+    ],
+    ids=["404", "401", "200-non-json", "200-pas-un-objet", "400-non-json", "422-validation"],
+)
+def test_reponses_inattendues_du_service_ml(
+    client: TestClient,
+    engine: Engine,
+    auth_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    ml_status: int,
+    ml_body: bytes,
+    code: int,
+    message: str,
+) -> None:
+    # Regle : seul un refus explicite du ML (400, 422) devient une 422 pour
+    # l'utilisateur ; toute autre reponse inattendue est une indisponibilite
+    # (503), jamais une 500, et ne montre aucun detail interne du service ML.
+    seed(engine, 100)
+    fake_ml(monkeypatch, lambda _: httpx.Response(ml_status, content=ml_body))
+    r = client.post("/analysis/volatility", json=BODY, headers=auth_headers)
+    assert r.status_code == code
+    assert r.json()["error"]["message"] == message
+
+
 def test_service_ml_injoignable(
     client: TestClient,
     engine: Engine,
