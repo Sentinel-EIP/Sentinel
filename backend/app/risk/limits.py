@@ -1,0 +1,135 @@
+"""Gilet pare-balles : les limites du trader, la journee et les changements de regle.
+
+Fonctions pures, sans base ni reseau. Les regles viennent du contrat front-back
+(docs/API.md, partie 5), elles-memes reprises de la maquette du MVP :
+- trois limites, chacune avec une valeur et un mode (avertir ou bloquer) ;
+- la journee va de minuit a minuit, heure de Paris ;
+- durcir une limite s'applique tout de suite, l'assouplir au minuit suivant.
+"""
+
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from enum import StrEnum
+from zoneinfo import ZoneInfo
+
+PARIS = ZoneInfo("Europe/Paris")
+
+# Marge des comparaisons de nombres a virgule (0.1 + 0.2 != 0.3).
+EPSILON = 1e-9
+
+
+class Mode(StrEnum):
+    WARN = "warn"
+    BLOCK = "block"
+
+
+class LimitKind(StrEnum):
+    RISK_PER_TRADE = "max_risk_per_trade_pct"
+    DAILY_TRADES = "max_daily_trades"
+    DAILY_LOSS = "max_daily_loss_pct"
+
+
+DAILY_KINDS = (LimitKind.DAILY_TRADES, LimitKind.DAILY_LOSS)
+
+
+@dataclass(frozen=True)
+class Rule:
+    value: float
+    mode: Mode
+
+
+@dataclass(frozen=True)
+class Bounds:
+    minimum: float
+    maximum: float
+    step: float
+
+    def accepts(self, value: float) -> bool:
+        if not self.minimum - EPSILON <= value <= self.maximum + EPSILON:
+            return False
+        steps = (value - self.minimum) / self.step
+        return abs(steps - round(steps)) < EPSILON
+
+
+# Valeurs, modes et bornes de la maquette (contrat, partie 5.2).
+DEFAULT_RULES = {
+    LimitKind.RISK_PER_TRADE: Rule(1.0, Mode.WARN),
+    LimitKind.DAILY_TRADES: Rule(8, Mode.BLOCK),
+    LimitKind.DAILY_LOSS: Rule(3.0, Mode.BLOCK),
+}
+BOUNDS = {
+    LimitKind.RISK_PER_TRADE: Bounds(0.5, 5, 0.5),
+    LimitKind.DAILY_TRADES: Bounds(1, 30, 1),
+    LimitKind.DAILY_LOSS: Bounds(1, 10, 0.5),
+}
+
+
+def _require_aware(now: datetime) -> None:
+    # Une heure sans fuseau ne dit pas quel jour on est a Paris.
+    if now.tzinfo is None:
+        raise ValueError("now doit porter un fuseau horaire")
+
+
+def trading_day(now: datetime) -> date:
+    """Le jour du gilet : la date a Paris."""
+    _require_aware(now)
+    return now.astimezone(PARIS).date()
+
+
+def next_midnight(now: datetime) -> datetime:
+    """Le prochain minuit a Paris, strictement apres now (jamais l'instant present).
+
+    zoneinfo gere les changements d'heure : minuit a Paris vaut 23:00 UTC l'hiver,
+    22:00 UTC l'ete. Le changement d'heure a lieu la nuit (2 h ou 3 h), jamais a minuit.
+    """
+    tomorrow = trading_day(now) + timedelta(days=1)
+    return datetime.combine(tomorrow, time(0), tzinfo=PARIS)
+
+
+@dataclass(frozen=True)
+class PendingChange:
+    """Un assouplissement enregistre, qui attend le minuit suivant."""
+
+    rule: Rule
+    effective_at: datetime
+
+
+@dataclass(frozen=True)
+class RuleState:
+    """La regle en vigueur et l'eventuel changement en attente."""
+
+    current: Rule
+    pending: PendingChange | None = None
+
+
+def _stricter_mode(a: Mode, b: Mode) -> Mode:
+    return Mode.BLOCK if Mode.BLOCK in (a, b) else Mode.WARN
+
+
+def apply_due(state: RuleState, now: datetime) -> RuleState:
+    """Applique le changement en attente si son minuit est passe."""
+    _require_aware(now)
+    if state.pending is not None and now >= state.pending.effective_at:
+        return RuleState(state.pending.rule)
+    return state
+
+
+def request_change(state: RuleState, requested: Rule, now: datetime) -> RuleState:
+    """Le trader demande une nouvelle regle : durcir tout de suite, assouplir au minuit.
+
+    Pour toutes les limites, une valeur plus basse est plus stricte, et le mode
+    bloquer est plus strict qu'avertir. Un changement qui fait les deux applique
+    tout de suite ce qui durcit et met le reste en attente : de 3 % bloquer a
+    2 % avertir, la regle devient 2 % bloquer, et 2 % avertir attend minuit.
+
+    La demande remplace un changement deja en attente ; demander la regle qui
+    s'appliquerait tout de suite annule l'attente.
+    """
+    current = apply_due(state, now).current
+    now_rule = Rule(
+        min(requested.value, current.value),
+        _stricter_mode(requested.mode, current.mode),
+    )
+    if now_rule == requested:
+        return RuleState(now_rule)
+    return RuleState(now_rule, PendingChange(requested, next_midnight(now)))

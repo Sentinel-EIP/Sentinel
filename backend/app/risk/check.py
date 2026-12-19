@@ -1,0 +1,191 @@
+"""Gilet pare-balles : le controle d'une position avant qu'elle soit prise.
+
+Fonctions pures, sans base ni reseau (contrat front-back, docs/API.md, 5.2 et 5.3).
+Le controle ne regarde que l'ouverture : une sortie n'est jamais bloquee.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
+
+from app.risk.limits import DAILY_KINDS, EPSILON, LimitKind, Mode, Rule, next_midnight
+
+
+class Side(StrEnum):
+    LONG = "long"
+    SHORT = "short"
+
+
+class StopIssue(StrEnum):
+    MISSING = "missing"
+    WRONG_SIDE = "wrong_side"
+
+
+class Decision(StrEnum):
+    OK = "ok"
+    WARN = "warn"
+    BLOCK = "block"
+
+
+@dataclass(frozen=True)
+class Order:
+    side: Side
+    quantity: float
+    entry_price: float
+    stop_price: float | None = None
+    target_price: float | None = None
+
+
+@dataclass(frozen=True)
+class PositionRisk:
+    amount: float
+    stop_issue: StopIssue | None
+
+
+def position_risk(order: Order) -> PositionRisk:
+    """Ce que la position peut perdre : |entree - stop| x quantite.
+
+    Sans stop, ou avec un stop egal a l'entree ou du mauvais cote, le stop ne
+    limite aucune perte : toute la position est a risque (quantite x entree).
+    """
+    whole = order.quantity * order.entry_price
+    if order.stop_price is None:
+        return PositionRisk(whole, StopIssue.MISSING)
+    gap = _signed_gap(order.side, order.entry_price, order.stop_price)
+    if gap <= 0:
+        return PositionRisk(whole, StopIssue.WRONG_SIDE)
+    return PositionRisk(gap * order.quantity, None)
+
+
+def _signed_gap(side: Side, entry: float, stop: float) -> float:
+    # Positif quand le stop est du bon cote : sous l'entree a l'achat, au-dessus a la vente.
+    return entry - stop if side is Side.LONG else stop - entry
+
+
+def reward_risk_ratio(order: Order) -> float | None:
+    """Gain vise / perte acceptee. None sans objectif, sans stop valable, ou si
+    l'objectif est du mauvais cote (il ne rapporterait rien)."""
+    if order.target_price is None or order.stop_price is None:
+        return None
+    risk = _signed_gap(order.side, order.entry_price, order.stop_price)
+    reward = -_signed_gap(order.side, order.entry_price, order.target_price)
+    if risk <= 0 or reward <= 0:
+        return None
+    return reward / risk
+
+
+@dataclass(frozen=True)
+class DayState:
+    """La journee du trader a Paris : trades pris et resultat du jour."""
+
+    trades: int
+    realized_pnl: float
+    unrealized_pnl: float
+
+
+def day_loss_pct(day: DayState, capital: float) -> float:
+    """Perte du jour en % du capital declare : realise du jour + latent des positions
+    ouvertes (decide le 20/12). Un jour en gain vaut 0."""
+    loss = -(day.realized_pnl + day.unrealized_pnl)
+    return max(loss, 0.0) / capital * 100
+
+
+def daily_limit_reached(kind: LimitKind, rule: Rule, day: DayState, capital: float) -> bool:
+    """Une limite du jour est atteinte des que le compteur egale le seuil (8 sur 8)."""
+    if kind is LimitKind.DAILY_TRADES:
+        return day.trades >= rule.value
+    if kind is LimitKind.DAILY_LOSS:
+        return day_loss_pct(day, capital) >= rule.value - EPSILON
+    raise ValueError(f"{kind} n'est pas une limite du jour")
+
+
+def blocked_until(
+    kind: LimitKind, rule: Rule, day: DayState, capital: float, now: datetime
+) -> datetime | None:
+    """Fin du blocage d'une limite du jour atteinte en mode bloquer : le minuit suivant."""
+    if daily_limit_reached(kind, rule, day, capital) and rule.mode is Mode.BLOCK:
+        return next_midnight(now)
+    return None
+
+
+@dataclass(frozen=True)
+class Violation:
+    kind: LimitKind
+    mode: Mode
+    limit: float
+    value: float
+    message: str
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    decision: Decision
+    amount_at_risk: float
+    risk_pct: float
+    reward_risk_ratio: float | None
+    stop_issue: StopIssue | None
+    violations: tuple[Violation, ...]
+
+
+def check_order(
+    order: Order, rules: Mapping[LimitKind, Rule], day: DayState, capital: float
+) -> CheckResult:
+    """Le verdict du gilet sur une position a ouvrir.
+
+    block si au moins une limite depassee est en mode bloquer, warn si toutes
+    celles depassees sont en mode avertir, ok sinon.
+    """
+    if capital <= 0:
+        raise ValueError("le capital doit etre positif")
+    risk = position_risk(order)
+    risk_pct = risk.amount / capital * 100
+    violations = _violations(risk_pct, rules, day, capital)
+    return CheckResult(
+        decision=_decision(violations),
+        amount_at_risk=risk.amount,
+        risk_pct=risk_pct,
+        reward_risk_ratio=reward_risk_ratio(order),
+        stop_issue=risk.stop_issue,
+        violations=violations,
+    )
+
+
+def _violations(
+    risk_pct: float, rules: Mapping[LimitKind, Rule], day: DayState, capital: float
+) -> tuple[Violation, ...]:
+    found = []
+    per_trade = rules[LimitKind.RISK_PER_TRADE]
+    if risk_pct > per_trade.value + EPSILON:
+        found.append(_violation(LimitKind.RISK_PER_TRADE, per_trade, risk_pct))
+    for kind in DAILY_KINDS:
+        rule = rules[kind]
+        if daily_limit_reached(kind, rule, day, capital):
+            value = day.trades if kind is LimitKind.DAILY_TRADES else day_loss_pct(day, capital)
+            found.append(_violation(kind, rule, value))
+    return tuple(found)
+
+
+def _decision(violations: tuple[Violation, ...]) -> Decision:
+    if any(v.mode is Mode.BLOCK for v in violations):
+        return Decision.BLOCK
+    return Decision.WARN if violations else Decision.OK
+
+
+def _fr(number: float) -> str:
+    # 1.6 -> "1,6" ; 1.0 -> "1" : l'ecriture francaise des messages.
+    return f"{round(number, 2):g}".replace(".", ",")
+
+
+_MESSAGES = {
+    LimitKind.RISK_PER_TRADE: "Cette position risque {value} % de votre capital, "
+    "votre limite est {limit} %.",
+    LimitKind.DAILY_TRADES: "Vous avez pris {value} trades aujourd'hui, votre limite est {limit}.",
+    LimitKind.DAILY_LOSS: "Votre perte du jour atteint {value} % de votre capital, "
+    "votre limite est {limit} %.",
+}
+
+
+def _violation(kind: LimitKind, rule: Rule, value: float) -> Violation:
+    message = _MESSAGES[kind].format(value=_fr(value), limit=_fr(rule.value))
+    return Violation(kind, rule.mode, rule.value, value, message)
