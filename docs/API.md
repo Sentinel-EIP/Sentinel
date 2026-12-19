@@ -4,10 +4,14 @@ Le contrat entre le front (React) et l'API (FastAPI) : ce que le front peut
 appeler, ce qu'il reçoit, et comment réagir aux erreurs. Issue : #182.
 
 - **Partie 1 à 4 : en place.** Les routes existent sur `dev`, avec leurs tests.
-- **Partie 5 : proposé pour la bêta.** Le gilet pare-balles en paper trading
-  (#174, #211). Rien n'est codé tant que cette partie n'est pas validée.
+  Les exemples utilisent déjà les paires USDC (partie 7) : tant que leur
+  migration n'est pas faite, le serveur suit encore `BTCEUR`, `ETHEUR` et
+  `SOLEUR`.
+- **Partie 5 : décidée le 20/12, à coder.** Le gilet pare-balles en paper
+  trading (#174, #211).
 - **Partie 6 : ce que le front d'Aurel appelle aujourd'hui**
   (`feat/sprint-frontend-aurel`) et la réponse à chaque appel.
+- **Partie 7 : des paires en USDC pour la bêta**, et pourquoi.
 
 ## Source de vérité
 
@@ -31,7 +35,7 @@ WebSocket, et les règles métier derrière les routes.
 | Dates | ISO 8601 en UTC, avec fuseau (`2026-12-19T18:00:00Z`) |
 | Prix, quantités, montants | nombres JSON. Montants en **devise de cotation** de l'actif : **USDC** pour la bêta (`BTCUSDC`, `ETHUSDC`, `SOLUSDC`, décision du 20/12 ci-dessous), affiché « $ » (1 USDC ≈ 1 $). |
 | Pourcentages | en pourcent : `2.5` veut dire 2,5 % |
-| Symbole | `^[A-Z0-9]{2,20}$`, par exemple `BTCEUR` |
+| Symbole | `^[A-Z0-9]{2,20}$`, par exemple `BTCUSDC` |
 | Unités de temps | bougies : `1h`, `1d` (voir `GET /market/symbols`) ; analyse de volatilité : `1h`, `4h`, `1d` |
 | Listes | tableau JSON direct, ordre précisé par la route |
 
@@ -54,7 +58,7 @@ n'a rien à faire.
 **Erreurs.** Toute erreur a la même forme :
 
 ```json
-{ "error": { "code": "not_found", "message": "Aucune bougie 1h pour ETHEUR" } }
+{ "error": { "code": "not_found", "message": "Aucune bougie 1h pour ETHUSDC" } }
 ```
 
 Le front décide d'après le statut HTTP et `code`. `message` est lisible, en
@@ -103,16 +107,16 @@ refusée (403), une session absente ou terminée ferme avec le code **4401**.
 Messages du client :
 
 ```json
-{ "type": "subscribe", "symbols": ["BTCEUR", "ETHEUR"] }
-{ "type": "unsubscribe", "symbols": ["ETHEUR"] }
+{ "type": "subscribe", "symbols": ["BTCUSDC", "ETHUSDC"] }
+{ "type": "unsubscribe", "symbols": ["ETHUSDC"] }
 ```
 
 Messages du serveur :
 
 ```json
 { "type": "status", "feed": "live" }
-{ "type": "subscriptions", "symbols": ["BTCEUR"] }
-{ "type": "price", "symbol": "BTCEUR", "price": 91234.5, "ts": "2026-12-03T18:00:00Z", "source": "binance", "open_24h": 90100.0 }
+{ "type": "subscriptions", "symbols": ["BTCUSDC"] }
+{ "type": "price", "symbol": "BTCUSDC", "price": 91234.5, "ts": "2026-12-03T18:00:00Z", "source": "binance", "open_24h": 90100.0 }
 { "type": "error", "code": "unknown_symbol", "message": "..." }
 ```
 
@@ -127,9 +131,9 @@ Messages du serveur :
   401, renvoyer vers la connexion. Sur une coupure réseau, se reconnecter avec
   un délai croissant.
 
-## 5. Proposé pour la bêta : gilet pare-balles en paper trading (#174, #211)
+## 5. Le gilet pare-balles de la bêta, en paper trading (#174, #211)
 
-**À valider avant de coder.** La bêta commence en simulation (décision du
+**Décidé le 20/12** (à coder dans #174 et #211). La bêta commence en simulation (décision du
 29/11 : simulation pour tous, réel par MT5 quand le pont sera prêt, #179). Le
 trader déclare son capital, ouvre des positions simulées au prix du marché, et
 le gilet contrôle chaque position **avant** qu'elle soit prise.
@@ -149,7 +153,7 @@ maquette que les testeurs ont vue. Les écarts voulus sont signalés.
 
 ```json
 {
-  "capital": 10000.0, "currency": "EUR", "equity": 10120.5,
+  "capital": 10000.0, "currency": "USDC", "equity": 10120.5,
   "realized_pnl": 150.0, "unrealized_pnl": -29.5,
   "today": { "date": "2026-12-19", "trades": 3, "loss_pct": 0.8, "open_positions": 1 },
   "at_stake": 161.7
@@ -184,7 +188,18 @@ Chaque limite a une **valeur** et un **mode** choisi par le trader :
 | `max_daily_loss_pct` | % du capital (3) | `block` | la perte du jour a **atteint** la limite |
 
 Les trois limites existent toujours, avec les valeurs par défaut de la
-maquette entre parenthèses ; le trader les règle.
+maquette entre parenthèses ; le trader les règle, dans les bornes de la
+maquette (hors bornes : 422) :
+
+| `kind` | Minimum | Maximum | Pas |
+|---|---|---|---|
+| `max_risk_per_trade_pct` | 0.5 | 5 | 0.5 |
+| `max_daily_trades` | 1 | 30 | 1 |
+| `max_daily_loss_pct` | 1 | 10 | 0.5 |
+
+Les autres réglages de la page « Risque » de la maquette (stop par défaut,
+stop automatique, alerte de surtrading, confirmation des trades) sont des
+préférences d'affichage : ils restent dans le front pour la bêta.
 
 **Risque d'une position** = `|entrée - stop| × quantité`. **Sans stop, avec un
 stop égal à l'entrée ou du mauvais côté**, il ne limite aucune perte : toute
@@ -202,7 +217,11 @@ ou non.
 - assouplir = monter un seuil, passer de `block` à `warn` ; la réponse donne
   `pending.effective_at`, et la règle en vigueur tient jusque-là. Un nouveau
   changement remplace celui en attente ; revenir à la valeur en vigueur
-  l'annule.
+  l'annule ;
+- un changement qui fait les deux (baisser le seuil et passer en `warn`)
+  durcit tout de suite ce qui durcit, et met le reste en attente : de 3 %
+  `block` à 2 % `warn`, la règle devient 2 % `block` tout de suite, et
+  `pending` = 2 % `warn` au minuit suivant.
 
 Pourquoi cette règle plutôt que celle de la maquette : la maquette ne diffère
 un changement que **pendant un blocage**. Elle laisse un trou, noté par sa
@@ -228,7 +247,7 @@ Le front l'appelle pendant que le trader prépare sa position, pour afficher
 le verdict **avant** le clic. Rien n'est ouvert.
 
 ```json
-{ "symbol": "BTCEUR", "side": "long", "quantity": 0.05, "stop_price": 88000, "target_price": 98000 }
+{ "symbol": "BTCUSDC", "side": "long", "quantity": 0.05, "stop_price": 88000, "target_price": 98000 }
 ```
 
 ```json
@@ -278,7 +297,7 @@ même pendant un blocage (maquette #43).
 
 ```json
 {
-  "id": 42, "symbol": "BTCEUR", "side": "long", "quantity": 0.05,
+  "id": 42, "symbol": "BTCUSDC", "side": "long", "quantity": 0.05,
   "entry_price": 91234.5, "stop_price": 88000.0, "target_price": 98000.0,
   "opened_at": "2026-12-19T18:00:01Z", "status": "open", "mode": "simulation",
   "current_price": 91500.0, "pnl": 13.3, "pnl_pct": 0.3,
@@ -340,7 +359,7 @@ Le front de `feat/sprint-frontend-aurel` tourne sur des données simulées
 | `/alerts/{id}/read`, `/alerts/read-all`, `/alerts/active/{id}/dismiss`, `/notifications/*` | Les notifications sont dans le MVP (fiche projet du 1/12). Pour la bêta, le front les **déduit** de l'état renvoyé par l'API (limite atteinte, position ouverte, alertes de `GET /alerts`) ; « lu » se garde dans le navigateur. Pas de centre de notifications côté serveur, ni d'e-mail |
 | `/settings/security/2fa`, `/settings/security/api-keys/*`, `/settings/connections/*` | Hors bêta : pas de 2FA, pas de clé d'API d'exchange (aucun ordre réel) |
 | `/education/*` | Hors bêta : contenu statique dans le front si besoin |
-| Profil : `username`, `currency`, `timezone`, `avatarColor` | Le compte n'a qu'un e-mail ; devise EUR ; heure de Paris |
+| Profil : `username`, `currency`, `timezone`, `avatarColor` | Le compte n'a qu'un e-mail ; devise USDC, affichée « $ » (partie 7) ; heure de Paris |
 | Réglages du risque sans équivalent : `defaultStopLoss`, `autoStopLoss`, `overtradingDetection`, `tradeConfirmation`, `aiRiskSensitivity` | Hors gilet pour la bêta. `tradeConfirmation` est toujours vrai (le clic du trader), `overtradingDetection` viendra avec #197 |
 
 Écarts à corriger côté front pour la bêta :
