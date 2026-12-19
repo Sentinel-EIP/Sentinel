@@ -134,3 +134,27 @@ def test_session_fermee_juste_apres_sa_prolongation(client: TestClient, engine: 
     lecture(engine, token, lire, fermee=False)
     with Session(engine) as s:
         assert s.exec(select(UserSession)).all() == []
+
+
+def test_session_expiree_entre_lecture_et_prolongation_reste_expiree(
+    client: TestClient, engine: Engine
+) -> None:
+    # Regle (#289) : une session marquee expiree par une autre requete (une
+    # revocation) apres que cette requete l'a lue n'est jamais prolongee : la
+    # requete repond 401 et la session reste expiree.
+    token = session_a_prolonger(client, engine, expiree=False)
+
+    def lire(requete: Session) -> None:
+        with Session(engine) as autre:
+            revoquee = autre.exec(select(UserSession)).one()
+            revoquee.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+            autre.add(revoquee)
+            autre.commit()
+        with pytest.raises(HTTPException) as refus:
+            get_current_user(requete, token)
+        assert refus.value.status_code == 401
+
+    lecture(engine, token, lire, fermee=False)
+    with Session(engine) as s:
+        restante = s.exec(select(UserSession)).one()
+    assert as_utc(restante.expires_at) <= datetime.now(UTC)
