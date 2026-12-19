@@ -162,5 +162,8 @@ def reset_link(user_id: int, admin: CurrentAdmin, session: SessionDep) -> ResetL
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Compte inconnu")
     reset, token = accounts.create_password_reset(session, user)
     audit.record(session, "password_reset_link_created", admin.id, target_user_id=user_id)
+    # Aussi au journal du titulaire (/users/me/activity) : il doit pouvoir voir
+    # qu'un lien permettant de changer son mot de passe a ete remis a quelqu'un.
+    audit.record(session, "password_reset_link_received", user_id, by_admin_id=admin.id)
     session.commit()
     return ResetLink(link=accounts.link("mot-de-passe", token), expires_at=reset.expires_at)

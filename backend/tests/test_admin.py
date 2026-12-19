@@ -86,6 +86,20 @@ def test_comptes_et_lien_de_reinitialisation(
     assert client.get("/admin/users").status_code == 401
 
 
+def test_lien_de_reinitialisation_visible_du_titulaire(
+    client: TestClient, engine: Engine, admin_headers: dict[str, str]
+) -> None:
+    # Regle : quand un admin cree un lien qui permet de changer le mot de passe
+    # d'un compte, le titulaire le voit dans son propre journal, avec l'admin.
+    admin_id = client.get("/users/me").json()["id"]
+    bob, bob_id = bob_connecte(client, engine)
+    assert client.post(f"/admin/users/{bob_id}/password-reset").status_code == 200
+    activite = bob.get("/users/me/activity").json()
+    assert activite[0]["action"] == "password_reset_link_received"
+    assert activite[0]["detail"] == {"by_admin_id": admin_id}
+    assert ("password_reset_link_created", admin_id) in actions(engine)
+
+
 # ---------------------------------------------------------------- comptes
 def bob_connecte(client: TestClient, engine: Engine) -> tuple[TestClient, int]:
     """Bob, testeur connecte sur son propre client ; renvoie aussi son id."""

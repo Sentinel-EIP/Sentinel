@@ -46,6 +46,12 @@ MAX_TRIES = 3
 RETRY_DELAY = 1.0  # secondes
 MAX_RETRY_AFTER = 30.0  # plafond du Retry-After de Binance
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+# Reponses qui arretent tout le passage de collecte (worker.collect_candles), pas
+# seulement le symbole : continuer d'appeler Binance aggraverait la situation.
+# 418 : IP bannie (apres des 429 ignores) ; insister allonge le bannissement.
+# 429 encore present apres MAX_TRIES : insister mene au 418.
+# 451 : acces refuse depuis le pays du serveur ; tous les symboles le seront.
+STOP_PASS_STATUS = {418, 429, 451}
 
 
 def to_ms(ts: datetime) -> int:
@@ -231,10 +237,15 @@ def fill_gaps(
     """Recollecte les trous (une page chacun, MAX_GAPS au plus) : un trou plus
     long ou en surnombre est fini aux passages suivants. Un trou que la source
     ne comble pas (maintenance Binance) est redemande a chaque passage, pour un
-    cout borne par MAX_GAPS."""
+    cout borne par MAX_GAPS.
+
+    Les MAX_GAPS trous les plus RECENTS d'abord : ce sont ceux que l'analyse lit.
+    Pris parmi les plus anciens, des trous permanents (maintenance Binance)
+    occuperaient toutes les places et un trou recent attendrait jusqu'a 90 jours
+    (MARKET_BACKFILL_DAYS) avant d'etre recolle."""
     written = 0
     since = now - timedelta(days=backfill_days)
-    for start, end in find_gaps(session, symbol, timeframe, since)[:MAX_GAPS]:
+    for start, end in find_gaps(session, symbol, timeframe, since)[-MAX_GAPS:]:
         rows = fetch_klines(client, symbol, timeframe, start, end)
         written += store_klines(session, symbol, timeframe, rows, now)[0]
         log.info("market.gap_filled", symbol=symbol, timeframe=timeframe, start=start.isoformat())

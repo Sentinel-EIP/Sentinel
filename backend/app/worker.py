@@ -6,7 +6,7 @@ pas de backend de resultats, Redis ne sert que de file d'attente.
 """
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from celery import Celery
@@ -17,6 +17,9 @@ from celery.signals import setup_logging, worker_ready
 from app.core.config import get_settings
 from app.core.logging import configure_logging, log
 from app.core.sentry import init_sentry
+
+if TYPE_CHECKING:
+    from sqlmodel import Session
 
 settings = get_settings()
 configure_logging()
@@ -75,7 +78,8 @@ def collect_candles() -> dict[str, int]:
     """Collecte chaque actif suivi (table `assets`) dans chaque timeframe configure.
 
     Un symbole en erreur (Binance indisponible, symbole inconnu) n'empeche pas
-    les autres : l'erreur est journalisee, le prochain passage reprend. Au-dela
+    les autres : l'erreur est journalisee (avec le code HTTP), le prochain
+    passage reprend. Sauf IP bannie ou pays refuse (_collect_all). Au-dela
     de COLLECT_SOFT_LIMIT, le passage s'arrete ; au suivant, chaque symbole
     repart de sa derniere bougie stockee.
     """
@@ -83,31 +87,51 @@ def collect_candles() -> dict[str, int]:
     from sqlmodel import Session
 
     from app.db.session import engine
-    from app.services.market import active_symbols, collect
 
-    now = datetime.now(UTC)
-    written: dict[str, int] = {}
     with (
         Session(engine) as session,
         httpx.Client(base_url=settings.BINANCE_BASE_URL, timeout=10) as client,
     ):
-        for symbol in active_symbols(session):
-            for timeframe in settings.market_timeframes:
-                key = f"{symbol}:{timeframe}"
-                try:
-                    written[key] = collect(
-                        session, client, symbol, timeframe, now, settings.MARKET_BACKFILL_DAYS
-                    )
-                except SoftTimeLimitExceeded:
-                    session.rollback()
-                    log.warning("market.collect_timeout", key=key)
-                    raise
-                except Exception as exc:  # noqa: BLE001
-                    session.rollback()
-                    log.warning("market.collect_failed", key=key, error=type(exc).__name__)
-                    written[key] = -1
+        written = _collect_all(session, client, datetime.now(UTC))
     log.info("market.collected", **written)
     return written
+
+
+def _collect_all(session: "Session", client: httpx.Client, now: datetime) -> dict[str, int]:
+    """Un passage : chaque symbole dans chaque timeframe. Un symbole en erreur vaut
+    -1 ; une reponse de STOP_PASS_STATUS (IP bannie, pays refuse, limite
+    d'appels persistante) arrete le passage : les symboles restants attendent le
+    suivant."""
+    from app.services.market import STOP_PASS_STATUS, active_symbols, collect
+
+    written: dict[str, int] = {}
+    for symbol in active_symbols(session):
+        for timeframe in settings.market_timeframes:
+            key = f"{symbol}:{timeframe}"
+            try:
+                written[key] = collect(
+                    session, client, symbol, timeframe, now, settings.MARKET_BACKFILL_DAYS
+                )
+            except SoftTimeLimitExceeded:
+                session.rollback()
+                log.warning("market.collect_timeout", key=key)
+                raise
+            except Exception as exc:  # noqa: BLE001
+                session.rollback()
+                status = _http_status(exc)
+                log.warning(
+                    "market.collect_failed", key=key, error=type(exc).__name__, status=status
+                )
+                written[key] = -1
+                if status in STOP_PASS_STATUS:
+                    log.error("market.collect_stopped", key=key, status=status)
+                    return written
+    return written
+
+
+def _http_status(exc: Exception) -> int | None:
+    """Code HTTP de la reponse de Binance, ou None (reseau, base, autre)."""
+    return exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
 
 
 @celery_app.task(name="sentinel.purge_expired")

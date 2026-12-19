@@ -155,6 +155,48 @@ def test_connexion_et_deconnexion(client: TestClient, engine: Engine) -> None:
     assert actions(engine) == ["register", "login"]
 
 
+def sessions_de(engine: Engine) -> list[int]:
+    """L'id du compte de chaque session ouverte en base."""
+    with Session(engine) as s:
+        return sorted(us.user_id for us in s.exec(select(UserSession)))
+
+
+def test_connexion_ferme_la_session_du_cookie_deja_present(
+    client: TestClient, engine: Engine
+) -> None:
+    # Regle : un navigateur n'a qu'une session. Se connecter (meme compte ou
+    # autre compte) ferme en base celle de son cookie, qui sinon resterait
+    # valide jusqu'a expiration sans que personne ne la voie.
+    register(client, engine, ALICE)
+    alice = client.get("/users/me").json()["id"]
+    assert login(client).status_code == 200
+    assert sessions_de(engine) == [alice]
+
+    bob_client = TestClient(client.app)
+    register(bob_client, engine, "bob@example.com")
+    bob = bob_client.get("/users/me").json()["id"]
+    assert login(client, "bob@example.com").status_code == 200
+    assert client.get("/users/me").json()["id"] == bob
+    # Plus aucune session d'alice ; celle de bob sur son propre client reste.
+    assert sessions_de(engine) == [bob, bob]
+
+
+def test_connexion_refusee_garde_la_session_en_cours(client: TestClient, engine: Engine) -> None:
+    register(client, engine, ALICE)
+    assert login(client, password="mauvais-mot-de-passe").status_code == 401
+    assert client.get("/users/me").status_code == 200
+
+
+def test_inscription_ferme_la_session_du_cookie_deja_present(
+    client: TestClient, engine: Engine
+) -> None:
+    register(client, engine, ALICE)
+    register(client, engine, "bob@example.com")
+    bob = client.get("/users/me").json()
+    assert bob["email"] == "bob@example.com"
+    assert sessions_de(engine) == [bob["id"]]
+
+
 @pytest.mark.parametrize("email_", [ALICE, "inconnu@example.com"])
 def test_connexion_refusee_meme_message(client: TestClient, engine: Engine, email_: str) -> None:
     register(client, engine, ALICE)
@@ -563,6 +605,34 @@ def test_cli_desactiver_et_reactiver(
     ]
     with pytest.raises(SystemExit, match="Aucun compte"):
         cli.main(["desactiver", "inconnu@example.com"])
+
+
+def test_cli_role_admin_puis_testeur(
+    client: TestClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    # Regle : le role se donne et se retire par la CLI, et vaut tout de suite,
+    # sans que le compte ait a se reconnecter.
+    register(client, engine, ALICE)
+    monkeypatch.setattr(cli, "engine", engine)
+    assert client.get("/admin/users").status_code == 403
+
+    cli.main(["role", "Alice@Example.com", "admin"])
+    assert "Compte alice@example.com : admin" in capsys.readouterr().out
+    assert client.get("/admin/users").status_code == 200
+
+    cli.main(["role", ALICE, "testeur"])
+    assert "testeur" in capsys.readouterr().out
+    assert client.get("/admin/users").status_code == 403
+    with Session(engine) as s:
+        logs = s.exec(select(AuditLog).where(AuditLog.action == "user_role_changed")).all()
+    assert [(a.user_id, a.detail["is_admin"], a.detail["cli"]) for a in logs] == [
+        (None, True, True),
+        (None, False, True),
+    ]
+    with pytest.raises(SystemExit, match="Aucun compte"):
+        cli.main(["role", "inconnu@example.com", "admin"])
+    with pytest.raises(SystemExit):
+        cli.main(["role", ALICE, "superadmin"])  # role inconnu : refuse par argparse
 
 
 # ---------------------------------------------------------------- purge

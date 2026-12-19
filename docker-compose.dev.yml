@@ -39,7 +39,7 @@ services:
 
   # Faux serveur d'emails du dev : capte tout ce que l'API envoie.
   mailpit:
-    image: axllent/mailpit:v1.35.0
+    image: axllent/mailpit:v1.35.1
     container_name: sentinel-mailpit
     ports: ["127.0.0.1:8025:8025"]
     networks: [app]
