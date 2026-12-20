@@ -33,10 +33,10 @@ def main() -> int:
         status = json.loads(ws.recv(timeout=10))
         print("etat :", status)
         assert status["type"] == "status", status
-        ws.send(json.dumps({"type": "subscribe", "symbols": ["BTCEUR"]}))
+        ws.send(json.dumps({"type": "subscribe", "symbols": ["BTCUSDC"]}))
         ack = json.loads(ws.recv(timeout=10))
         print("abonnement :", ack)
-        assert ack == {"type": "subscriptions", "symbols": ["BTCEUR"]}, ack
+        assert ack == {"type": "subscriptions", "symbols": ["BTCUSDC"]}, ack
         try:
             print("prix :", json.loads(ws.recv(timeout=20)))
         except TimeoutError:

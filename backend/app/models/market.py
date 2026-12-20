@@ -18,9 +18,9 @@ class Asset(SQLModel, table=True):
     __tablename__ = "assets"
 
     id: int | None = Field(default=None, primary_key=True)
-    symbol: str = Field(max_length=20, unique=True, index=True)  # ex. BTCEUR
+    symbol: str = Field(max_length=20, unique=True, index=True)  # ex. BTCUSDC
     base: str = Field(max_length=10)  # ex. BTC
-    quote: str = Field(max_length=10)  # ex. EUR
+    quote: str = Field(max_length=10)  # ex. USDC
     name: str = Field(max_length=64)  # ex. Bitcoin
     type: str = Field(default="crypto", max_length=16)
     source: str = Field(default="binance", max_length=16)

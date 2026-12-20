@@ -5,15 +5,15 @@ main), s'abonne a des symboles et recoit leurs prix, au plus un par seconde et
 par symbole. Les prix viennent du service feed, via Redis (app/feed/bus.py).
 
 Messages du client :
-    {"type": "subscribe", "symbols": ["BTCEUR", "ETHEUR"]}
-    {"type": "unsubscribe", "symbols": ["BTCEUR"]}
+    {"type": "subscribe", "symbols": ["BTCUSDC", "ETHUSDC"]}
+    {"type": "unsubscribe", "symbols": ["BTCUSDC"]}
 Messages du serveur :
     {"type": "status", "feed": "live" | "unavailable"}
         a l'ouverture, puis a chaque changement. "unavailable" : le fournisseur
         ou le service feed ne repond plus, les prix affiches vieillissent ;
-    {"type": "subscriptions", "symbols": ["BTCEUR"]}
+    {"type": "subscriptions", "symbols": ["BTCUSDC"]}
         apres chaque subscribe ou unsubscribe : les symboles suivis ;
-    {"type": "price", "symbol": "BTCEUR", "price": 91234.5,
+    {"type": "price", "symbol": "BTCUSDC", "price": 91234.5,
      "ts": "2026-12-03T18:00:00Z", "source": "binance", "open_24h": 90100.0}
         a l'abonnement (dernier prix connu, s'il existe), puis a chaque
         changement. Garder le prix au `ts` le plus recent : le dernier prix
@@ -57,7 +57,7 @@ CLOSE_UNAUTHORIZED = 4401  # code applicatif, comme le 401 du HTTP
 MAX_SYMBOLS = 50  # par connexion
 STATUS_EVERY = 5.0  # secondes entre deux lectures de l'etat du flux
 SESSION_EVERY = 60.0  # secondes entre deux controles de la session
-HINT = 'Attendu : {"type": "subscribe" | "unsubscribe", "symbols": ["BTCEUR", ...]}'
+HINT = 'Attendu : {"type": "subscribe" | "unsubscribe", "symbols": ["BTCUSDC", ...]}'
 
 
 class ClientMessage(BaseModel):
