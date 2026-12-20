@@ -1,0 +1,404 @@
+# Contrat front-back
+
+Le contrat entre le front (React) et l'API (FastAPI) : ce que le front peut
+appeler, ce qu'il reçoit, et comment réagir aux erreurs. Issue : #182.
+
+- **Partie 1 à 4 : en place.** Les routes existent sur `dev`, avec leurs tests.
+  Les exemples utilisent déjà les paires USDC (partie 7) : tant que leur
+  migration n'est pas faite, le serveur suit encore `BTCEUR`, `ETHEUR` et
+  `SOLEUR`.
+- **Partie 5 : décidée le 20/12, à coder.** Le gilet pare-balles en paper
+  trading (#174, #211).
+- **Partie 6 : ce que le front d'Aurel appelle aujourd'hui**
+  (`feat/sprint-frontend-aurel`) et la réponse à chaque appel.
+- **Partie 7 : des paires en USDC pour la bêta**, et pourquoi.
+
+## Source de vérité
+
+Les schémas exacts (champs, types, valeurs permises) sont générés par FastAPI
+depuis le code :
+
+- `http://localhost:8000/docs` en dev (Swagger) ;
+- `http://localhost:8000/openapi.json` : à donner à `openapi-typescript` pour
+  générer les types TypeScript du front, au lieu de les écrire à la main.
+
+Ce document fixe ce qu'OpenAPI ne dit pas : les conventions, les erreurs, le
+WebSocket, et les règles métier derrière les routes.
+
+## 1. Conventions
+
+| Sujet | Règle |
+|---|---|
+| Adresse | Le navigateur appelle `/api/<route>` sur l'origine du site (le proxy retire `/api`). Le WebSocket est `/ws/prices`. |
+| Format | JSON, `Content-Type: application/json` |
+| Noms de champs | `snake_case` (`last_price`, `created_at`). Le front convertit s'il veut du camelCase. |
+| Dates | ISO 8601 en UTC, avec fuseau (`2026-12-19T18:00:00Z`) |
+| Prix, quantités, montants | nombres JSON. Montants en **devise de cotation** de l'actif : **USDC** pour la bêta (`BTCUSDC`, `ETHUSDC`, `SOLUSDC`, décision du 20/12 ci-dessous), affiché « $ » (1 USDC ≈ 1 $). |
+| Pourcentages | en pourcent : `2.5` veut dire 2,5 % |
+| Symbole | `^[A-Z0-9]{2,20}$`, par exemple `BTCUSDC` |
+| Unités de temps | bougies : `1h`, `1d` (voir `GET /market/symbols`) ; analyse de volatilité : `1h`, `4h`, `1d` |
+| Listes | tableau JSON direct, ordre précisé par la route |
+
+## 2. Session, origine, erreurs
+
+**Session par cookie.** `POST /auth/login` pose un cookie `HttpOnly`
+(`sentinel_session` en local, `__Host-sentinel_session` en https), envoyé tout
+seul par le navigateur. Le front ne stocke **aucun** jeton. Fin de session :
+7 jours sans activité, 30 jours au plus, déconnexion, changement ou
+réinitialisation du mot de passe, compte désactivé.
+
+**Au chargement**, le front appelle `GET /users/me` : 200, la session est
+valide ; 401, il affiche la connexion.
+
+**Origine.** Les requêtes qui écrivent (`POST`, `PUT`, `PATCH`, `DELETE`) sont
+refusées (403) si l'en-tête `Origin` n'est pas celui du site : protection
+contre les requêtes forgées depuis un autre site. Un front servi par le proxy
+n'a rien à faire.
+
+**Erreurs.** Toute erreur a la même forme :
+
+```json
+{ "error": { "code": "not_found", "message": "Aucune bougie 1h pour ETHUSDC" } }
+```
+
+Le front décide d'après le statut HTTP et `code`. `message` est lisible, en
+français, mais ne sert pas à la logique.
+
+| Statut | `code` | Quand |
+|---|---|---|
+| 401 | `unauthorized` | pas de session, session terminée, identifiants faux |
+| 403 | `forbidden` | origine refusée, route admin sans être admin |
+| 404 | `not_found` | ressource inconnue, **ou qui appartient à un autre utilisateur** |
+| 409 | `conflict` | e-mail déjà utilisé, historique trop court pour une analyse |
+| 422 | `validation_error` | paramètres invalides, avec `details` : `[{ "loc": [...], "message": "...", "type": "..." }]` |
+| 429 | — | trop de tentatives sur `/auth/*` ou sur le changement de mot de passe (10 par minute et par adresse IP, avec une marge de 10 d’un coup), réponse du proxy |
+| 503 | `service_unavailable` | service d'analyse injoignable |
+| 500 | `internal_error` | erreur imprévue, sans détail interne |
+
+## 3. Routes en place
+
+Toutes demandent une session, sauf `/health*` et `/auth/*`. Les routes
+`/admin/*` demandent un compte admin.
+
+| Route | Rôle |
+|---|---|
+| `GET /health`, `GET /health/ready` | sondes ; `ready` : 503 si la base, Redis ou le ML manque |
+| `POST /auth/login`, `POST /auth/logout` | connexion (pose le cookie), déconnexion |
+| `POST /auth/invitation` | lit une invitation (e-mail, expiration) avant l'inscription |
+| `POST /auth/register` | crée le compte depuis une invitation, et connecte |
+| `POST /auth/password/forgot`, `POST /auth/password/reset` | mot de passe oublié (202 même si l'e-mail est inconnu), réinitialisation |
+| `GET /users/me` | le compte connecté |
+| `POST /users/me/password` | changer son mot de passe (les autres sessions sont fermées) |
+| `GET /users/me/activity?limit` | son journal d'actions (connexions, changements de mot de passe…) |
+| `GET/POST /admin/invitations`, `DELETE /admin/invitations/{id}` | inviter des testeurs |
+| `GET /admin/users`, `POST /admin/users/{id}/deactivate`, `…/reactivate`, `DELETE /admin/users/{id}`, `POST /admin/users/{id}/password-reset` | gérer les comptes |
+| `GET /market/symbols` | symboles et unités de temps collectés, première et dernière bougie, trous, données périmées |
+| `GET /market/assets`, `GET /market/assets/{symbol}` | actifs suivis : nom, devise, dernier prix connu |
+| `GET /market/candles?symbol&timeframe&limit&end` | historique OHLCV, ordre chronologique : le format attendu par Lightweight Charts (`ts` à convertir en secondes) |
+| `POST /analysis/volatility`, `GET /analysis/results?symbol&kind&limit` | cône de volatilité, avec `confidence`, `reliability` et `explanation` ; résultats passés de l'utilisateur |
+| `GET /risk/summary?symbol&timeframe&window` | risque d'un actif : volatilité, drawdown, alertes |
+| `GET /alerts?timeframe&window` | alertes en cours sur les actifs : `warning`, `critical` (seul usage du rouge), `stale` |
+
+## 4. Prix en direct : `/ws/prices`
+
+Le cookie de session part avec la poignée de main. Une origine étrangère est
+refusée (403), une session absente ou terminée ferme avec le code **4401**.
+
+Messages du client :
+
+```json
+{ "type": "subscribe", "symbols": ["BTCUSDC", "ETHUSDC"] }
+{ "type": "unsubscribe", "symbols": ["ETHUSDC"] }
+```
+
+Messages du serveur :
+
+```json
+{ "type": "status", "feed": "live" }
+{ "type": "subscriptions", "symbols": ["BTCUSDC"] }
+{ "type": "price", "symbol": "BTCUSDC", "price": 91234.5, "ts": "2026-12-03T18:00:00Z", "source": "binance", "open_24h": 90100.0 }
+{ "type": "error", "code": "unknown_symbol", "message": "..." }
+```
+
+- `status` à l'ouverture puis à chaque changement ; `unavailable` : le flux du
+  fournisseur est coupé, les prix affichés vieillissent (afficher l'état
+  « périmé », règle produit 4).
+- Au plus un prix par seconde et par symbole. Garder le prix au `ts` le plus
+  récent. Variation sur 24 h : `price / open_24h - 1`.
+- Codes d'erreur : `invalid_message`, `unknown_symbol`, `too_many_symbols`
+  (50 symboles au plus par connexion).
+- Sur une fermeture 4401, appeler `GET /users/me` : 200, rouvrir le flux ;
+  401, renvoyer vers la connexion. Sur une coupure réseau, se reconnecter avec
+  un délai croissant.
+
+## 5. Le gilet pare-balles de la bêta, en paper trading (#174, #211)
+
+**Décidé le 20/12** (à coder dans #174 et #211). La bêta commence en simulation (décision du
+29/11 : simulation pour tous, réel par MT5 quand le pont sera prêt, #179). Le
+trader déclare son capital, ouvre des positions simulées au prix du marché, et
+le gilet contrôle chaque position **avant** qu'elle soit prise.
+
+**Référence : la maquette du MVP** (dépôt Maquette, PR #43, #44, #58 et #60,
+validées par Jules). Les règles ci-dessous reprennent les siennes (3 limites,
+modes et valeurs par défaut, risque d'un trade, limites du jour « atteintes »,
+garde-fou anti-contournement), pour que le vrai produit se comporte comme la
+maquette que les testeurs ont vue. Les écarts voulus sont signalés.
+
+### 5.1 Le compte simulé
+
+| Route | Rôle |
+|---|---|
+| `GET /portfolio/account` | capital déclaré, devise, et l'état du jour (ci-dessous) |
+| `PUT /portfolio/account` | `{ "capital": 10000 }` ; refusé (409) tant qu'une position est ouverte |
+
+```json
+{
+  "capital": 10000.0, "currency": "USDC", "equity": 10120.5,
+  "realized_pnl": 150.0, "unrealized_pnl": -29.5,
+  "today": { "date": "2026-12-19", "trades": 3, "loss_pct": 0.8, "open_positions": 1 },
+  "at_stake": 161.7
+}
+```
+
+- `equity` = capital + gains réalisés + gains latents (affichage seulement).
+- `at_stake` : le « montant en jeu » de la maquette (#58) : la perte si tous
+  les stops des positions ouvertes étaient touchés, au prix du moment.
+- **Les limites se calculent sur le `capital` déclaré**, fixe, comme dans la
+  maquette : un gain latent ne doit pas faire monter le risque permis.
+- **La journée** va de minuit à minuit, heure de Paris (**décidé le 20/12**).
+  Écart voulu avec la maquette, où le fuseau se règle : un fuseau fixe
+  supprime d'un coup le contournement par changement de fuseau (maquette #44).
+  Le choix du fuseau reviendra plus tard, sans priorité (#319).
+- **Trades du jour** (`trades`) : positions prises aujourd'hui. Fermer une
+  position ne « rend » pas son trade.
+- **Perte du jour** (`loss_pct`) : perte réalisée par les positions fermées
+  aujourd'hui + perte latente des positions ouvertes, en % du capital
+  (**décidé le 20/12**). Écart voulu avec la maquette, qui ne compte que le
+  réalisé : sinon on évite la limite en gardant une position perdante ouverte.
+
+### 5.2 Les règles du trader
+
+Chaque limite a une **valeur** et un **mode** choisi par le trader :
+`warn` (avertir) ou `block` (bloquer).
+
+| `kind` | Valeur | Mode par défaut | Dépassée quand |
+|---|---|---|---|
+| `max_risk_per_trade_pct` | % du capital (1) | `warn` | le risque de **cette** position dépasse la limite |
+| `max_daily_trades` | nombre (8) | `block` | les trades du jour ont **atteint** la limite (8 sur 8 : le 9e est refusé) |
+| `max_daily_loss_pct` | % du capital (3) | `block` | la perte du jour a **atteint** la limite |
+
+Les trois limites existent toujours, avec les valeurs par défaut de la
+maquette entre parenthèses ; le trader les règle, dans les bornes de la
+maquette (hors bornes : 422) :
+
+| `kind` | Minimum | Maximum | Pas |
+|---|---|---|---|
+| `max_risk_per_trade_pct` | 0.5 | 5 | 0.5 |
+| `max_daily_trades` | 1 | 30 | 1 |
+| `max_daily_loss_pct` | 1 | 10 | 0.5 |
+
+Les autres réglages de la page « Risque » de la maquette (stop par défaut,
+stop automatique, alerte de surtrading, confirmation des trades) sont des
+préférences d'affichage : ils restent dans le front pour la bêta.
+
+**Risque d'une position** = `|entrée - stop| × quantité`. **Sans stop, avec un
+stop égal à l'entrée ou du mauvais côté**, il ne limite aucune perte : toute
+la position est à risque (`quantité × entrée`), comme dans la maquette.
+
+| Route | Rôle |
+|---|---|
+| `GET /risk/rules` | les trois limites en vigueur, leur état du jour et les changements en attente |
+| `PUT /risk/rules/{kind}` | `{ "value": 2, "mode": "block" }` |
+
+**Le garde-fou anti-contournement (décidé le 20/12) : durcir s'applique tout
+de suite, assouplir s'applique au minuit suivant** (heure de Paris), blocage
+ou non.
+- durcir = baisser un seuil, passer de `warn` à `block` ;
+- assouplir = monter un seuil, passer de `block` à `warn` ; la réponse donne
+  `pending.effective_at`, et la règle en vigueur tient jusque-là. Un nouveau
+  changement remplace celui en attente ; revenir à la valeur en vigueur
+  l'annule ;
+- un changement qui fait les deux (baisser le seuil et passer en `warn`)
+  durcit tout de suite ce qui durcit, et met le reste en attente : de 3 %
+  `block` à 2 % `warn`, la règle devient 2 % `block` tout de suite, et
+  `pending` = 2 % `warn` au minuit suivant.
+
+Pourquoi cette règle plutôt que celle de la maquette : la maquette ne diffère
+un changement que **pendant un blocage**. Elle laisse un trou, noté par sa
+PR #44 : assouplir le matin, puis atteindre la limite l'après-midi. La règle
+« assouplir = demain » ferme ce trou, rejoint la règle produit 6 de
+CONTRIBUTING (assouplir n'est jamais immédiat), garde le texte de la maquette
+(« Changement appliqué demain »), et tient en une phrase. La maquette différait
+aussi les baisses pendant un blocage, à cause d'un champ qui appliquait chaque
+frappe (taper « 10 » passait par « 1 ») : l'API ne reçoit que la valeur
+validée, ce cas n'existe pas.
+
+```json
+[
+  { "kind": "max_daily_trades", "value": 8, "mode": "block",
+    "reached": true, "blocking": true, "blocked_until": "2026-12-19T23:00:00Z",
+    "pending": { "value": 10, "mode": "block", "effective_at": "2026-12-19T23:00:00Z" } }
+]
+```
+
+### 5.3 Le contrôle d'une position : `POST /risk/check`
+
+Le front l'appelle pendant que le trader prépare sa position, pour afficher
+le verdict **avant** le clic. Rien n'est ouvert.
+
+```json
+{ "symbol": "BTCUSDC", "side": "long", "quantity": 0.05, "stop_price": 88000, "target_price": 98000 }
+```
+
+```json
+{
+  "decision": "block",
+  "entry_price": 91234.5, "price_ts": "2026-12-19T18:00:00Z",
+  "amount_at_risk": 161.7, "risk_pct": 1.6, "reward_risk_ratio": 2.1, "stop_issue": null,
+  "violations": [
+    { "kind": "max_risk_per_trade_pct", "mode": "block", "limit": 1.0, "value": 1.6,
+      "message": "Cette position risque 1,6 % de votre capital, votre limite est 1 %." }
+  ]
+}
+```
+
+- `decision` : `ok` (aucune limite dépassée), `warn` (seulement des limites en
+  mode avertir), `block` (au moins une limite en mode bloquer).
+- `stop_issue` : `null`, `missing` (pas de stop) ou `wrong_side` (stop égal à
+  l'entrée ou du mauvais côté) ; dans les deux derniers cas, `amount_at_risk`
+  vaut toute la position.
+- `reward_risk_ratio` : gain visé / perte acceptée. `null` sans objectif,
+  sans stop valable, ou avec un objectif du mauvais côté de l'entrée.
+- `entry_price` : dernier prix du flux en direct. Flux coupé ou prix de plus
+  de 60 s : 503, `code` = `price_unavailable` (on ne contrôle pas sur un prix
+  périmé).
+- Couleurs : `block` en `risk-critical`, `warn` en avertissement (règle
+  produit 3).
+
+### 5.4 Les positions simulées
+
+| Route | Rôle |
+|---|---|
+| `POST /portfolio/positions` | ouvrir : le corps de `/risk/check`, plus `"acknowledge_warnings": true` si le trader a vu les avertissements |
+| `GET /portfolio/positions?status=open\|closed&limit` | ses positions, les plus récentes d'abord, avec le gain latent des ouvertes |
+| `POST /portfolio/positions/{id}/close` | fermer au prix du moment |
+
+À l'ouverture, le serveur refait le contrôle (le prix a pu bouger) :
+- `block` : **409**, `code` = `risk_blocked`, le contrôle complet dans
+  `details` ; rien n'est ouvert. Le gilet n'a pas de bouton « passer outre »
+  (maquette : « Ajouter » désactivé, avec la raison) : le blocage tient
+  jusqu'au minuit suivant.
+- `warn` sans `acknowledge_warnings` : **409**, `code` = `risk_warning`, le
+  contrôle dans `details`. Le front montre les avertissements, puis renvoie la
+  demande avec `acknowledge_warnings: true` si le trader confirme
+  (maquette : « Prendre quand même »).
+- sinon : **201**, la position ouverte au prix du moment.
+
+**Une sortie n'est jamais bloquée** : fermer une position marche toujours,
+même pendant un blocage (maquette #43).
+
+```json
+{
+  "id": 42, "symbol": "BTCUSDC", "side": "long", "quantity": 0.05,
+  "entry_price": 91234.5, "stop_price": 88000.0, "target_price": 98000.0,
+  "opened_at": "2026-12-19T18:00:01Z", "status": "open", "mode": "simulation",
+  "current_price": 91500.0, "pnl": 13.3, "pnl_pct": 0.3,
+  "closed_at": null, "exit_price": null
+}
+```
+
+- `mode` : `simulation` pour toute la bêta ; `real` viendra avec le pont MT5
+  (#179), et le même format servira au contrat v0.2 de Sentinel-Lab
+  (« ordres, exécutions, positions », #138).
+- Ordres au marché seulement : pas d'ordre limite dans cette version (la
+  maquette ouvre d'ailleurs un ordre limite tout de suite, à l'entrée saisie).
+- Pas de clôture automatique au stop ou à l'objectif : le trader ferme
+  lui-même. Prévu ensuite (le worker surveillera les prix).
+- **Pas de trade passé à noter à la main dans cette version (décidé le
+  20/12).** La maquette a « Ajouter une position » pour noter un trade pris
+  ailleurs. Écarté pour la bêta : l'analyse du comportement repose sur des
+  trades dont Sentinel connaît l'heure et le prix exacts ; un trade saisi à la
+  main ne se vérifie pas et fausserait l'analyse. L'historique réel viendra du
+  pont MT5 (#179), qui le lit chez le courtier.
+
+### 5.5 Le journal
+
+`GET /risk/checks?limit` : chaque contrôle fait à l'ouverture d'une position
+(décision, limites dépassées, avertissements acceptés ou non), le plus récent
+d'abord. Avec `GET /portfolio/positions?status=closed`, c'est le journal des
+trades, et la matière de l'analyse du comportement (#197).
+
+### 5.6 Les données de chacun (#211)
+
+- Règles, compte, positions, contrôles et résultats d'analyse appartiennent à
+  un utilisateur ; les bougies et les actifs sont communs.
+- Chaque route ne lit et n'écrit que les données de l'utilisateur connecté.
+  L'identifiant d'une donnée d'un autre utilisateur répond **404**, jamais 403 :
+  on ne confirme pas qu'elle existe.
+- Supprimer un compte supprime ses données personnelles.
+
+### 5.7 Plus tard (#197, Jules)
+
+- **L'évaluation de position** (score de risque, points positifs et négatifs,
+  confiance) et **l'analyse du comportement** (surtrading, revenge trading,
+  positions trop grosses) : formats proposés dans #197, à valider par Jules.
+  Elles s'ajouteront à la réponse de `/risk/check` et à une route
+  `GET /risk/behavior`.
+
+## 6. Le front d'Aurel : chaque appel et sa réponse
+
+Le front de `feat/sprint-frontend-aurel` tourne sur des données simulées
+(`useAppStore.ts`). Ses appels réseau, et ce que l'API propose :
+
+| Appel du front | Réponse |
+|---|---|
+| `GET /dashboard/overview` | Pas de route unique : le front compose avec `GET /market/assets`, `GET /alerts`, `GET /risk/summary`, `GET /portfolio/account` et le WebSocket |
+| `GET /markets/{id}/candles?tf=` | `GET /market/candles?symbol=&timeframe=` |
+| `POST /portfolio/positions`, `POST /portfolio/positions/{id}/close` | Partie 5.4 (même chemin) |
+| `GET /analytics?period=` | Pour la bêta : calculé par le front depuis `GET /portfolio/positions?status=closed` |
+| `PUT /settings/risk` (onglet Risque & Limites) | Partie 5.2, une limite à la fois |
+| `PUT /user/preferences`, `PUT /settings/{section}` (apparence, unité de temps par défaut), `/settings/tickers-order`, `/markets/{id}/favorite` | **Dans le navigateur** (`localStorage`) pour la bêta : rien à stocker côté serveur |
+| `/alerts/{id}/read`, `/alerts/read-all`, `/alerts/active/{id}/dismiss`, `/notifications/*` | Les notifications sont dans le MVP (fiche projet du 1/12). Pour la bêta, le front les **déduit** de l'état renvoyé par l'API (limite atteinte, position ouverte, alertes de `GET /alerts`) ; « lu » se garde dans le navigateur. Pas de centre de notifications côté serveur, ni d'e-mail |
+| `/settings/security/2fa`, `/settings/security/api-keys/*`, `/settings/connections/*` | Hors bêta : pas de 2FA, pas de clé d'API d'exchange (aucun ordre réel) |
+| `/education/*` | Hors bêta : contenu statique dans le front si besoin |
+| Profil : `username`, `currency`, `timezone`, `avatarColor` | Le compte n'a qu'un e-mail ; devise USDC, affichée « $ » (partie 7) ; heure de Paris |
+| Réglages du risque sans équivalent : `defaultStopLoss`, `autoStopLoss`, `overtradingDetection`, `tradeConfirmation`, `aiRiskSensitivity` | Hors gilet pour la bêta. `tradeConfirmation` est toujours vrai (le clic du trader), `overtradingDetection` viendra avec #197 |
+
+Écarts à corriger côté front pour la bêta :
+- **la devise** : la bêta passe aux paires **USDC**, affichées en « $ »
+  (partie 7) : le front et la maquette gardent leurs dollars ;
+- **un seul affichage**, Intermédiaire (#185) ;
+- **le style** : CLAUDE.md interdit Tailwind et Radix dans les composants ;
+  le front d'Aurel et la maquette les utilisent, et la fiche projet du 1/12
+  les annonce encore. Demandé à Aurel et Jules de trancher (#320) ;
+- les noms de champs en `snake_case`, ou une conversion à un seul endroit
+  (`api/client.ts`).
+
+## 7. Décision : des paires en USDC pour la bêta (20/12)
+
+Les prix de la bêta passent de `BTCEUR`, `ETHEUR`, `SOLEUR` à `BTCUSDC`,
+`ETHUSDC`, `SOLUSDC`, affichés en « $ ». Avant de stocker la moindre position :
+changer ensuite obligerait à convertir les positions et le journal.
+
+| Paire chez Binance (relevé du 20/12) | Volume sur 24 h | Historique depuis | Accessible aux testeurs européens |
+|---|---|---|---|
+| `BTCUSDC` | 170 M$ | décembre 2018 | oui (USDC est conforme à MiCA) |
+| `BTCEUR` (aujourd'hui) | 3 M$ | janvier 2020 | oui |
+| `BTCUSDT` | 815 M$ | 2017 | **non** : Binance a retiré les paires USDT de son marché au comptant pour l'Espace économique européen fin mars 2025 (MiCA) |
+
+Les arguments :
+- **Des prix plus justes** : 55 fois plus de volume que l'euro. Le prix d'une
+  paire peu échangée bouge par à-coups, et c'est sur ce prix que le gilet
+  contrôle et que les positions simulées s'ouvrent.
+- **Plus d'historique pour l'IA** (Sentinel-Lab) : depuis 2018 au lieu de 2020.
+- **Le dollar est la devise du produit** : la maquette et le front affichent
+  des dollars, et les marchés de la cible (forex, or, ETF sur MT5 chez Station
+  X) se cotent surtout en dollars.
+- **Pas l'USDT**, pourtant la plus liquide : un testeur européen ne peut plus
+  l'échanger au comptant sur Binance. Le prix de référence doit être celui
+  d'une paire que le trader peut réellement prendre.
+- Le prix reste celui d'un stablecoin : 1 USDC vaut environ 1 $, pas
+  exactement. Le libellé peut dire « USDC » là où la précision compte.
+
+Côté code, c'est une migration des actifs suivis (et une nouvelle collecte de
+l'historique), pas un changement de logique.
