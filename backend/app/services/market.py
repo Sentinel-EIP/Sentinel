@@ -22,9 +22,9 @@ from app.models.base import as_utc
 
 SOURCE = "binance"
 
-# Symbole d'un actif (ex. BTCEUR) : seul format accepte par les routes, en
+# Symbole d'un actif (ex. BTCUSDC) : seul format accepte par les routes, en
 # parametre de requete, de chemin ou dans un corps JSON.
-Symbol = Annotated[str, StringConstraints(pattern=r"^[A-Z0-9]{2,20}$"), Field(examples=["BTCEUR"])]
+Symbol = Annotated[str, StringConstraints(pattern=r"^[A-Z0-9]{2,20}$"), Field(examples=["BTCUSDC"])]
 # Unites de temps connues : les seules que les routes acceptent et que la
 # collecte peut suivre (MARKET_TIMEFRAMES est verifie au demarrage). 4h n'est pas
 # collecte par defaut : l'ajouter a MARKET_TIMEFRAMES suffit. Une unite ajoutee a

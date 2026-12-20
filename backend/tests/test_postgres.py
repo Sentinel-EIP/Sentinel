@@ -16,10 +16,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, delete, text
 from sqlmodel import Session, col, select
 
-from app.models import AuditLog, Candle, PasswordReset, User, UserSession
+from app.models import Asset, AuditLog, Candle, PasswordReset, User, UserSession
 from app.models.base import as_utc
 from app.services import accounts
-from app.services.market import upsert_candles
+from app.services.market import active_symbols, upsert_candles
 from tests.conftest import TEST_DATABASE_URL, alembic_config
 
 pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL absent")
@@ -173,3 +173,47 @@ def test_recollecte_dans_un_chunk_compresse(engine: Engine) -> None:
     assert len(closes) == 48  # le trou est comble, aucun doublon
     assert closes[start + timedelta(hours=5)] == 105  # correction appliquee
     assert closes[start + timedelta(hours=10)] == 101
+
+
+def test_migration_vers_les_paires_usdc(engine: Engine) -> None:
+    # Decision du 20/12 (docs/API.md, partie 7) : les paires EUR ne sont plus
+    # suivies, mais leurs bougies restent ; les paires USDC le deviennent. Le
+    # retour arriere rend l'etat d'avant.
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO assets"
+                " (symbol, base, quote, name, type, source, is_active, created_at)"
+                " SELECT s, left(s, 3), 'EUR', s, 'crypto', 'binance', true, now()"
+                " FROM unnest(ARRAY['BTCEUR', 'ETHEUR', 'SOLEUR']) s"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO candles (symbol, timeframe, ts, open, high, low, close, volume) "
+                "VALUES ('BTCEUR', '1h', now(), 1, 2, 0.5, 1.5, 10)"
+            )
+        )
+    cfg = alembic_config(TEST_DATABASE_URL)
+
+    def suivis() -> list[tuple[str, str]]:
+        engine.dispose()
+        with Session(engine) as s:
+            return [
+                (a.symbol, a.quote)
+                for a in s.exec(select(Asset).order_by(col(Asset.symbol)))
+                if a.is_active
+            ]
+
+    command.downgrade(cfg, "0003")
+    assert suivis() == [("BTCEUR", "EUR"), ("ETHEUR", "EUR"), ("SOLEUR", "EUR")]
+    command.upgrade(cfg, "head")
+    assert suivis() == [("BTCUSDC", "USDC"), ("ETHUSDC", "USDC"), ("SOLUSDC", "USDC")]
+    with Session(engine) as s:
+        assert active_symbols(s) == ["BTCUSDC", "ETHUSDC", "SOLUSDC"]
+        assert s.exec(select(Candle.symbol)).all() == ["BTCEUR"]  # l'historique reste
+
+    command.downgrade(cfg, "0003")
+    assert suivis() == [("BTCEUR", "EUR"), ("ETHEUR", "EUR"), ("SOLEUR", "EUR")]
+    command.upgrade(cfg, "head")
+    engine.dispose()
