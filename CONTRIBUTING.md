@@ -3,17 +3,19 @@
 ## Demarrer
 
 ```bash
-git clone <depot> && cd SentinelEIP
+git clone git@github.com:Sentinel-EIP/Sentinel.git && cd Sentinel
 cp .env.example .env
 for v in POSTGRES_PASSWORD APP_DB_PASSWORD REDIS_PASSWORD API_SECRET_KEY; do
-  sed -i "s/^$v=$/$v=$(openssl rand -hex 32)/" .env
+  sed -i.bak "s/^$v=$/$v=$(openssl rand -hex 32)/" .env   # .bak : exige par macOS
 done
+rm .env.bak
 ./scripts/dev.sh up            # l'api applique les migrations a son demarrage
 ```
 
 Un secret vide fait echouer `docker compose` avec un message explicite.
-Ensuite, creer un compte depuis le frontend ; dans `/docs`, le bouton
-**Authorize** prend le jeton renvoye par `POST /auth/login`.
+Les comptes se creent sur invitation : voir le README pour le premier. Dans
+`/docs`, `POST /auth/login` pose le cookie de session : les autres routes
+marchent ensuite, inutile de passer par **Authorize**.
 
 | Service  | URL                          |
 | -------- | ---------------------------- |

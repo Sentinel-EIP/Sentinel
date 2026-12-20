@@ -23,8 +23,9 @@ controle utilisateur. Le projet combine :
 ```bash
 cp .env.example .env
 for v in POSTGRES_PASSWORD APP_DB_PASSWORD REDIS_PASSWORD API_SECRET_KEY; do
-  sed -i "s/^$v=$/$v=$(openssl rand -hex 32)/" .env
+  sed -i.bak "s/^$v=$/$v=$(openssl rand -hex 32)/" .env   # .bak : exige par macOS
 done
+rm .env.bak
 ./scripts/dev.sh up            # l'api applique les migrations a son demarrage
 ```
 
