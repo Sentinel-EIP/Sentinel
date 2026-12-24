@@ -2,13 +2,13 @@
 oublie un controle. Sous SQLite et PostgreSQL (cles etrangeres actives dans les deux)."""
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, delete, select
 
-from app.models import PaperAccount, Position, RiskCheck, RiskRule, User
+from app.models import PaperAccount, Position, PositionChange, RiskCheck, RiskRule, User
 
 T0 = datetime(2026, 12, 19, 18, tzinfo=UTC)
 
@@ -34,6 +34,26 @@ def _position(user_id: int, **changes: object) -> Position:
     }
     fields.update(changes)
     return Position.model_validate(fields)
+
+
+def _closed(user_id: int, **changes: object) -> Position:
+    fields: dict[str, object] = {
+        "status": "closed",
+        "closed_at": T0 + timedelta(hours=1),
+        "exit_price": 90_000.0,
+        "close_reason": "manual",
+    }
+    fields.update(changes)
+    return _position(user_id, **fields)
+
+
+def _saved_position(session: Session, user_id: int) -> int:
+    position = _position(user_id)
+    session.add(position)
+    session.commit()
+    session.refresh(position)
+    assert position.id is not None
+    return position.id
 
 
 def _check(user_id: int, position_id: int | None) -> RiskCheck:
@@ -80,12 +100,14 @@ def test_supprimer_un_compte_supprime_toutes_ses_donnees_du_gilet(session: Sessi
         session.commit()
         session.refresh(position)
         session.add(_check(uid, position.id))
+        assert position.id is not None
+        session.add(PositionChange(user_id=uid, position_id=position.id, new_stop_price=87_000))
     session.commit()
 
     session.exec(delete(User).where(col(User.id) == alice))
     session.commit()
 
-    for table in (PaperAccount, RiskRule, Position, RiskCheck):
+    for table in (PaperAccount, RiskRule, Position, PositionChange, RiskCheck):
         assert session.exec(select(table.user_id)).all() == [bob]  # type: ignore[attr-defined]
 
 
@@ -128,7 +150,14 @@ _REFUSED: dict[str, Callable[[int], object]] = {
     "quantite nulle": lambda uid: _position(uid, quantity=0),
     "prix negatif": lambda uid: _position(uid, entry_price=-1),
     "mode inconnu de position": lambda uid: _position(uid, mode="paper"),
-    "fermee sans prix de sortie": lambda uid: _position(uid, status="closed", closed_at=T0),
+    "stop negatif": lambda uid: _position(uid, stop_price=-1),
+    "objectif nul": lambda uid: _position(uid, target_price=0),
+    "prix de sortie nul": lambda uid: _closed(uid, exit_price=0),
+    "fermee sans prix de sortie": lambda uid: _closed(uid, exit_price=None),
+    "fermee sans raison": lambda uid: _closed(uid, close_reason=None),
+    "raison de fermeture inconnue": lambda uid: _closed(uid, close_reason="target"),
+    "ouverte avec une raison de fermeture": lambda uid: _position(uid, close_reason="manual"),
+    "fermee avant d'etre ouverte": lambda uid: _closed(uid, closed_at=T0 - timedelta(seconds=1)),
     "ouverte avec un prix de sortie": lambda uid: _position(uid, exit_price=90_000.0),
 }
 
@@ -141,8 +170,94 @@ def test_la_base_refuse_une_ligne_incoherente(session: Session, case: str) -> No
         session.commit()
 
 
-def test_une_position_fermee_complete_est_acceptee(session: Session) -> None:
+@pytest.mark.parametrize("reason", ["stop_loss", "take_profit", "manual", "stop_out"])
+def test_une_position_fermee_dit_pourquoi(session: Session, reason: str) -> None:
+    """Les quatre raisons du contrat v0.2 de Sentinel-Lab, telles quelles."""
     uid = _user(session)
-    session.add(_position(uid, status="closed", closed_at=T0, exit_price=90_000.0))
+    session.add(_closed(uid, close_reason=reason))
     session.commit()
-    assert session.exec(select(Position.status)).one() == "closed"
+    assert session.exec(select(Position.close_reason)).one() == reason
+
+
+@pytest.mark.parametrize("kind", ["max_weekly_loss_pct", "max_total_exposure_pct", "require_stop"])
+def test_les_limites_prevues_par_197_ont_deja_leur_place(session: Session, kind: str) -> None:
+    uid = _user(session)
+    session.add(RiskRule(user_id=uid, kind=kind, value=1, mode="block"))
+    session.commit()
+    assert session.exec(select(RiskRule.kind)).one() == kind
+
+
+def test_les_montants_sont_stockes_exactement(session: Session) -> None:
+    # 8 decimales, la plus petite unite de BTC : lue comme elle a ete ecrite.
+    uid = _user(session)
+    session.add(_position(uid, quantity=0.12345678, entry_price=91_234.12345678))
+    session.commit()
+    session.expire_all()
+    position = session.exec(select(Position)).one()
+    assert (position.quantity, position.entry_price) == (0.12345678, 91_234.12345678)
+    assert isinstance(position.quantity, float)
+
+
+def test_modifier_une_regle_met_a_jour_son_heure(session: Session) -> None:
+    uid = _user(session)
+    session.add(RiskRule(user_id=uid, kind="max_daily_trades", value=8, mode="block"))
+    session.commit()
+    rule = session.exec(select(RiskRule)).one()
+    before = rule.updated_at
+    rule.value = 5
+    session.commit()
+    assert rule.updated_at > before
+
+
+# --- Les modifications de stop et d'objectif ----------------------------------
+
+
+def test_eloigner_son_stop_garde_l_ancienne_valeur(session: Session) -> None:
+    uid = _user(session)
+    pid = _saved_position(session, uid)
+    session.add(
+        PositionChange(user_id=uid, position_id=pid, old_stop_price=88_000, new_stop_price=85_000)
+    )
+    session.commit()
+    change = session.exec(select(PositionChange)).one()
+    assert (change.old_stop_price, change.new_stop_price) == (88_000, 85_000)
+
+
+def test_supprimer_une_position_supprime_ses_modifications(session: Session) -> None:
+    uid = _user(session)
+    pid = _saved_position(session, uid)
+    session.add(PositionChange(user_id=uid, position_id=pid, new_stop_price=87_000))
+    session.commit()
+
+    session.exec(delete(Position))
+    session.commit()
+
+    assert session.exec(select(PositionChange)).all() == []
+
+
+def test_ajouter_ou_retirer_un_stop_est_une_modification(session: Session) -> None:
+    uid = _user(session)
+    pid = _saved_position(session, uid)
+    session.add(PositionChange(user_id=uid, position_id=pid, new_stop_price=88_000))
+    session.add(PositionChange(user_id=uid, position_id=pid, old_stop_price=88_000))
+    session.commit()
+    assert len(session.exec(select(PositionChange)).all()) == 2
+
+
+@pytest.mark.parametrize(
+    "prices",
+    [
+        {},
+        {"old_stop_price": 88_000, "new_stop_price": 88_000},
+        {"old_stop_price": 88_000, "new_stop_price": -1},
+    ],
+    ids=["rien", "meme stop", "stop negatif"],
+)
+def test_une_modification_vide_ou_fausse_est_refusee(
+    session: Session, prices: dict[str, float]
+) -> None:
+    uid = _user(session)
+    pid = _saved_position(session, uid)
+    session.add(PositionChange.model_validate({"user_id": uid, "position_id": pid, **prices}))
+    with pytest.raises(IntegrityError):
+        session.commit()
