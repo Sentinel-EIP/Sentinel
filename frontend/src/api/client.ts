@@ -38,7 +38,9 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
   const data = res.status === 204 ? null : await res.json().catch(() => null);
   if (!res.ok) {
     const error = data?.error ?? {};
-    throw new ApiError(res.status, error.code ?? "http_error", error.message ?? `Erreur ${res.status}`);
+    // 429 : reponse du proxy, sans le format d'erreur de l'API.
+    const fallback = res.status === 429 ? "Trop de tentatives, reessayez dans une minute" : `Erreur ${res.status}`;
+    throw new ApiError(res.status, error.code ?? "http_error", error.message ?? fallback);
   }
   return data as T;
 }

@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
 import { ApiError } from "../api/client";
 import { useAuth } from "../store/useAuth";
@@ -26,12 +26,23 @@ function invitationToken(): string | null {
 
 export default function LoginForm() {
   const { login, register } = useAuth();
-  const [token] = useState(invitationToken);
+  const [token, setToken] = useState(invitationToken);
   const mode = token ? "register" : "login";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Un nouveau lien colle dans le meme onglet ne change que le fragment : la page
+  // ne se recharge pas, il faut relire le jeton.
+  useEffect(() => {
+    const reread = () => {
+      setToken(invitationToken());
+      setError(null);
+    };
+    window.addEventListener("hashchange", reread);
+    return () => window.removeEventListener("hashchange", reread);
+  }, []);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
