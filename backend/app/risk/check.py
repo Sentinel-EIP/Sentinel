@@ -180,7 +180,7 @@ def _decision(violations: tuple[Violation, ...]) -> Decision:
     return Decision.WARN if violations else Decision.OK
 
 
-def _fr(number: float) -> str:
+def french_number(number: float) -> str:
     # 1.6 -> "1,6" ; 1.0 -> "1" : l'ecriture francaise des messages.
     return f"{round(number, 2):g}".replace(".", ",")
 
@@ -197,5 +197,5 @@ _MESSAGES = {
 def _violation(
     kind: LimitKind, rule: Rule, value: float, unblocks_at: datetime | None = None
 ) -> Violation:
-    message = _MESSAGES[kind].format(value=_fr(value), limit=_fr(rule.value))
+    message = _MESSAGES[kind].format(value=french_number(value), limit=french_number(rule.value))
     return Violation(kind, rule.mode, rule.value, value, message, unblocks_at)

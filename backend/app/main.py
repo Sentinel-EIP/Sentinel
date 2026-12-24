@@ -10,6 +10,7 @@ from app.api.routes import (
     admin,
     analysis,
     auth,
+    behavior,
     gilet,
     health,
     live,
@@ -90,6 +91,7 @@ app.include_router(market.router)
 app.include_router(analysis.router)
 app.include_router(risk.router)
 app.include_router(gilet.router)
+app.include_router(behavior.router)
 app.include_router(portfolio.router)
 app.include_router(live.router)
 
