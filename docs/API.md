@@ -171,9 +171,10 @@ maquette que les testeurs ont vue. Les écarts voulus sont signalés.
   Le choix du fuseau reviendra plus tard, sans priorité (#319).
 - **Trades du jour** (`trades`) : positions prises aujourd'hui. Fermer une
   position ne « rend » pas son trade.
-- **Perte du jour** (`loss_pct`) : perte réalisée par les positions fermées
-  aujourd'hui + perte latente des positions ouvertes, en % du capital
-  (**décidé le 20/12**). Écart voulu avec la maquette, qui ne compte que le
+- **Perte du jour** (`loss_pct`) : résultat des positions fermées aujourd'hui
+  + perte latente des positions ouvertes, en % du capital (**décidé le
+  20/12**). Un gain latent ne compte pas : il peut disparaître, il n'efface
+  donc pas une perte déjà réalisée (**précisé le 24/12**). Écart voulu avec la maquette, qui ne compte que le
   réalisé : sinon on évite la limite en gardant une position perdante ouverte.
 
 ### 5.2 Les règles du trader
@@ -256,14 +257,22 @@ le verdict **avant** le clic. Rien n'est ouvert.
   "entry_price": 91234.5, "price_ts": "2026-12-19T18:00:00Z",
   "amount_at_risk": 161.7, "risk_pct": 1.6, "reward_risk_ratio": 2.1, "stop_issue": null,
   "violations": [
-    { "kind": "max_risk_per_trade_pct", "mode": "block", "limit": 1.0, "value": 1.6,
-      "message": "Cette position risque 1,6 % de votre capital, votre limite est 1 %." }
+    { "kind": "max_risk_per_trade_pct", "mode": "warn", "limit": 1.0, "value": 1.6,
+      "unblocks_at": null,
+      "message": "Cette position risque 1,62 % de votre capital, votre limite est 1 %." },
+    { "kind": "max_daily_trades", "mode": "block", "limit": 8, "value": 8,
+      "unblocks_at": "2026-12-19T23:00:00Z",
+      "message": "Vous avez pris 8 trades aujourd'hui, votre limite est 8." }
   ]
 }
 ```
 
 - `decision` : `ok` (aucune limite dépassée), `warn` (seulement des limites en
   mode avertir), `block` (au moins une limite en mode bloquer).
+- `unblocks_at` (demandé dans #197) : l'heure de déblocage d'une limite du jour
+  en mode `block`, le minuit suivant. `null` en mode `warn`, et pour
+  `max_risk_per_trade_pct` : aucune heure ne lève ce blocage, il faut réduire
+  la position.
 - `stop_issue` : `null`, `missing` (pas de stop) ou `wrong_side` (stop égal à
   l'entrée ou du mauvais côté) ; dans les deux derniers cas, `amount_at_risk`
   vaut toute la position.

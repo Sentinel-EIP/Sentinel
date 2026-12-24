@@ -85,9 +85,12 @@ class DayState:
 
 
 def day_loss_pct(day: DayState, capital: float) -> float:
-    """Perte du jour en % du capital declare : realise du jour + latent des positions
-    ouvertes (decide le 20/12). Un jour en gain vaut 0."""
-    loss = -(day.realized_pnl + day.unrealized_pnl)
+    """Perte du jour en % du capital declare : realise du jour + perte latente des
+    positions ouvertes (decide le 20/12). Un jour en gain vaut 0.
+
+    Un gain latent ne compte pas : il peut disparaitre, et effacerait une perte deja
+    prise juste assez longtemps pour ouvrir une position de plus."""
+    loss = -(day.realized_pnl + min(day.unrealized_pnl, 0.0))
     return max(loss, 0.0) / capital * 100
 
 
@@ -116,6 +119,10 @@ class Violation:
     limit: float
     value: float
     message: str
+    # Fin du blocage : le minuit suivant pour une limite du jour en mode bloquer.
+    # None en mode avertir, et pour le risque par trade : aucune heure ne le leve,
+    # il faut reduire la position.
+    unblocks_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -129,7 +136,7 @@ class CheckResult:
 
 
 def check_order(
-    order: Order, rules: Mapping[LimitKind, Rule], day: DayState, capital: float
+    order: Order, rules: Mapping[LimitKind, Rule], day: DayState, capital: float, now: datetime
 ) -> CheckResult:
     """Le verdict du gilet sur une position a ouvrir.
 
@@ -140,7 +147,7 @@ def check_order(
         raise ValueError("le capital doit etre positif")
     risk = position_risk(order)
     risk_pct = risk.amount / capital * 100
-    violations = _violations(risk_pct, rules, day, capital)
+    violations = _violations(risk_pct, rules, day, capital, now)
     return CheckResult(
         decision=_decision(violations),
         amount_at_risk=risk.amount,
@@ -152,7 +159,7 @@ def check_order(
 
 
 def _violations(
-    risk_pct: float, rules: Mapping[LimitKind, Rule], day: DayState, capital: float
+    risk_pct: float, rules: Mapping[LimitKind, Rule], day: DayState, capital: float, now: datetime
 ) -> tuple[Violation, ...]:
     found = []
     per_trade = rules[LimitKind.RISK_PER_TRADE]
@@ -162,7 +169,8 @@ def _violations(
         rule = rules[kind]
         if daily_limit_reached(kind, rule, day, capital):
             value = day.trades if kind is LimitKind.DAILY_TRADES else day_loss_pct(day, capital)
-            found.append(_violation(kind, rule, value))
+            until = blocked_until(kind, rule, day, capital, now)
+            found.append(_violation(kind, rule, value, until))
     return tuple(found)
 
 
@@ -186,6 +194,8 @@ _MESSAGES = {
 }
 
 
-def _violation(kind: LimitKind, rule: Rule, value: float) -> Violation:
+def _violation(
+    kind: LimitKind, rule: Rule, value: float, unblocks_at: datetime | None = None
+) -> Violation:
     message = _MESSAGES[kind].format(value=_fr(value), limit=_fr(rule.value))
-    return Violation(kind, rule.mode, rule.value, value, message)
+    return Violation(kind, rule.mode, rule.value, value, message, unblocks_at)
