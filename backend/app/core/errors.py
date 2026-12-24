@@ -51,6 +51,13 @@ class ApiError(StarletteHTTPException):
         self.details = details
 
 
+def out_of_bounds(field: str, message: str) -> ApiError:
+    """Un champ du corps refuse par une regle que son type ne sait pas dire. Meme
+    forme qu'une requete invalide ordinaire."""
+    detail = {"loc": ["body", field], "message": message, "type": "out_of_bounds"}
+    return ApiError(422, "validation_error", "Requete invalide", [detail])
+
+
 # Reponse « default » de chaque route dans l'OpenAPI : toute erreur a ce format.
 # Elle remplace aussi la 422 que FastAPI documente sinon avec son propre schema
 # (HTTPValidationError), que l'API ne renvoie jamais.

@@ -10,7 +10,7 @@ from fastapi.encoders import jsonable_encoder
 from sqlmodel import Session
 
 from app.core.config import get_settings
-from app.core.errors import ApiError
+from app.core.errors import ApiError, out_of_bounds
 from app.feed.bus import Price
 from app.feed.latest import LatestPrices
 from app.models import Position, RiskCheck
@@ -18,6 +18,10 @@ from app.risk.check import CheckResult, Decision, Order, Side, check_order
 from app.services import portfolio
 from app.services.market import active_symbols
 from app.services.risk_rules import rule_states
+
+# Montant maximal qu'une colonne Numeric(20, 8) peut garder : sans cette borne, le
+# journal d'une position demesuree echouait en 500.
+MAX_AMOUNT = 1e12
 
 
 @dataclass(frozen=True)
@@ -74,7 +78,10 @@ def control(
     latent = portfolio.unrealized_pnl(positions, now_prices)
     day = portfolio.day_state(session, user_id, latent, now)
     rules = {kind: s.current for kind, s in rule_states(session, user_id, now).items()}
-    return Verdict(price, check_order(order, rules, day, account.capital, now))
+    result = check_order(order, rules, day, account.capital, now)
+    if result.amount_at_risk >= MAX_AMOUNT:
+        raise out_of_bounds("quantity", "Montant en jeu trop grand, reduisez la quantite")
+    return Verdict(price, result)
 
 
 def _journal(

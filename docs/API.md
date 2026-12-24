@@ -290,6 +290,8 @@ le verdict **avant** le clic. Rien n'est ouvert.
   de 60 s : 503, `code` = `price_unavailable` (on ne contrôle pas sur un prix
   périmé). Vaut aussi pour les actifs des positions déjà ouvertes : leur perte
   latente compte dans la perte du jour. Actif non suivi : 404.
+- Montant en jeu de 1 000 milliards ou plus : 422 sur `quantity` (il ne tient pas
+  en base).
 - `quantity` est en **unités de l'actif** (`0.05` = 0,05 BTC), jamais en lots.
 - Couleurs : `block` en `risk-critical`, `warn` en avertissement (règle
   produit 3).

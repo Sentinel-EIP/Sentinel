@@ -5,12 +5,12 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 from sqlmodel import col, select
 
 from app.api.deps import CurrentUser, SessionDep, user_id_of
-from app.core.errors import ApiError
+from app.core.errors import out_of_bounds
 from app.feed.latest import PricesDep
 from app.models import RiskCheck
 from app.risk.check import DayState, Decision, Side, StopIssue, blocked_until, daily_limit_reached
@@ -145,10 +145,7 @@ def change_rule(
     bounds = BOUNDS[kind]
     if not bounds.accepts(body.value):
         message = f"Entre {bounds.minimum:g} et {bounds.maximum:g}, par pas de {bounds.step:g}"
-        detail = {"loc": ["body", "value"], "message": message, "type": "out_of_bounds"}
-        raise ApiError(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, "validation_error", "Requete invalide", [detail]
-        )
+        raise out_of_bounds("value", message)
     now, uid = datetime.now(UTC), user_id_of(user)
     portfolio.lock_user(session, uid)
     # Avant d'enregistrer : une erreur ici ne laisse pas un changement a moitie annonce.

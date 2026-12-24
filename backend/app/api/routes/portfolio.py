@@ -2,9 +2,9 @@
 
 from collections.abc import Mapping
 from datetime import UTC, date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Path, Query, status
 from pydantic import BaseModel, Field
 
 from app.api.deps import CurrentUser, SessionDep, user_id_of
@@ -18,6 +18,9 @@ from app.risk.limits import trading_day
 from app.services import gilet, portfolio
 
 router = APIRouter(prefix="/portfolio", tags=["portfolio"])
+
+# INTEGER en base : au-dela, PostgreSQL refuse la requete (500 au lieu de 422).
+PositionId = Annotated[int, Path(ge=-(2**31), le=2**31 - 1)]
 
 
 class AccountIn(BaseModel):
@@ -169,7 +172,7 @@ def open_position(
 
 @router.post("/positions/{position_id}/close", response_model=PositionOut)
 def close_position(
-    position_id: int, user: CurrentUser, session: SessionDep, prices: PricesDep
+    position_id: PositionId, user: CurrentUser, session: SessionDep, prices: PricesDep
 ) -> PositionOut:
     """Ferme au prix du moment. Marche toujours, meme pendant un blocage."""
     position = gilet.close_position(

@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from typing import Annotated
 
 from fastapi import Depends, status
+from pydantic import ValidationError
 from redis import Redis
 from redis.exceptions import RedisError
 
@@ -58,8 +59,18 @@ class LatestPrices:
         except RedisError as exc:
             log.warning("prices.redis_unavailable", error=type(exc).__name__)
             return {}, False
-        found = (Price.model_validate_json(r) for r in raw if r is not None)
-        return {p.symbol: p for p in found}, live is not None
+        found = (_parse(s, r) for s, r in zip(wanted, raw, strict=True) if r is not None)
+        return {p.symbol: p for p in found if p is not None}, live is not None
+
+
+def _parse(symbol: str, raw: bytes | str) -> Price | None:
+    """Un prix illisible (ecrit par une autre version du feed) vaut un prix absent :
+    l'API repond price_unavailable, et le journal technique le dit."""
+    try:
+        return Price.model_validate_json(raw)
+    except ValidationError:
+        log.warning("prices.unreadable", symbol=symbol)
+        return None
 
 
 def get_latest_prices() -> Iterator[LatestPrices]:

@@ -12,9 +12,8 @@
 """
 
 from collections.abc import Iterable, Sequence
-from datetime import datetime
 
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter
 from redis.asyncio import Redis
 
 PRICES_CHANNEL = "prices"
@@ -29,7 +28,7 @@ class Price(BaseModel):
 
     symbol: str
     price: float = Field(gt=0)
-    ts: datetime  # heure du prix chez le fournisseur, UTC
+    ts: AwareDatetime  # heure du prix chez le fournisseur, UTC
     source: str  # nom du fournisseur, comme Asset.source
     # Prix d'il y a 24 h (fenetre glissante), si le fournisseur le donne : le
     # front en tire la variation sur 24 h.
