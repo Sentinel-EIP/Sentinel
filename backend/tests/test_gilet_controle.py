@@ -124,6 +124,10 @@ def test_un_jour_en_gain_n_est_pas_une_perte() -> None:
     assert day_loss_pct(day, CAPITAL) == 0
 
 
+def test_un_jour_sans_trade_affiche_zero_pas_moins_zero() -> None:
+    assert str(day_loss_pct(CALM_DAY, CAPITAL)) == "0.0"
+
+
 # --- Le verdict ---------------------------------------------------------------
 
 
