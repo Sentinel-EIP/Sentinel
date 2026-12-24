@@ -91,7 +91,7 @@ def day_loss_pct(day: DayState, capital: float) -> float:
     Un gain latent ne compte pas : il peut disparaitre, et effacerait une perte deja
     prise juste assez longtemps pour ouvrir une position de plus."""
     loss = -(day.realized_pnl + min(day.unrealized_pnl, 0.0))
-    return max(loss, 0.0) / capital * 100
+    return max(0.0, loss) / capital * 100  # 0.0 en premier : jamais « -0.0 »
 
 
 def daily_limit_reached(kind: LimitKind, rule: Rule, day: DayState, capital: float) -> bool:
