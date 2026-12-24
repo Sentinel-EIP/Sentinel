@@ -65,6 +65,10 @@ venir de l'application (`APP_URL` ou `API_CORS_ORIGINS`).
 | `POST /analysis/volatility`   | cone de volatilite (service ML), enregistre       |
 | `GET /analysis/results`       | historique des resultats IA de l'utilisateur      |
 | `GET /risk/summary`, `/alerts` | volatilite, drawdowns, alertes de seuil          |
+| `GET /risk/rules`, `PUT /risk/rules/{kind}` | limites du gilet pare-balles, etat du jour, changements en attente |
+| `POST /risk/check`, `GET /risk/checks` | controle d'une position avant de la prendre, journal des controles |
+| `GET` et `PUT /portfolio/account` | compte simule : capital declare, gains, journee  |
+| `GET` et `POST /portfolio/positions`, `POST /portfolio/positions/{id}/close` | positions simulees : lister, ouvrir, fermer |
 | `WS /ws/prices`               | prix en direct des actifs suivis (protocole : `backend/app/api/routes/live.py`) |
 
 Services : `api`, `worker` (collecte, jobs), `scheduler` (planification),

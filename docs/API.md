@@ -7,8 +7,7 @@ appeler, ce qu'il reçoit, et comment réagir aux erreurs. Issue : #182.
   Les exemples utilisent déjà les paires USDC (partie 7) : tant que leur
   migration n'est pas faite, le serveur suit encore `BTCEUR`, `ETHEUR` et
   `SOLEUR`.
-- **Partie 5 : décidée le 20/12, à coder.** Le gilet pare-balles en paper
-  trading (#174, #211).
+- **Partie 5 : en place.** Le gilet pare-balles en paper trading (#174, #211).
 - **Partie 6 : ce que le front d'Aurel appelle aujourd'hui**
   (`feat/sprint-frontend-aurel`) et la réponse à chaque appel.
 - **Partie 7 : des paires en USDC pour la bêta**, et pourquoi.
@@ -72,7 +71,9 @@ français, mais ne sert pas à la logique.
 | 409 | `conflict` | e-mail déjà utilisé, historique trop court pour une analyse |
 | 422 | `validation_error` | paramètres invalides, avec `details` : `[{ "loc": [...], "message": "...", "type": "..." }]` |
 | 429 | — | trop de tentatives sur `/auth/*` ou sur le changement de mot de passe (10 par minute et par adresse IP, avec une marge de 10 d’un coup), réponse du proxy |
+| 409 | `risk_blocked`, `risk_warning` | refus du gilet, avec le contrôle complet dans `details` (partie 5.4) |
 | 503 | `service_unavailable` | service d'analyse injoignable |
+| 503 | `price_unavailable` | pas de prix du moment (partie 5.3) |
 | 500 | `internal_error` | erreur imprévue, sans détail interne |
 
 ## 3. Routes en place
@@ -133,7 +134,7 @@ Messages du serveur :
 
 ## 5. Le gilet pare-balles de la bêta, en paper trading (#174, #211)
 
-**Décidé le 20/12** (à coder dans #174 et #211). La bêta commence en simulation (décision du
+**Décidé le 20/12**, codé dans #174 et #211. La bêta commence en simulation (décision du
 29/11 : simulation pour tous, réel par MT5 quand le pont sera prêt, #179). Le
 trader déclare son capital, ouvre des positions simulées au prix du marché, et
 le gilet contrôle chaque position **avant** qu'elle soit prise.
@@ -160,9 +161,16 @@ maquette que les testeurs ont vue. Les écarts voulus sont signalés.
 }
 ```
 
+- **Tant que le capital n'est pas déclaré** : `GET /portfolio/account` répond 404,
+  contrôler ou ouvrir une position répond 409 (`conflict`). `GET /risk/rules`
+  répond quand même, avec les valeurs par défaut.
 - `equity` = capital + gains réalisés + gains latents (affichage seulement).
 - `at_stake` : le « montant en jeu » de la maquette (#58) : la perte si tous
-  les stops des positions ouvertes étaient touchés, au prix du moment.
+  les stops des positions ouvertes étaient touchés, au prix du moment. Sans
+  stop, ou une fois le stop dépassé, toute la position compte.
+- Les gains latents affichés utilisent le **dernier prix connu**, même si le flux
+  est coupé (`status` de `/ws/prices` le dit). Aucun prix connu pour une position
+  ouverte : 503 `price_unavailable`, jamais un gain compté pour zéro.
 - **Les limites se calculent sur le `capital` déclaré**, fixe, comme dans la
   maquette : un gain latent ne doit pas faire monter le risque permis.
 - **La journée** va de minuit à minuit, heure de Paris (**décidé le 20/12**).
@@ -280,7 +288,9 @@ le verdict **avant** le clic. Rien n'est ouvert.
   sans stop valable, ou avec un objectif du mauvais côté de l'entrée.
 - `entry_price` : dernier prix du flux en direct. Flux coupé ou prix de plus
   de 60 s : 503, `code` = `price_unavailable` (on ne contrôle pas sur un prix
-  périmé).
+  périmé). Vaut aussi pour les actifs des positions déjà ouvertes : leur perte
+  latente compte dans la perte du jour. Actif non suivi : 404.
+- `quantity` est en **unités de l'actif** (`0.05` = 0,05 BTC), jamais en lots.
 - Couleurs : `block` en `risk-critical`, `warn` en avertissement (règle
   produit 3).
 
@@ -303,8 +313,9 @@ le verdict **avant** le clic. Rien n'est ouvert.
   (maquette : « Prendre quand même »).
 - sinon : **201**, la position ouverte au prix du moment.
 
-**Une sortie n'est jamais bloquée** : fermer une position marche toujours,
-même pendant un blocage (maquette #43).
+**Une sortie n'est jamais bloquée par le gilet** : fermer une position marche
+même pendant un blocage (maquette #43). Il faut seulement un prix du moment
+(sinon 503 `price_unavailable`). Position déjà fermée : 409.
 
 ```json
 {
@@ -312,9 +323,14 @@ même pendant un blocage (maquette #43).
   "entry_price": 91234.5, "stop_price": 88000.0, "target_price": 98000.0,
   "opened_at": "2026-12-19T18:00:01Z", "status": "open", "mode": "simulation",
   "current_price": 91500.0, "pnl": 13.3, "pnl_pct": 0.3,
-  "closed_at": null, "exit_price": null
+  "closed_at": null, "exit_price": null, "close_reason": null
 }
 ```
+
+- `pnl` : latent si la position est ouverte (`null` sans prix connu), réalisé si
+  elle est fermée ; `pnl_pct` est en % de la valeur de la position à l'entrée.
+- `close_reason` : `manual` dans cette version. `stop_loss`, `take_profit` et
+  `stop_out` sont prêts en base (contrat v0.2 de Sentinel-Lab).
 
 - `mode` : `simulation` pour toute la bêta ; `real` viendra avec le pont MT5
   (#179), et le même format servira au contrat v0.2 de Sentinel-Lab

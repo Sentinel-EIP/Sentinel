@@ -3,13 +3,16 @@
 Alice a un compte, une regle, une position et un journal ; Bob se connecte ensuite."""
 
 from threading import Barrier, Thread
+from time import sleep
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlmodel import Session, select
 
-from app.models import PaperAccount, Position, RiskRule
+from app.models import PaperAccount, Position, RiskCheck, RiskRule
+from app.services import gilet
 from tests.conftest import TEST_DATABASE_URL, register
 from tests.gilet_outils import SAFE, declare, error_code, seed
 
@@ -66,9 +69,18 @@ def test_les_trades_d_alice_ne_comptent_pas_pour_bob(bob: TestClient, engine: En
 
 @pytest.mark.skipif(not TEST_DATABASE_URL, reason="verrou de ligne : PostgreSQL seulement")
 def test_deux_ouvertures_simultanees_ne_depassent_pas_la_limite(
-    trader: TestClient, engine: Engine
+    trader: TestClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """7 trades sur 8 et cinq clics au meme instant : une seule position s'ouvre."""
+    journal = gilet._journal
+
+    def slow_journal(*args: Any) -> RiskCheck:
+        # Entre le controle et l'enregistrement : sans verrou, les cinq demandes ont
+        # toutes le temps de voir « 7 sur 8 ».
+        sleep(0.2)
+        return journal(*args)
+
+    monkeypatch.setattr(gilet, "_journal", slow_journal)
     for _ in range(7):
         seed(engine, exit_price=1_000)
     start = Barrier(5)
