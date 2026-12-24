@@ -103,6 +103,14 @@ def test_les_alertes_portent_sur_sept_jours(trader: TestClient, engine: Engine) 
     assert [a["position_ids"] for a in alerts(trader)] == [[recent]]
 
 
+def test_une_perte_juste_avant_la_periode_compte(trader: TestClient, engine: Engine) -> None:
+    habit(engine, days=20)
+    lost_at = ago(days=7, minutes=1)
+    seed(engine, exit_price=900, opened_at=lost_at, closed_at=lost_at)
+    seed(engine, quantity=2, opened_at=lost_at + timedelta(minutes=5))
+    assert [a["kind"] for a in alerts(trader)] == ["revenge_trading"]
+
+
 def test_surtrading_du_jour_seulement_et_la_plus_recente_d_abord(
     trader: TestClient, engine: Engine
 ) -> None:
@@ -128,6 +136,16 @@ def test_bob_ne_voit_pas_les_alertes_d_alice(trader: TestClient, engine: Engine)
     # Ni son historique, ni ses pertes ne servent a juger Bob.
     seed(engine, "bob@example.com", quantity=50, opened_at=ago(days=1) + timedelta(minutes=5))
     assert alerts(trader) == []
+
+
+def test_la_perte_d_alice_ne_fait_pas_une_revanche_de_bob(
+    trader: TestClient, engine: Engine
+) -> None:
+    seed(engine, exit_price=900, opened_at=ago(days=1), closed_at=ago(days=1))
+    register(trader, engine, "bob@example.com")
+    habit(engine, "bob@example.com")
+    seed(engine, "bob@example.com", quantity=2, opened_at=ago(days=1) + timedelta(minutes=4))
+    assert [a["kind"] for a in alerts(trader)] == ["oversized_position"]
 
 
 def test_les_seuils_se_reglent_par_l_environnement(
