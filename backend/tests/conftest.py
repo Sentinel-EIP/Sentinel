@@ -13,6 +13,7 @@ from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
+import fakeredis
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -33,6 +34,7 @@ os.environ.update(
 )
 
 import app.models  # noqa: F401 - enregistre les tables
+from tests.gilet_outils import BTC, ETH, Feed, declare
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
 
@@ -137,3 +139,32 @@ def admin_headers(client: TestClient, engine: Engine) -> dict[str, str]:
     """Connecte admin@example.com, administrateur."""
     register(client, engine, "admin@example.com", is_admin=True)
     return {}
+
+
+@pytest.fixture
+def feed(client: TestClient, engine: Engine) -> Generator[Feed, None, None]:
+    """Flux de prix factice, en marche : BTCUSDC a 1 000 et ETHUSDC a 100, suivis en base."""
+    from app.feed.latest import LatestPrices, get_latest_prices
+    from app.models import Asset
+
+    with Session(engine) as s:
+        for symbol in (BTC, ETH):
+            s.add(Asset(symbol=symbol, base=symbol[:3], quote="USDC", name=symbol))
+        s.commit()
+    redis = fakeredis.FakeRedis()
+    client.app.dependency_overrides[get_latest_prices] = (  # type: ignore[attr-defined]
+        lambda: LatestPrices(redis)
+    )
+    fake = Feed(redis)
+    fake.price(BTC, 1_000)
+    fake.price(ETH, 100)
+    yield fake
+    redis.close()
+
+
+@pytest.fixture
+def trader(client: TestClient, engine: Engine, feed: Feed) -> TestClient:
+    """Alice connectee, avec un capital declare de 10 000 : 1 % = 100."""
+    register(client, engine, "alice@example.com")
+    declare(client)
+    return client

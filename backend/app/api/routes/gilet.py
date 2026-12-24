@@ -1,0 +1,180 @@
+"""Gilet pare-balles : les limites du trader, le controle d'une position et son journal
+(docs/API.md, 5.2, 5.3 et 5.5)."""
+
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Query, status
+from pydantic import BaseModel, Field
+from sqlmodel import col, select
+
+from app.api.deps import CurrentUser, SessionDep, user_id_of
+from app.core.errors import ApiError
+from app.feed.latest import PricesDep
+from app.models import RiskCheck
+from app.risk.check import DayState, Decision, Side, StopIssue, blocked_until, daily_limit_reached
+from app.risk.limits import BOUNDS, DAILY_KINDS, LimitKind, Mode, Rule, RuleState
+from app.services import gilet, portfolio, risk_rules
+from app.services.market import Symbol
+
+router = APIRouter(prefix="/risk", tags=["gilet"])
+
+# Bornes techniques : 8 decimales et 12 chiffres avant la virgule en base.
+Price = Annotated[float, Field(ge=1e-8, le=1e9, allow_inf_nan=False)]
+Quantity = Annotated[float, Field(ge=1e-8, le=1e6, allow_inf_nan=False)]
+
+
+class PendingOut(BaseModel):
+    value: float
+    mode: Mode
+    effective_at: datetime
+
+
+class RuleOut(BaseModel):
+    kind: LimitKind
+    value: float
+    mode: Mode
+    reached: bool  # limite du jour atteinte, quel que soit son mode
+    blocking: bool  # atteinte, en mode bloquer : aucune position ne s'ouvre
+    blocked_until: datetime | None
+    pending: PendingOut | None
+
+
+class RuleIn(BaseModel):
+    value: float = Field(allow_inf_nan=False)
+    mode: Mode
+
+
+class OrderIn(BaseModel):
+    symbol: Symbol
+    side: Side
+    quantity: Quantity = Field(description="En unites de l'actif : 0.05 = 0,05 BTC, pas des lots")
+    stop_price: Price | None = None
+    target_price: Price | None = None
+
+    def to_request(self) -> gilet.Request:
+        return gilet.Request(
+            self.symbol, self.side, self.quantity, self.stop_price, self.target_price
+        )
+
+
+class ViolationOut(BaseModel):
+    kind: LimitKind
+    mode: Mode
+    limit: float
+    value: float
+    unblocks_at: datetime | None
+    message: str
+
+
+class CheckOut(BaseModel):
+    decision: Decision
+    entry_price: float
+    price_ts: datetime
+    amount_at_risk: float
+    risk_pct: float
+    reward_risk_ratio: float | None
+    stop_issue: StopIssue | None
+    violations: list[ViolationOut]
+
+
+class JournalOut(BaseModel):
+    id: int
+    created_at: datetime
+    position_id: int | None  # None : la position n'a pas ete ouverte
+    symbol: str
+    side: Side
+    quantity: float
+    entry_price: float
+    stop_price: float | None
+    target_price: float | None
+    decision: Decision
+    amount_at_risk: float
+    risk_pct: float
+    violations: list[ViolationOut]
+    acknowledged_warnings: bool
+
+
+def _rule_out(
+    kind: LimitKind, state: RuleState, day: DayState, capital: float, now: datetime
+) -> RuleOut:
+    rule, pending = state.current, state.pending
+    daily = kind in DAILY_KINDS
+    until = blocked_until(kind, rule, day, capital, now) if daily else None
+    return RuleOut(
+        kind=kind,
+        value=rule.value,
+        mode=rule.mode,
+        reached=daily and daily_limit_reached(kind, rule, day, capital),
+        blocking=until is not None,
+        blocked_until=until,
+        pending=PendingOut(**pending.rule.__dict__, effective_at=pending.effective_at)
+        if pending
+        else None,
+    )
+
+
+def _today(
+    session: SessionDep, user_id: int, prices: PricesDep, now: datetime
+) -> tuple[DayState, float]:
+    """La journee et le capital. Sans capital declare, aucune position n'existe."""
+    account = portfolio.get_account(session, user_id)
+    if account is None:
+        return DayState(trades=0, realized_pnl=0, unrealized_pnl=0), 1.0
+    positions = portfolio.open_positions(session, user_id)
+    latent = portfolio.unrealized_pnl(positions, prices.known(p.symbol for p in positions))
+    return portfolio.day_state(session, user_id, latent, now), account.capital
+
+
+@router.get("/rules", response_model=list[RuleOut])
+def rules(user: CurrentUser, session: SessionDep, prices: PricesDep) -> list[RuleOut]:
+    """Les trois limites en vigueur, leur etat du jour et les changements en attente."""
+    now, uid = datetime.now(UTC), user_id_of(user)
+    day, capital = _today(session, uid, prices, now)
+    states = risk_rules.rule_states(session, uid, now)
+    return [_rule_out(kind, state, day, capital, now) for kind, state in states.items()]
+
+
+@router.put("/rules/{kind}", response_model=RuleOut)
+def change_rule(
+    kind: LimitKind, body: RuleIn, user: CurrentUser, session: SessionDep, prices: PricesDep
+) -> RuleOut:
+    """Regle une limite. Durcir s'applique tout de suite, assouplir au minuit suivant
+    (heure de Paris) : `pending` dit alors quand."""
+    bounds = BOUNDS[kind]
+    if not bounds.accepts(body.value):
+        message = f"Entre {bounds.minimum:g} et {bounds.maximum:g}, par pas de {bounds.step:g}"
+        detail = {"loc": ["body", "value"], "message": message, "type": "out_of_bounds"}
+        raise ApiError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "validation_error", "Requete invalide", [detail]
+        )
+    now, uid = datetime.now(UTC), user_id_of(user)
+    portfolio.lock_user(session, uid)
+    # Avant d'enregistrer : une erreur ici ne laisse pas un changement a moitie annonce.
+    day, capital = _today(session, uid, prices, now)
+    state = risk_rules.change_rule(session, uid, kind, Rule(body.value, body.mode), now)
+    session.commit()
+    return _rule_out(kind, state, day, capital, now)
+
+
+@router.post("/check", response_model=CheckOut)
+def check(body: OrderIn, user: CurrentUser, session: SessionDep, prices: PricesDep) -> Any:
+    """Le verdict du gilet pendant que le trader prepare sa position. N'ouvre rien et
+    n'ecrit rien au journal."""
+    now = datetime.now(UTC)
+    return gilet.control(session, user_id_of(user), body.to_request(), prices, now).as_json()
+
+
+@router.get("/checks", response_model=list[JournalOut])
+def journal(
+    user: CurrentUser, session: SessionDep, limit: int = Query(50, ge=1, le=500)
+) -> Sequence[RiskCheck]:
+    """Chaque controle fait a l'ouverture d'une position, refusee ou non, le plus recent d'abord."""
+    query = (
+        select(RiskCheck)
+        .where(RiskCheck.user_id == user_id_of(user))
+        .order_by(col(RiskCheck.created_at).desc(), col(RiskCheck.id).desc())
+        .limit(limit)
+    )
+    return session.exec(query).all()

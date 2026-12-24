@@ -76,6 +76,11 @@ def trading_day(now: datetime) -> date:
     return now.astimezone(PARIS).date()
 
 
+def day_start(now: datetime) -> datetime:
+    """Le debut du jour du gilet : minuit a Paris, au plus tard now."""
+    return datetime.combine(trading_day(now), time(0), tzinfo=PARIS)
+
+
 def next_midnight(now: datetime) -> datetime:
     """Le prochain minuit a Paris, strictement apres now (jamais l'instant present).
 
