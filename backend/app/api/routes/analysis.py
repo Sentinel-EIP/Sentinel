@@ -132,7 +132,7 @@ def results(
     user: CurrentUser,
     session: SessionDep,
     symbol: Symbol | None = None,
-    kind: str | None = Query(None, max_length=32),
+    kind: str | None = Query(None, max_length=32, pattern="^[a-z_]*$"),
     limit: int = Query(20, ge=1, le=200),
 ) -> list[AiResult]:
     """Derniers resultats de l'utilisateur connecte, du plus recent au plus ancien."""

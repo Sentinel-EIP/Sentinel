@@ -20,7 +20,12 @@ from app.services import accounts, audit, email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-Email = Field(max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", examples=["alice@example.com"])
+# \x00 : PostgreSQL refuse l'octet nul dans un texte.
+Email = Field(
+    max_length=254,
+    pattern=r"^[^@\s\x00]+@[^@\s\x00]+\.[^@\s\x00]+$",
+    examples=["alice@example.com"],
+)
 # Regle du mot de passe : a l'inscription et a chaque changement seulement.
 Password = Field(min_length=12, max_length=128)
 Token = Field(min_length=20, max_length=128)

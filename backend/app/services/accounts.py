@@ -32,6 +32,8 @@ def normalize_email(email: str) -> str:
 
 
 def find_user(session: Session, email: str) -> User | None:
+    if "\x00" in email:  # refuse par PostgreSQL : ce n'est l'email de personne
+        return None
     return session.exec(select(User).where(User.email == normalize_email(email))).first()
 
 
