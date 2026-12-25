@@ -15,6 +15,7 @@ from app.feed.bus import Price
 from app.feed.latest import LatestPrices
 from app.models import Position, RiskCheck
 from app.risk.check import CheckResult, Decision, Order, Side, check_order
+from app.risk.limits import LimitKind
 from app.services import portfolio
 from app.services.market import active_symbols
 from app.services.risk_rules import rule_states
@@ -39,6 +40,7 @@ class Request:
 class Verdict:
     price: Price
     result: CheckResult
+    newly_blocked: bool  # le blocage du jour vient d'etre note, a valider (commit)
 
     def as_json(self) -> dict[str, Any]:
         """Le controle, au format du contrat : reponse de /risk/check et `details` d'un refus."""
@@ -58,7 +60,8 @@ class Verdict:
 def control(
     session: Session, user_id: int, request: Request, prices: LatestPrices, now: datetime
 ) -> Verdict:
-    """Le verdict du gilet au prix du moment. N'ouvre rien."""
+    """Le verdict du gilet au prix du moment. N'ouvre rien, mais note un blocage par la
+    perte du jour (`newly_blocked`) : a l'appelant de valider."""
     account = portfolio.get_account(session, user_id)
     if account is None:
         raise HTTPException(
@@ -76,12 +79,16 @@ def control(
         request.side, request.quantity, price.price, request.stop_price, request.target_price
     )
     latent = portfolio.unrealized_pnl(positions, now_prices)
-    day = portfolio.day_state(session, user_id, latent, now)
+    day = portfolio.day_state(session, account, latent, now)
+    capital = portfolio.capital_at(account, now)
     rules = {kind: s.current for kind, s in rule_states(session, user_id, now).items()}
-    result = check_order(order, rules, day, account.capital, now)
+    result = check_order(order, rules, day, capital, now)
     if result.amount_at_risk >= MAX_AMOUNT:
         raise out_of_bounds("quantity", "Montant en jeu trop grand, reduisez la quantite")
-    return Verdict(price, result)
+    newly_blocked = portfolio.remember_loss_block(
+        session, user_id, rules[LimitKind.DAILY_LOSS], day, capital, now
+    )
+    return Verdict(price, result, newly_blocked)
 
 
 def _journal(

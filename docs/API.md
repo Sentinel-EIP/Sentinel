@@ -157,6 +157,7 @@ maquette que les testeurs ont vue. Les écarts voulus sont signalés.
   "capital": 10000.0, "currency": "USDC", "equity": 10120.5,
   "realized_pnl": 150.0, "unrealized_pnl": -29.5,
   "today": { "date": "2026-12-19", "trades": 3, "loss_pct": 0.8, "open_positions": 1 },
+  "pending": null,
   "at_stake": 161.7
 }
 ```
@@ -164,6 +165,12 @@ maquette que les testeurs ont vue. Les écarts voulus sont signalés.
 - **Tant que le capital n'est pas déclaré** : `GET /portfolio/account` répond 404,
   contrôler ou ouvrir une position répond 409 (`conflict`). `GET /risk/rules`
   répond quand même, avec les valeurs par défaut.
+- **Monter son capital assouplit les limites en %** : avec 10 fois plus de
+  capital, une perte de 3 % devient 0,3 %. Une hausse est donc immédiate tant
+  qu'aucune position n'a été ouverte ou fermée dans la journée ; sinon elle
+  attend le minuit suivant, et `pending` dit laquelle et quand
+  (`{ "capital": 100000, "effective_at": "2026-12-19T23:00:00Z" }`). Une baisse
+  est toujours immédiate. Une nouvelle demande remplace celle en attente.
 - `equity` = capital + gains réalisés + gains latents (affichage seulement).
 - `at_stake` : le « montant en jeu » de la maquette (#58) : la perte si tous
   les stops des positions ouvertes étaient touchés, au prix du moment. Sans
@@ -195,6 +202,12 @@ Chaque limite a une **valeur** et un **mode** choisi par le trader :
 | `max_risk_per_trade_pct` | % du capital (1) | `warn` | le risque de **cette** position dépasse la limite |
 | `max_daily_trades` | nombre (8) | `block` | les trades du jour ont **atteint** la limite (8 sur 8 : le 9e est refusé) |
 | `max_daily_loss_pct` | % du capital (3) | `block` | la perte du jour a **atteint** la limite |
+
+**Un blocage par la perte du jour tient jusqu'à minuit**, même si la perte repasse
+ensuite sous la limite (le prix remonte, un trade gagnant est fermé) : la limite
+sert à s'arrêter une fois touchée. Il est retenu dès que l'API l'a constaté
+(`GET /risk/rules`, `POST /risk/check` ou une ouverture). En mode `warn`, rien n'est
+retenu : l'avertissement suit la perte du moment.
 
 Les trois limites existent toujours, avec les valeurs par défaut de la
 maquette entre parenthèses ; le trader les règle, dans les bornes de la

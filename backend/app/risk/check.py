@@ -82,6 +82,9 @@ class DayState:
     trades: int
     realized_pnl: float
     unrealized_pnl: float
+    # La limite de perte a deja bloque le trader aujourd'hui : elle reste atteinte
+    # jusqu'a minuit, meme si le prix remonte.
+    loss_already_blocked: bool = False
 
 
 def day_loss_pct(day: DayState, capital: float) -> float:
@@ -99,7 +102,7 @@ def daily_limit_reached(kind: LimitKind, rule: Rule, day: DayState, capital: flo
     if kind is LimitKind.DAILY_TRADES:
         return day.trades >= rule.value
     if kind is LimitKind.DAILY_LOSS:
-        return day_loss_pct(day, capital) >= rule.value - EPSILON
+        return day.loss_already_blocked or day_loss_pct(day, capital) >= rule.value - EPSILON
     raise ValueError(f"{kind} n'est pas une limite du jour")
 
 
@@ -193,9 +196,19 @@ _MESSAGES = {
     "votre limite est {limit} %.",
 }
 
+# La perte est repassee sous la limite apres l'avoir touchee : le dire, sinon le
+# message semble faux.
+_LOSS_ALREADY_BLOCKED = (
+    "Votre perte du jour a touche votre limite de {limit} %. Elle est maintenant de "
+    "{value} %, mais le blocage tient jusqu'a minuit."
+)
+
 
 def _violation(
     kind: LimitKind, rule: Rule, value: float, unblocks_at: datetime | None = None
 ) -> Violation:
-    message = _MESSAGES[kind].format(value=_fr(value), limit=_fr(rule.value))
+    template = _MESSAGES[kind]
+    if kind is LimitKind.DAILY_LOSS and value < rule.value - EPSILON:
+        template = _LOSS_ALREADY_BLOCKED
+    message = template.format(value=_fr(value), limit=_fr(rule.value))
     return Violation(kind, rule.mode, rule.value, value, message, unblocks_at)

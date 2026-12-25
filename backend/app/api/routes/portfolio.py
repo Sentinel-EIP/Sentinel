@@ -34,6 +34,11 @@ class TodayOut(BaseModel):
     open_positions: int
 
 
+class PendingCapitalOut(BaseModel):
+    capital: float
+    effective_at: datetime
+
+
 class AccountOut(BaseModel):
     capital: float
     currency: str
@@ -41,6 +46,7 @@ class AccountOut(BaseModel):
     realized_pnl: float
     unrealized_pnl: float
     today: TodayOut
+    pending: PendingCapitalOut | None  # hausse de capital qui attend minuit
     at_stake: float  # perte si tous les stops etaient touches, au prix du moment
 
 
@@ -67,8 +73,15 @@ class PositionOut(BaseModel):
     close_reason: Literal["stop_loss", "take_profit", "manual", "stop_out"] | None
 
 
+def _pending(account: PaperAccount, now: datetime) -> PendingCapitalOut | None:
+    requested, due = account.pending_capital, account.pending_effective_at
+    if requested is None or due is None or now >= as_utc(due):
+        return None
+    return PendingCapitalOut(capital=requested, effective_at=as_utc(due))
+
+
 def _account_out(state: portfolio.AccountState, now: datetime) -> AccountOut:
-    capital = state.account.capital
+    capital = state.capital
     return AccountOut(
         capital=capital,
         currency=state.account.currency,
@@ -81,6 +94,7 @@ def _account_out(state: portfolio.AccountState, now: datetime) -> AccountOut:
             loss_pct=day_loss_pct(state.day, capital),
             open_positions=state.open_count,
         ),
+        pending=_pending(state.account, now),
         at_stake=state.at_stake,
     )
 
@@ -121,19 +135,19 @@ def declare_capital(
     body: AccountIn, user: CurrentUser, session: SessionDep, prices: PricesDep
 ) -> AccountOut:
     """Declare ou change le capital, base de calcul des limites. Refuse (409) tant
-    qu'une position est ouverte."""
+    qu'une position est ouverte. Une hausse apres un trade du jour attend minuit :
+    `pending` dit alors quand."""
     uid = user_id_of(user)
     portfolio.lock_user(session, uid)
     if portfolio.open_positions(session, uid):
         raise HTTPException(
             status.HTTP_409_CONFLICT, "Fermez vos positions avant de changer de capital"
         )
-    found = portfolio.get_account(session, uid) or PaperAccount(user_id=uid, capital=body.capital)
-    found.capital = body.capital
-    session.add(found)
+    now = datetime.now(UTC)
+    found = portfolio.change_capital(session, uid, body.capital, now)
     session.commit()
     session.refresh(found)
-    return _read_account(session, found, prices, datetime.now(UTC))
+    return _read_account(session, found, prices, now)
 
 
 @router.get("/positions", response_model=list[PositionOut])

@@ -124,7 +124,8 @@ def _today(
         return DayState(trades=0, realized_pnl=0, unrealized_pnl=0), 1.0
     positions = portfolio.open_positions(session, user_id)
     latent = portfolio.unrealized_pnl(positions, prices.known(p.symbol for p in positions))
-    return portfolio.day_state(session, user_id, latent, now), account.capital
+    day = portfolio.day_state(session, account, latent, now)
+    return day, portfolio.capital_at(account, now)
 
 
 @router.get("/rules", response_model=list[RuleOut])
@@ -133,6 +134,9 @@ def rules(user: CurrentUser, session: SessionDep, prices: PricesDep) -> list[Rul
     now, uid = datetime.now(UTC), user_id_of(user)
     day, capital = _today(session, uid, prices, now)
     states = risk_rules.rule_states(session, uid, now)
+    loss_rule = states[LimitKind.DAILY_LOSS].current
+    if portfolio.remember_loss_block(session, uid, loss_rule, day, capital, now):
+        session.commit()
     return [_rule_out(kind, state, day, capital, now) for kind, state in states.items()]
 
 
@@ -151,6 +155,8 @@ def change_rule(
     # Avant d'enregistrer : une erreur ici ne laisse pas un changement a moitie annonce.
     day, capital = _today(session, uid, prices, now)
     state = risk_rules.change_rule(session, uid, kind, Rule(body.value, body.mode), now)
+    if kind is LimitKind.DAILY_LOSS:
+        portfolio.remember_loss_block(session, uid, state.current, day, capital, now)
     session.commit()
     return _rule_out(kind, state, day, capital, now)
 
@@ -160,7 +166,10 @@ def check(body: OrderIn, user: CurrentUser, session: SessionDep, prices: PricesD
     """Le verdict du gilet pendant que le trader prepare sa position. N'ouvre rien et
     n'ecrit rien au journal."""
     now = datetime.now(UTC)
-    return gilet.control(session, user_id_of(user), body.to_request(), prices, now).as_json()
+    verdict = gilet.control(session, user_id_of(user), body.to_request(), prices, now)
+    if verdict.newly_blocked:
+        session.commit()
+    return verdict.as_json()
 
 
 @router.get("/checks", response_model=list[JournalOut])
