@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any
 
 from fastapi import HTTPException, status
-from fastapi.encoders import jsonable_encoder
+from pydantic_core import to_jsonable_python
 from sqlmodel import Session
 
 from app.core.config import get_settings
@@ -138,7 +138,8 @@ def open_position(
             status.HTTP_409_CONFLICT,
             "risk_blocked" if blocked else "risk_warning",
             "Position bloquee par vos limites" if blocked else "Position au-dela de vos limites",
-            jsonable_encoder(verdict.as_json()),
+            # Memes dates que /risk/check (« Z », pas « +00:00 »).
+            to_jsonable_python(verdict.as_json()),
         )
     position = Position(
         user_id=user_id, **request.__dict__, entry_price=verdict.price.price, opened_at=now
