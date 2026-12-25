@@ -14,7 +14,7 @@ from app.core.errors import ApiError, out_of_bounds
 from app.feed.bus import Price
 from app.feed.latest import LatestPrices
 from app.models import Position, RiskCheck
-from app.risk.check import CheckResult, Decision, Order, Side, check_order
+from app.risk.check import CheckResult, Decision, Order, Side, check_order, daily_loss_share
 from app.risk.limits import LimitKind
 from app.services import loss_block, portfolio
 from app.services.market import active_symbols
@@ -42,6 +42,8 @@ class Verdict:
     price: Price
     result: CheckResult
     loss_to_note: bool  # la perte du jour bloque : a retenir jusqu'a minuit (loss_block)
+    risk_limit_pct: float  # la limite de risque par trade en vigueur
+    daily_loss_share: float  # part de la limite de perte du jour consommee, 1 = atteinte
 
     def as_json(self) -> dict[str, Any]:
         """Le controle, au format du contrat : reponse de /risk/check et `details` d'un refus."""
@@ -88,8 +90,14 @@ def control(
     result = check_order(order, rules, day, capital, now, exposed)
     if result.amount_at_risk >= MAX_AMOUNT:
         raise out_of_bounds("quantity", "Montant en jeu trop grand, reduisez la quantite")
-    to_note = loss_block.to_note(rules[LimitKind.DAILY_LOSS], day, capital, now)
-    return Verdict(price, result, to_note)
+    loss_rule = rules[LimitKind.DAILY_LOSS]
+    return Verdict(
+        price,
+        result,
+        loss_to_note=loss_block.to_note(loss_rule, day, capital, now),
+        risk_limit_pct=rules[LimitKind.RISK_PER_TRADE].value,
+        daily_loss_share=daily_loss_share(loss_rule, day, capital),
+    )
 
 
 def _journal(

@@ -15,7 +15,7 @@ from app.feed.latest import PricesDep
 from app.models import RiskCheck
 from app.risk.check import DayState, Decision, Side, StopIssue, blocked_until, daily_limit_reached
 from app.risk.limits import BOUNDS, DAILY_KINDS, LimitKind, Mode, Rule, RuleState
-from app.services import gilet, loss_block, portfolio, risk_rules
+from app.services import evaluation, gilet, loss_block, portfolio, risk_rules
 from app.services.market import Symbol
 from app.services.pricing import known_prices
 
@@ -78,6 +78,22 @@ class CheckOut(BaseModel):
     reward_risk_ratio: float | None
     stop_issue: StopIssue | None
     violations: list[ViolationOut]
+
+
+class PointOut(BaseModel):
+    code: str
+    message: str
+
+
+class EvaluatedCheckOut(CheckOut):
+    """Le controle, plus l'evaluation de la position (docs/API.md, 5.8)."""
+
+    risk_score: int | None  # 0 (faible) a 100 (fort) ; None sans donnees de marche
+    pros: list[PointOut]
+    cons: list[PointOut]
+    confidence: float | None
+    reliability: float | None
+    model_version: str
 
 
 class JournalOut(BaseModel):
@@ -165,15 +181,16 @@ def change_rule(
     return _rule_out(kind, state, day, capital, now)
 
 
-@router.post("/check", response_model=CheckOut)
+@router.post("/check", response_model=EvaluatedCheckOut)
 def check(body: OrderIn, user: CurrentUser, session: SessionDep, prices: PricesDep) -> Any:
-    """Le verdict du gilet pendant que le trader prepare sa position. N'ouvre rien et
-    n'ecrit rien au journal."""
-    now, uid = datetime.now(UTC), user_id_of(user)
-    verdict = gilet.control(session, uid, body.to_request(), prices, now)
+    """Le verdict du gilet et l'evaluation de la position, pendant que le trader la
+    prepare. N'ouvre rien et n'ecrit rien au journal."""
+    now, uid, request = datetime.now(UTC), user_id_of(user), body.to_request()
+    verdict = gilet.control(session, uid, request, prices, now)
     if verdict.loss_to_note and loss_block.note(session, uid, prices, now):
         session.commit()
-    return verdict.as_json()
+    evaluated = evaluation.evaluate_request(session, request, verdict, now)
+    return evaluated.__dict__ | verdict.as_json()
 
 
 @router.get("/checks", response_model=list[JournalOut])

@@ -106,6 +106,13 @@ def daily_limit_reached(kind: LimitKind, rule: Rule, day: DayState, capital: flo
     raise ValueError(f"{kind} n'est pas une limite du jour")
 
 
+def daily_loss_share(rule: Rule, day: DayState, capital: float) -> float:
+    """Part de la limite de perte du jour deja consommee : 1 des qu'elle est atteinte."""
+    if daily_limit_reached(LimitKind.DAILY_LOSS, rule, day, capital):
+        return 1.0
+    return day_loss_pct(day, capital) / rule.value
+
+
 def blocked_until(
     kind: LimitKind, rule: Rule, day: DayState, capital: float, now: datetime
 ) -> datetime | None:
@@ -241,7 +248,7 @@ _LOSS_ALREADY_BLOCKED = (
 _COMES_BACK = "Vos positions ouvertes suffisent a l'atteindre : demain aussi, si vous les gardez."
 
 
-def _apart(value: float, limit: float) -> str:
+def apart(value: float, limit: float) -> str:
     """La valeur, avec assez de decimales pour ne pas s'ecrire comme la limite quand elle
     en differe : jamais « risque 1 %, votre limite est 1 % »."""
     for decimals in range(2, 7):
@@ -257,5 +264,5 @@ def _violation(
     template = _MESSAGES[kind]
     if kind is LimitKind.DAILY_LOSS and value < rule.value - EPSILON:
         template = _LOSS_ALREADY_BLOCKED
-    message = template.format(value=_apart(value, rule.value), limit=french_number(rule.value))
+    message = template.format(value=apart(value, rule.value), limit=french_number(rule.value))
     return Violation(kind, rule.mode, rule.value, value, message, unblocks_at)
