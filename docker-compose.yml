@@ -186,6 +186,10 @@ services:
       # Meme valeur que le worker : /alerts refuse une unite non collectee.
       MARKET_TIMEFRAMES: ${MARKET_TIMEFRAMES:-1h,1d}
       ML_SERVICE_URL: http://ml:8100
+      # Seuils de l'analyse du comportement (GET /risk/behavior).
+      REVENGE_SIZE_RATIO: ${REVENGE_SIZE_RATIO:-2}
+      REVENGE_WINDOW_MINUTES: ${REVENGE_WINDOW_MINUTES:-15}
+      OVERSIZED_SIZE_RATIO: ${OVERSIZED_SIZE_RATIO:-2}
       SENTRY_DSN: ${SENTRY_DSN:-}
       # Processus gunicorn (gunicorn.conf.py), selon la taille du serveur.
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}

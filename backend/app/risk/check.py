@@ -205,7 +205,7 @@ def _decision(violations: tuple[Violation, ...]) -> Decision:
     return Decision.WARN if violations else Decision.OK
 
 
-def _fr(number: float) -> str:
+def french_number(number: float) -> str:
     # 1.6 -> "1,6" ; 1.0 -> "1" : l'ecriture francaise des messages. Pas de format « g » :
     # il ecrirait 912345000 en « 9,12345e+08 ».
     return f"{number:.2f}".rstrip("0").rstrip(".").replace(".", ",")
@@ -235,5 +235,5 @@ def _violation(
     template = _MESSAGES[kind]
     if kind is LimitKind.DAILY_LOSS and value < rule.value - EPSILON:
         template = _LOSS_ALREADY_BLOCKED
-    message = template.format(value=_fr(value), limit=_fr(rule.value))
+    message = template.format(value=french_number(value), limit=french_number(rule.value))
     return Violation(kind, rule.mode, rule.value, value, message, unblocks_at)

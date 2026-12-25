@@ -7,7 +7,7 @@ from functools import lru_cache
 from typing import Literal, Self
 from urllib.parse import quote, urlsplit
 
-from pydantic import SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Hotes qui ne designent que la machine elle-meme : jamais une adresse publique.
@@ -85,6 +85,13 @@ class Settings(BaseSettings):
     # Flux temps reel de Binance reserve aux donnees de marche (pendant de
     # data-api.binance.vision pour l'historique).
     BINANCE_STREAM_URL: str = "wss://data-stream.binance.vision"
+
+    # Analyse du comportement (app/risk/behavior.py) : seuils ajustables pendant la
+    # beta sans changer le code (#197). Une taille se compare a la taille habituelle
+    # du trader ; a 1 ou moins, une position ordinaire declencherait une alerte.
+    REVENGE_SIZE_RATIO: float = Field(default=2.0, gt=1, allow_inf_nan=False)
+    REVENGE_WINDOW_MINUTES: int = Field(default=15, ge=1, le=1440)
+    OVERSIZED_SIZE_RATIO: float = Field(default=2.0, gt=1, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def _check_production(self) -> Self:

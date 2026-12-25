@@ -386,13 +386,44 @@ trades, et la matière de l'analyse du comportement (#197).
   on ne confirme pas qu'elle existe.
 - Supprimer un compte supprime ses données personnelles.
 
-### 5.7 Plus tard (#197, Jules)
+### 5.7 L'analyse du comportement : `GET /risk/behavior` (#337)
 
-- **L'évaluation de position** (score de risque, points positifs et négatifs,
-  confiance) et **l'analyse du comportement** (surtrading, revenge trading,
-  positions trop grosses) : formats proposés dans #197, à valider par Jules.
-  Elles s'ajouteront à la réponse de `/risk/check` et à une route
-  `GET /risk/behavior`.
+Les comportements à risque des **7 derniers jours**, l'alerte la plus récente
+d'abord. Aucune alerte : `{ "alerts": [] }`. Format validé dans #197.
+
+```json
+{
+  "alerts": [
+    { "kind": "revenge_trading", "severity": "warning", "at": "2026-12-19T18:05:00Z",
+      "position_ids": [41, 42],
+      "evidence": { "size_ratio": 2.5, "minutes_after_loss": 4.0 },
+      "message": "Position de 2,5 fois votre taille habituelle, 4 minutes apres une perte." }
+  ]
+}
+```
+
+| `kind` | Quand | `evidence` | `position_ids` |
+|---|---|---|---|
+| `revenge_trading` | taille d'au moins 2 fois l'habitude, dans les 15 minutes après une perte | `size_ratio`, `minutes_after_loss` | la position perdante, puis la nouvelle |
+| `oversized_position` | la même taille, sans perte juste avant | `size_ratio` | la position |
+| `overtrading` | la limite `max_daily_trades` du trader est atteinte **aujourd'hui** | `trades`, `limit` | les trades du jour |
+
+- **Taille** d'une position : sa valeur à l'entrée, `quantité × prix`.
+- **Taille habituelle** : la médiane des 20 trades pris avant elle (tout ce qui
+  existe à partir de 5). Moins de 5 trades avant : pas d'alerte de taille.
+- Une perte est une position **fermée** en perte ; une perte latente n'en est pas une.
+- Une position ne donne qu'une alerte de taille : revanche, sinon trop grosse.
+- Le surtrading ne porte que sur le jour en cours : les limites des jours passés
+  ne sont pas conservées.
+- `severity` : `critical` (rouge) seulement pour une limite atteinte en mode
+  `block` ; `warning` pour le reste.
+- Seuils réglables sur le serveur : `REVENGE_SIZE_RATIO`,
+  `REVENGE_WINDOW_MINUTES`, `OVERSIZED_SIZE_RATIO`.
+
+### 5.8 Plus tard (#336)
+
+**L'évaluation de position** (score de risque, points positifs et négatifs,
+confiance) s'ajoutera à la réponse de `/risk/check`. Format validé dans #197.
 
 ## 6. Le front d'Aurel : chaque appel et sa réponse
 
@@ -411,7 +442,7 @@ Le front de `feat/sprint-frontend-aurel` tourne sur des données simulées
 | `/settings/security/2fa`, `/settings/security/api-keys/*`, `/settings/connections/*` | Hors bêta : pas de 2FA, pas de clé d'API d'exchange (aucun ordre réel) |
 | `/education/*` | Hors bêta : contenu statique dans le front si besoin |
 | Profil : `username`, `currency`, `timezone`, `avatarColor` | Le compte n'a qu'un e-mail ; devise USDC, affichée « $ » (partie 7) ; heure de Paris |
-| Réglages du risque sans équivalent : `defaultStopLoss`, `autoStopLoss`, `overtradingDetection`, `tradeConfirmation`, `aiRiskSensitivity` | Hors gilet pour la bêta. `tradeConfirmation` est toujours vrai (le clic du trader), `overtradingDetection` viendra avec #197 |
+| Réglages du risque sans équivalent : `defaultStopLoss`, `autoStopLoss`, `overtradingDetection`, `tradeConfirmation`, `aiRiskSensitivity` | Hors gilet pour la bêta. `tradeConfirmation` est toujours vrai (le clic du trader), `overtradingDetection` : `GET /risk/behavior` (partie 5.7) |
 
 Écarts à corriger côté front pour la bêta :
 - **la devise** : la bêta passe aux paires **USDC**, affichées en « $ »
