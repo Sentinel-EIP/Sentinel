@@ -456,17 +456,24 @@ d'abord. Aucune alerte : `{ "alerts": [] }`. Format validé dans #197.
 
 La réponse de `/risk/check` (5.3) porte aussi une évaluation, calculée par des
 règles fixes. Elle aide à décider, elle ne bloque rien : le verdict reste
-`decision`. Format validé dans #197, règles de Jules dans #336.
+`decision`. Format validé dans #197, critères, poids et codes décidés dans #336.
 
 ```json
 {
-  "risk_score": 45, "confidence": null, "reliability": null, "model_version": "eval-0.1",
-  "pros": [ { "code": "has_stop", "message": "Un stop limite la perte" } ],
-  "cons": [ { "code": "stop_inside_noise", "message": "Stop a moins d'une amplitude moyenne du prix : le bruit peut le toucher" } ]
+  "risk_score": 46, "confidence": null, "reliability": null, "model_version": "eval-0.1",
+  "pros": [
+    { "code": "has_stop", "message": "Un stop limite la perte" },
+    { "code": "stop_outside_noise", "message": "Stop hors du bruit habituel du marche" },
+    { "code": "good_reward_risk", "message": "Gain vise de 2,09 fois le risque" }
+  ],
+  "cons": [
+    { "code": "risk_above_limit", "message": "Risque de 1,62 % du capital, pour une limite de 1 %" }
+  ]
 }
 ```
 
-(`amount_at_risk` et `reward_risk_ratio`, prévus par #197, sont déjà dans la réponse.)
+(Exemple de 5.3, avec un ATR de 900 et une volatilité de 50 % par an. `amount_at_risk` et
+`reward_risk_ratio`, prévus par #197, sont déjà dans la réponse.)
 
 `risk_score` va de 0 (faible) à 100 (fort). C'est la somme de quatre critères :
 
@@ -495,6 +502,9 @@ règles fixes. Elle aide à décider, elle ne bloque rien : le verdict reste
 - `confidence` et `reliability` : `null` tant que Sentinel-Lab ne les a pas
   mesurées (règle produit 5). Le front ne doit pas afficher de chiffre à la place.
 - `near_daily_loss_limit` est un avertissement : il ne compte pas dans le score.
+- **Proposé, à confirmer par Jules** (absent de #336) : les seuils de 80 % (perte du jour
+  et volatilité), les 15 points dès 120 % par an, les 20 points sans objectif, les bougies
+  d'une heure pour l'ATR, et `confidence` à `null`.
 - Les 409 de l'ouverture (5.4) gardent le contrôle seul, sans l'évaluation.
 
 ## 6. Le front d'Aurel : chaque appel et sa réponse

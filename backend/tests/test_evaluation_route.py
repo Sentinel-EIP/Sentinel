@@ -1,6 +1,7 @@
 """L'evaluation dans la reponse de `POST /risk/check` (docs/API.md, 5.8). Capital de
 10 000, BTC a 1 000 ; bougies d'une heure de 990 a 1 010, donc un ATR de 20."""
 
+import math
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -10,7 +11,9 @@ from sqlalchemy import Engine
 from sqlmodel import Session
 
 from app.models import Candle
-from app.services.market import upsert_candles
+from app.models.base import as_utc
+from app.services.evaluation import read_market
+from app.services.market import read_candles, upsert_candles
 from tests.gilet_outils import BTC, ETH, SAFE, Feed, seed
 
 HOUR = timedelta(hours=1)
@@ -92,6 +95,50 @@ def test_sans_donnees_suffisantes_pas_de_score(
     assert (body["risk_score"] is not None) is scored
     assert ("stop_outside_noise" in codes(body)[0]) is scored
     assert body["decision"] == "ok"  # le gilet, lui, repond toujours
+
+
+def test_sans_stop(trader: TestClient, engine: Engine) -> None:
+    candles(engine)
+    body = check(trader, stop_price=None)
+    assert body["risk_score"] == 40 + 25 + 20  # tout, sauf la volatilite d'un marche calme
+    assert codes(body) == ([], ["risk_above_limit", "no_stop"])
+
+
+@pytest.mark.parametrize(("missing", "used"), [(1.9, True), (2.1, False)])
+def test_perimees_au_dela_de_deux_bougies_de_retard(
+    engine: Engine, session: Session, missing: float, used: bool
+) -> None:
+    candles(engine)
+    last = read_candles(session, BTC, "1h", 1)[0]
+    now = as_utc(last.ts) + HOUR * (1 + missing)  # une bougie se ferme une heure apres
+    assert (read_market(session, BTC, now) is not None) is used
+
+
+def test_la_volatilite_est_annuelle_un_marche_ouvert_tous_les_jours(
+    engine: Engine, session: Session
+) -> None:
+    candles(engine, count=101, closes=(1_000, 1_010))
+    market = read_market(session, BTC, datetime.now(UTC))
+    assert market is not None
+    # 100 rendements de +-1 %, ramenes a 24 x 365 heures (et non 252 jours de bourse).
+    hourly = math.log(1.01) * math.sqrt(100 / 99)
+    assert market.volatility == pytest.approx(hourly * math.sqrt(24 * 365))
+
+
+def test_la_volatilite_porte_sur_500_bougies(engine: Engine, session: Session) -> None:
+    # 499 bougies calmes et un prix different a la 500e : il compte. A la 501e, il ne compte plus.
+    candles(engine, count=499)
+    candles(engine, count=1, late=499, closes=(1_100,))
+    now = datetime.now(UTC)
+    market = read_market(session, BTC, now)
+    assert market is not None
+    assert market.volatility > 0
+    session.expire_all()
+    candles(engine, count=500)
+    candles(engine, count=1, late=500, closes=(1_100,))
+    market = read_market(session, BTC, now)
+    assert market is not None
+    assert market.volatility == 0
 
 
 def test_les_bougies_d_un_autre_actif_ne_comptent_pas(trader: TestClient, engine: Engine) -> None:
