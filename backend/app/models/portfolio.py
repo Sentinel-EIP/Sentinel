@@ -61,10 +61,9 @@ class RiskRule(SQLModel, table=True):
     """Une limite reglee par le trader. Sans ligne, la valeur par defaut s'applique
     (app.risk.limits.DEFAULT_RULES). Un assouplissement attend dans pending_*.
 
-    La base accepte deja les deux limites prevues par #197 et pas encore codees
-    (perte de la semaine, stop obligatoire). Le trading de
-    revanche n'est pas une limite reglee par le trader : ses seuils sont des
-    parametres de l'analyse du comportement."""
+    La base accepte deja une limite prevue par #197 et pas encore codee (perte de la
+    semaine). Le trading de revanche n'est pas une limite reglee par le trader : ses
+    seuils sont des parametres de l'analyse du comportement."""
 
     __tablename__ = "risk_rules"
     __table_args__ = (

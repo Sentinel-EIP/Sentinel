@@ -41,4 +41,5 @@ POSITIONS = ORDERS | {
 RULES = {
     "durcir": _example("Un pourcentage ou un nombre de trades", value=2, mode="block"),
     "exposition": _example("max_total_exposure_pct : de 10 en 10", value=50, mode="block"),
+    "stop": _example("require_stop : 1 pour l'activer, 0 pour l'arreter", value=1, mode="block"),
 }

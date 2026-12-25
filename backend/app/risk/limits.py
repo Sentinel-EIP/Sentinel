@@ -2,7 +2,7 @@
 
 Fonctions pures, sans base ni reseau. Les regles viennent du contrat front-back
 (docs/API.md, partie 5), elles-memes reprises de la maquette du MVP :
-- quatre limites, chacune avec une valeur et un mode (avertir ou bloquer) ;
+- des limites, chacune avec une valeur et un mode (avertir ou bloquer) ;
 - la journee va de minuit a minuit, heure de Paris ;
 - durcir une limite s'applique tout de suite, l'assouplir au minuit suivant.
 """
@@ -28,6 +28,7 @@ class LimitKind(StrEnum):
     DAILY_TRADES = "max_daily_trades"
     DAILY_LOSS = "max_daily_loss_pct"
     TOTAL_EXPOSURE = "max_total_exposure_pct"
+    REQUIRE_STOP = "require_stop"  # valeur 1 : active, 0 : inactive
 
 
 DAILY_KINDS = (LimitKind.DAILY_TRADES, LimitKind.DAILY_LOSS)
@@ -57,18 +58,20 @@ class Bounds:
 
 
 # Valeurs, modes et bornes de la maquette (contrat, partie 5.2), sauf l'exposition
-# totale, absente de la maquette et ajoutee le 25/12.
+# totale et le stop obligatoire, absents de la maquette et ajoutes le 25/12.
 DEFAULT_RULES = {
     LimitKind.RISK_PER_TRADE: Rule(1.0, Mode.WARN),
     LimitKind.DAILY_TRADES: Rule(8, Mode.BLOCK),
     LimitKind.DAILY_LOSS: Rule(3.0, Mode.BLOCK),
     LimitKind.TOTAL_EXPOSURE: Rule(100, Mode.BLOCK),
+    LimitKind.REQUIRE_STOP: Rule(0, Mode.BLOCK),
 }
 BOUNDS = {
     LimitKind.RISK_PER_TRADE: Bounds(0.5, 5, 0.5),
     LimitKind.DAILY_TRADES: Bounds(1, 30, 1),
     LimitKind.DAILY_LOSS: Bounds(1, 10, 0.5),
     LimitKind.TOTAL_EXPOSURE: Bounds(10, 200, 10),
+    LimitKind.REQUIRE_STOP: Bounds(0, 1, 1),
 }
 
 
@@ -128,22 +131,33 @@ def apply_due(state: RuleState, now: datetime) -> RuleState:
     return state
 
 
-def request_change(state: RuleState, requested: Rule, now: datetime) -> RuleState:
+def _hardened(current: Rule, requested: Rule, kind: LimitKind | None) -> Rule:
+    """Ce qui, dans la demande, durcit la regle : applicable tout de suite.
+
+    Une valeur plus basse est plus stricte, et bloquer est plus strict qu'avertir. Seule
+    exception, le stop obligatoire : 0 l'eteint, et eteint son mode ne compte pas. Sinon
+    l'allumer en mode avertir bloquerait jusqu'a minuit, a cause du mode d'une regle qui
+    ne servait pas encore."""
+    if kind is LimitKind.REQUIRE_STOP and not current.value:
+        return requested
+    if kind is LimitKind.REQUIRE_STOP and not requested.value:
+        return current
+    return Rule(min(requested.value, current.value), _stricter_mode(requested.mode, current.mode))
+
+
+def request_change(
+    state: RuleState, requested: Rule, now: datetime, kind: LimitKind | None = None
+) -> RuleState:
     """Le trader demande une nouvelle regle : durcir tout de suite, assouplir au minuit.
 
-    Pour toutes les limites, une valeur plus basse est plus stricte, et le mode
-    bloquer est plus strict qu'avertir. Un changement qui fait les deux applique
-    tout de suite ce qui durcit et met le reste en attente : de 3 % bloquer a
-    2 % avertir, la regle devient 2 % bloquer, et 2 % avertir attend minuit.
+    Un changement qui fait les deux applique tout de suite ce qui durcit et met le
+    reste en attente : de 3 % bloquer a 2 % avertir, la regle devient 2 % bloquer, et
+    2 % avertir attend minuit.
 
     La demande remplace un changement deja en attente ; demander la regle qui
     s'appliquerait tout de suite annule l'attente.
     """
-    current = apply_due(state, now).current
-    now_rule = Rule(
-        min(requested.value, current.value),
-        _stricter_mode(requested.mode, current.mode),
-    )
+    now_rule = _hardened(apply_due(state, now).current, requested, kind)
     if now_rule == requested:
         return RuleState(now_rule)
     return RuleState(now_rule, PendingChange(requested, next_midnight(now)))

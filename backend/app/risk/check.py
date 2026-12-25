@@ -10,7 +10,7 @@ from datetime import datetime
 from enum import StrEnum
 
 from app.risk.limits import DAILY_KINDS, EPSILON, LimitKind, Mode, Rule, next_midnight
-from app.risk.messages import COMES_BACK, limit_message
+from app.risk.messages import COMES_BACK, NO_STOP, USELESS_STOP, limit_message
 
 
 class Side(StrEnum):
@@ -132,8 +132,8 @@ class Violation:
     value: float
     message: str
     # Fin du blocage : le minuit suivant pour une limite du jour en mode bloquer.
-    # None en mode avertir, et pour le risque par trade ou l'exposition totale : aucune
-    # heure ne les leve, il faut reduire la position ou en fermer une autre.
+    # None en mode avertir, et pour une limite sur la position elle-meme : aucune heure ne
+    # la leve, il faut reduire la position, en fermer une autre ou mettre un stop.
     unblocks_at: datetime | None = None
 
 
@@ -167,6 +167,7 @@ def check_order(
     risk_pct = risk.amount / capital * 100
     exposure_pct = (open_value + order.quantity * order.entry_price) / capital * 100
     violations = (
+        *_stop_violations(risk.stop_issue, rules[LimitKind.REQUIRE_STOP]),
         *_position_violations(risk_pct, exposure_pct, rules),
         *_daily_violations(rules, day, capital, now),
     )
@@ -178,6 +179,14 @@ def check_order(
         stop_issue=risk.stop_issue,
         violations=violations,
     )
+
+
+def _stop_violations(issue: StopIssue | None, rule: Rule) -> list[Violation]:
+    """Le trader s'est oblige a mettre un stop : un stop du mauvais cote n'en est pas un."""
+    if not rule.value or issue is None:
+        return []
+    message = NO_STOP if issue is StopIssue.MISSING else USELESS_STOP
+    return [Violation(LimitKind.REQUIRE_STOP, rule.mode, rule.value, 0, message)]
 
 
 def _position_violations(
