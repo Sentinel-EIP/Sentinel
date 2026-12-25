@@ -17,7 +17,7 @@ from app.feed.latest import price_unavailable
 from app.models import PaperAccount, Position, User
 from app.models.base import as_utc
 from app.risk.check import DayState, Order, Side, position_risk
-from app.risk.limits import day_start, next_midnight
+from app.risk.limits import day_start, next_midnight, week_start
 
 
 def lock_user(session: Session, user_id: int) -> None:
@@ -153,10 +153,10 @@ def realized_pnl(session: Session, user_id: int, since: datetime | None = None) 
 
 
 def day_state(session: Session, account: PaperAccount, losses: float, now: datetime) -> DayState:
-    """La journee du trader, de minuit a minuit a Paris. `losses` : ses pertes latentes
-    (unrealized_losses). Une position prise aujourd'hui compte meme fermee : fermer ne
-    « rend » pas son trade."""
-    start, user_id, until = day_start(now), account.user_id, account.loss_blocked_until
+    """La journee du trader, de minuit a minuit a Paris, et sa semaine. `losses` : ses
+    pertes latentes (unrealized_losses). Une position prise aujourd'hui compte meme
+    fermee : fermer ne « rend » pas son trade."""
+    start, user_id = day_start(now), account.user_id
     taken = select(func.count()).where(
         Position.user_id == user_id, col(Position.opened_at) >= start
     )
@@ -164,8 +164,14 @@ def day_state(session: Session, account: PaperAccount, losses: float, now: datet
         trades=session.exec(taken).one(),
         realized_pnl=realized_pnl(session, user_id, start),
         unrealized_pnl=losses,
-        loss_already_blocked=until is not None and now < as_utc(until),
+        loss_already_blocked=_still(account.loss_blocked_until, now),
+        week_realized_pnl=realized_pnl(session, user_id, week_start(now)),
+        week_loss_already_blocked=_still(account.weekly_loss_blocked_until, now),
     )
+
+
+def _still(until: datetime | None, now: datetime) -> bool:
+    return until is not None and now < as_utc(until)
 
 
 @dataclass(frozen=True)

@@ -27,17 +27,26 @@ _LIMITS = {
     LimitKind.DAILY_TRADES: "Vous avez pris {value} trades aujourd'hui, votre limite est {limit}.",
     LimitKind.DAILY_LOSS: "Votre perte du jour atteint {value} % de votre capital, "
     "votre limite est {limit} %.",
+    LimitKind.WEEKLY_LOSS: "Votre perte de la semaine atteint {value} % de votre capital, "
+    "votre limite est {limit} %.",
 }
 
 # La perte est repassee sous la limite apres l'avoir touchee : le dire, sinon le
 # message semble faux.
-_LOSS_ALREADY_BLOCKED = (
-    "Votre perte du jour a touche votre limite de {limit} %. Elle est maintenant de "
-    "{value} %, mais le blocage tient jusqu'a minuit."
-)
+_ALREADY_BLOCKED = {
+    LimitKind.DAILY_LOSS: "Votre perte du jour a touche votre limite de {limit} %. Elle est "
+    "maintenant de {value} %, mais le blocage tient jusqu'a minuit.",
+    LimitKind.WEEKLY_LOSS: "Votre perte de la semaine a touche votre limite de {limit} %. Elle "
+    "est maintenant de {value} %, mais le blocage tient jusqu'a la fin de la semaine.",
+}
 
-# Minuit ne suffira pas : la perte latente atteint la limite a elle seule.
-COMES_BACK = "Vos positions ouvertes suffisent a l'atteindre : demain aussi, si vous les gardez."
+# Attendre ne suffira pas : la perte latente atteint la limite a elle seule.
+COMES_BACK = {
+    LimitKind.DAILY_LOSS: "Vos positions ouvertes suffisent a l'atteindre : demain aussi, "
+    "si vous les gardez.",
+    LimitKind.WEEKLY_LOSS: "Vos positions ouvertes suffisent a l'atteindre : la semaine "
+    "prochaine aussi, si vous les gardez.",
+}
 
 NO_STOP = "Vous avez choisi de toujours mettre un stop : cette position n'en a pas."
 USELESS_STOP = (
@@ -48,6 +57,6 @@ USELESS_STOP = (
 
 def limit_message(kind: LimitKind, value: float, limit: float) -> str:
     template = _LIMITS[kind]
-    if kind is LimitKind.DAILY_LOSS and value < limit - EPSILON:
-        template = _LOSS_ALREADY_BLOCKED
+    if kind in _ALREADY_BLOCKED and value < limit - EPSILON:
+        template = _ALREADY_BLOCKED[kind]
     return template.format(value=apart(value, limit), limit=french_number(limit))

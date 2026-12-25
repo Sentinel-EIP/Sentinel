@@ -50,9 +50,10 @@ class PaperAccount(SQLModel, table=True):
     # Hausse de capital demandee : elle attend minuit.
     pending_capital: float | None = Field(default=None, sa_column=_amount(nullable=True))
     pending_effective_at: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
-    # Blocage par la perte du jour deja constate : il tient jusqu'a cette heure, meme
-    # si la perte latente diminue.
+    # Blocage par la perte du jour, puis de la semaine, deja constate : il tient jusqu'a
+    # cette heure, meme si la perte latente diminue.
     loss_blocked_until: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
+    weekly_loss_blocked_until: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
     created_at: datetime = Field(default_factory=utcnow, sa_column=_ts())
     updated_at: datetime = Field(default_factory=utcnow, sa_column=_updated_at())
 
@@ -61,9 +62,8 @@ class RiskRule(SQLModel, table=True):
     """Une limite reglee par le trader. Sans ligne, la valeur par defaut s'applique
     (app.risk.limits.DEFAULT_RULES). Un assouplissement attend dans pending_*.
 
-    La base accepte deja une limite prevue par #197 et pas encore codee (perte de la
-    semaine). Le trading de revanche n'est pas une limite reglee par le trader : ses
-    seuils sont des parametres de l'analyse du comportement."""
+    Le trading de revanche n'est pas une limite reglee par le trader : ses seuils sont
+    des parametres de l'analyse du comportement."""
 
     __tablename__ = "risk_rules"
     __table_args__ = (
