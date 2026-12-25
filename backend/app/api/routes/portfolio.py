@@ -15,7 +15,7 @@ from app.models import PaperAccount, Position
 from app.models.base import as_utc
 from app.risk.check import Side, day_loss_pct
 from app.risk.limits import trading_day
-from app.services import gilet, portfolio
+from app.services import gilet, loss_block, portfolio
 from app.services.pricing import known_prices
 
 router = APIRouter(prefix="/portfolio", tags=["portfolio"])
@@ -126,10 +126,15 @@ def _read_account(
 @router.get("/account", response_model=AccountOut)
 def account(user: CurrentUser, session: SessionDep, prices: PricesDep) -> AccountOut:
     """Le compte simule. 404 tant que le trader n'a pas declare son capital."""
-    found = portfolio.get_account(session, user_id_of(user))
+    now, uid = datetime.now(UTC), user_id_of(user)
+    found = portfolio.get_account(session, uid)
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Capital non declare")
-    return _read_account(session, found, prices, datetime.now(UTC))
+    shown = _read_account(session, found, prices, now)
+    # Une perte affichee au-dela de la limite est une perte constatee : elle bloque.
+    if loss_block.note_if_reached(session, uid, shown.today.loss_pct, prices, now):
+        session.commit()
+    return shown
 
 
 @router.put("/account", response_model=AccountOut)

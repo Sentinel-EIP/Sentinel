@@ -43,6 +43,19 @@ def test_fermer_a_perte_retient_le_blocage(trader: TestClient, engine: Engine, f
     assert rule(trader)["blocking"] is True
 
 
+def test_la_page_du_compte_retient_ce_qu_elle_affiche(
+    trader: TestClient, engine: Engine, feed: Feed
+) -> None:
+    seed(engine)
+    feed.price(BTC, 710)
+    assert trader.get("/portfolio/account").json()["today"]["loss_pct"] < 3
+    assert not noted(engine)
+    feed.price(BTC, 700)
+    assert trader.get("/portfolio/account").json()["today"]["loss_pct"] == 3
+    feed.price(BTC, 1_000)
+    assert rule(trader)["blocking"] is True
+
+
 def test_fermer_sous_la_limite_ne_retient_rien(
     trader: TestClient, engine: Engine, feed: Feed
 ) -> None:
@@ -108,6 +121,22 @@ def test_une_fermeture_pendant_la_lecture_ne_compte_pas_double(
     else:
         trader.post("/risk/check", json=SAFE)
     assert len(calls) > 1  # la limite semblait touchee : tout a ete relu
+    assert not noted(engine)
+
+
+def test_une_hausse_de_capital_echue_compte_avant_de_bloquer(
+    trader: TestClient, engine: Engine
+) -> None:
+    # 300 de perte : 3 % de 10 000, mais 0,3 % des 100 000 en vigueur depuis minuit.
+    seed(engine, exit_price=700)
+    with Session(engine) as s:
+        account = s.exec(select(PaperAccount)).one()
+        account.pending_capital, account.pending_effective_at = 100_000, yesterday()
+        s.add(account)
+        s.commit()
+    assert rule(trader)["reached"] is False
+    pid = seed(engine)
+    assert trader.post(f"{POSITIONS}/{pid}/close").status_code == 200
     assert not noted(engine)
 
 
