@@ -68,11 +68,11 @@ def test_reglable_de_10_a_200_par_pas_de_10(value: float, accepted: bool) -> Non
 
 
 def test_un_tres_grand_nombre_reste_lisible() -> None:
-    # Le cas trouve le 24/12 : 1 000 BTC pour 10 000 de capital.
-    huge = Order(Side.LONG, 1_000, 91_234.5, stop_price=91_234.49)
+    # 2 000 BTC pour 10 000 de capital : jamais « 1,82469e+06 % ».
+    huge = Order(Side.LONG, 2_000, 91_234.5, stop_price=91_234.49)
     [violation] = check_order(huge, DEFAULT_RULES, CALM, 10_000, NOW).violations
     assert violation.message == (
-        "Avec cette position, vos positions ouvertes valent 912345 % de votre capital, "
+        "Avec cette position, vos positions ouvertes valent 1824690 % de votre capital, "
         "votre limite est 100 %."
     )
 
