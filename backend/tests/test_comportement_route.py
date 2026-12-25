@@ -10,13 +10,13 @@ from sqlalchemy import Engine
 
 from app.core.config import Settings, get_settings
 from tests.conftest import register
-from tests.gilet_outils import ETH, SAFE, seed
-
-NOW = datetime.now(UTC)
+from tests.gilet_outils import ETH, SAFE, seed, yesterday
 
 
 def ago(**delta: float) -> datetime:
-    return NOW - timedelta(**delta)
+    # L'heure de l'appel, pas celle du chargement du fichier : une longue suite de tests
+    # ferait sortir une position des 7 jours.
+    return datetime.now(UTC) - timedelta(**delta)
 
 
 def alerts(client: TestClient) -> list[dict[str, Any]]:
@@ -115,7 +115,8 @@ def test_surtrading_du_jour_seulement_et_la_plus_recente_d_abord(
     trader: TestClient, engine: Engine
 ) -> None:
     habit(engine)
-    big = seed(engine, quantity=2, opened_at=ago(days=1))
+    # Hier soir, et non « il y a 24 h » : le jour du changement d'heure en dure 25.
+    big = seed(engine, quantity=2, opened_at=yesterday())
     trader.put("/risk/rules/max_daily_trades", json={"value": 2, "mode": "block"})
     assert [a["kind"] for a in alerts(trader)] == ["oversized_position"]
     today = [trader.post("/portfolio/positions", json=SAFE).json()["id"] for _ in range(2)]
