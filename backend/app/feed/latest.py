@@ -1,8 +1,10 @@
 """Dernier prix connu de chaque symbole, lu par les routes HTTP (synchrones).
 
-Le service feed les ecrit dans Redis (app/feed/bus.py). Deux usages :
+Le service feed les ecrit dans Redis (app/feed/bus.py). Trois usages :
 - `fresh` : prix du moment, pour controler, ouvrir ou fermer une position. Flux
   coupe ou prix de plus de MAX_AGE : refus, on ne decide pas sur un prix perime ;
+- `recent` : la meme regle sans refus, un prix perime est absent. Pour la surveillance
+  des positions, ou un actif sans prix ne doit pas arreter les autres ;
 - `known` : dernier prix connu, pour afficher un gain latent. Le front signale
   deja un flux coupe (message `status` de /ws/prices).
 """
@@ -43,12 +45,16 @@ class LatestPrices:
     def fresh(self, symbols: Iterable[str], now: datetime) -> dict[str, Price]:
         """Prix du moment de chaque symbole, ou 503 `price_unavailable`."""
         wanted = sorted(set(symbols))
-        prices, live = self._read(wanted)
+        found = self.recent(wanted, now)
         for symbol in wanted:
-            price = prices.get(symbol)
-            if not live or price is None or now - price.ts > MAX_AGE:
+            if symbol not in found:
                 raise price_unavailable(symbol)
-        return prices
+        return found
+
+    def recent(self, symbols: Iterable[str], now: datetime) -> dict[str, Price]:
+        """Les prix du moment. Flux coupe : aucun. Prix trop vieux ou inconnu : absent."""
+        prices, live = self._read(symbols)
+        return {s: p for s, p in prices.items() if live and now - p.ts <= MAX_AGE}
 
     def _read(self, symbols: Iterable[str]) -> tuple[dict[str, Price], bool]:
         wanted = sorted(set(symbols))

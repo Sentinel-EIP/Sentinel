@@ -219,11 +219,19 @@ Chaque limite a une **valeur** et un **mode** choisi par le trader :
 
 **Un blocage par la perte du jour tient jusqu'à minuit, celui de la semaine jusqu'au
 lundi suivant**, même si la perte repasse ensuite sous la limite (le prix remonte, un
-trade gagnant est fermé) : la limite sert à s'arrêter une fois touchée. Il est retenu dès que l'API l'a constaté
-(`GET /portfolio/account`, `GET /risk/rules`, `POST /risk/check`, une ouverture ou une
-fermeture), avec les prix du
-moment : si le flux est coupé, seule la perte déjà réalisée peut le déclencher. En mode
-`warn`, rien n'est retenu : l'avertissement suit la perte du moment.
+trade gagnant est fermé) : la limite sert à s'arrêter une fois touchée.
+
+**Il est retenu même si personne n'a ouvert Sentinel à ce moment-là** (#354). Exemple :
+perte de 320 $ à 14 h, remontée à 200 $ à 14 h 10 ; le trader qui revient à 15 h est
+bloqué. Chaque seconde, le serveur vérifie les traders qui ont une position en perte :
+- avec les prix du moment seulement. Flux coupé, seule la perte déjà réalisée peut
+  déclencher un blocage ; un actif sans prix récent ne compte pas, les autres si ;
+- en mode `warn`, rien n'est retenu : l'avertissement suit la perte du moment ;
+- une pointe de moins d'une seconde peut passer inaperçue : les prix arrivent une fois
+  par seconde.
+
+Le front n'a rien de plus à faire : `blocking` et `blocked_until` de `GET /risk/rules` le
+disent.
 
 La perte latente d'une position gardée ouverte compte **chaque jour** et **chaque
 semaine**. Si elle atteint la limite à elle seule, le blocage revient après minuit (ou

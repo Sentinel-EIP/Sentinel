@@ -2,12 +2,10 @@
 
 Appele chaque seconde par le service feed (app/feed/exits.py), pour tous les traders."""
 
-from collections.abc import Iterable
 from datetime import UTC, datetime
 
 from sqlmodel import Session, col, or_, select
 
-from app.core.errors import ApiError
 from app.core.logging import log
 from app.feed.latest import LatestPrices
 from app.models import Position
@@ -28,18 +26,6 @@ def _reason(position: Position, price: float) -> ExitReason | None:
     return exit_reason(order, price)
 
 
-def _prices_now(prices: LatestPrices, symbols: Iterable[str]) -> dict[str, float]:
-    """Prix du moment. Un actif sans prix frais (flux coupe, actif retire) est absent :
-    on ne ferme rien sur un vieux prix."""
-    found = {}
-    for symbol in set(symbols):
-        try:
-            found[symbol] = prices.fresh([symbol], datetime.now(UTC))[symbol].price
-        except ApiError:
-            continue
-    return found
-
-
 def close_reached(session: Session, prices: LatestPrices) -> int:
     """Un passage : ferme ce qui doit l'etre et rend le nombre de positions fermees.
     L'echec d'une position n'empeche pas les autres : elle est reprise au passage suivant."""
@@ -48,13 +34,14 @@ def close_reached(session: Session, prices: LatestPrices) -> int:
         Position.mode == "simulation",  # en reel, c'est le courtier qui ferme
         or_(col(Position.stop_price).is_not(None), col(Position.target_price).is_not(None)),
     )
-    # Les prix sont lus apres les positions : jamais un prix d'avant l'ouverture.
+    # Les prix sont lus apres les positions : jamais un prix d'avant l'ouverture. Sans prix du
+    # moment (flux coupe, actif retire), rien ne se ferme.
     waiting = session.exec(query.order_by(col(Position.id))).all()
-    now_prices = _prices_now(prices, (p.symbol for p in waiting))
+    recent = prices.recent((p.symbol for p in waiting), datetime.now(UTC))
     reached = [
-        (p.user_id, p.id, now_prices[p.symbol])
+        (p.user_id, p.id, recent[p.symbol].price)
         for p in waiting
-        if p.id is not None and p.symbol in now_prices and _reason(p, now_prices[p.symbol])
+        if p.id is not None and p.symbol in recent and _reason(p, recent[p.symbol].price)
     ]
     session.rollback()  # la lecture est finie : aucune transaction ouverte entre deux verrous
     return sum(_try_close(session, *position, prices) for position in reached)

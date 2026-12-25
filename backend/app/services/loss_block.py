@@ -7,13 +7,12 @@ from datetime import datetime
 from sqlalchemy import update
 from sqlmodel import Session, col
 
-from app.core.errors import ApiError
 from app.feed.latest import LatestPrices
 from app.models import PaperAccount
 from app.risk.check import DayState, blocked_until
 from app.risk.limits import LimitKind, Rule
 from app.services import portfolio
-from app.services.pricing import current_prices
+from app.services.pricing import available_prices
 from app.services.risk_rules import current_rules
 
 # Chaque limite de perte, et la colonne de paper_accounts qui retient son blocage.
@@ -41,8 +40,8 @@ def note(session: Session, user_id: int, prices: LatestPrices, now: datetime) ->
 
     Tout est relu sous le verrou du compte : une position fermee pendant la lecture
     compterait deux fois (latente, puis realisee) et bloquerait a tort jusqu'au bout.
-    Sans prix du moment, seule la perte realisee compte : un vieux prix ne doit pas
-    decider d'un blocage qui ne se leve plus."""
+    Une position sans prix du moment ne compte pas : un vieux prix ne doit pas decider
+    d'un blocage qui ne se leve plus. Flux coupe, seule la perte realisee reste."""
     session.flush()
     session.expire_all()
     portfolio.lock_user(session, user_id)
@@ -50,11 +49,8 @@ def note(session: Session, user_id: int, prices: LatestPrices, now: datetime) ->
     if account is None:
         return False
     positions = portfolio.open_positions(session, user_id)
-    try:
-        now_prices = current_prices(session, prices, [p.symbol for p in positions], now)
-        losses = portfolio.unrealized_losses(positions, now_prices)
-    except ApiError:
-        losses = 0.0
+    found_prices = available_prices(session, prices, [p.symbol for p in positions], now)
+    losses = portfolio.sure_losses(positions, found_prices)
     day = portfolio.day_state(session, account, losses, now)
     capital = portfolio.capital_at(account, now)
     found = to_note(current_rules(session, user_id, now), day, capital, now)
