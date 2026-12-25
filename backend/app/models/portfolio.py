@@ -47,7 +47,7 @@ class PaperAccount(SQLModel, table=True):
     user_id: int = Field(foreign_key="users.id", ondelete="CASCADE", primary_key=True)
     capital: float = Field(sa_column=_amount())
     currency: str = Field(default="USDC", max_length=10)
-    # Hausse de capital demandee un jour de trading : elle attend minuit.
+    # Hausse de capital demandee : elle attend minuit.
     pending_capital: float | None = Field(default=None, sa_column=_amount(nullable=True))
     pending_effective_at: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
     # Blocage par la perte du jour deja constate : il tient jusqu'a cette heure, meme

@@ -154,19 +154,34 @@ def test_le_blocage_d_alice_ne_bloque_pas_bob(
 # --- La hausse de capital -----------------------------------------------------
 
 
-def test_avant_tout_trade_du_jour_une_hausse_est_immediate(
-    trader: TestClient, engine: Engine
-) -> None:
-    seed(engine, exit_price=900, opened_at=yesterday(), closed_at=yesterday())
+def test_sans_avoir_jamais_ouvert_de_position_une_hausse_est_immediate(trader: TestClient) -> None:
+    # Le trader corrige sa saisie : aucune limite n'a encore servi.
     account = set_capital(trader, 100_000)
     assert (account["capital"], account["pending"]) == (100_000, None)
+
+
+def test_une_hausse_avant_le_premier_trade_du_jour_attend_minuit(
+    trader: TestClient, engine: Engine
+) -> None:
+    """Sinon, declarer plus chaque matin elargirait toutes les limites de la journee."""
+    seed(engine, exit_price=900, opened_at=yesterday(), closed_at=yesterday())
+    account = set_capital(trader, 100_000)
+    assert (account["capital"], account["pending"]["capital"]) == (10_000, 100_000)
+
+
+def test_les_positions_d_un_autre_ne_retardent_pas_ma_hausse(
+    trader: TestClient, engine: Engine
+) -> None:
+    seed(engine, exit_price=900)  # Alice
+    register(trader, engine, "bob@example.com")
+    declare(trader)
+    assert set_capital(trader, 100_000)["capital"] == 100_000
 
 
 @pytest.mark.parametrize("opened", ["aujourd'hui", "hier"])
 def test_apres_un_trade_du_jour_une_hausse_attend_minuit(
     trader: TestClient, engine: Engine, opened: str
 ) -> None:
-    """Fermer aujourd'hui une position prise hier compte aussi : sa perte est du jour."""
     opened_at = yesterday() if opened == "hier" else datetime.now(UTC)
     seed(engine, exit_price=900, opened_at=opened_at)
     account = set_capital(trader, 100_000)

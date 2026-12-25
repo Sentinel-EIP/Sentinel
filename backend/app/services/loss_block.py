@@ -48,10 +48,10 @@ def note(session: Session, user_id: int, prices: LatestPrices, now: datetime) ->
     positions = portfolio.open_positions(session, user_id)
     try:
         now_prices = current_prices(session, prices, [p.symbol for p in positions], now)
-        latent = portfolio.unrealized_pnl(positions, now_prices)
+        losses = portfolio.unrealized_losses(positions, now_prices)
     except ApiError:
-        latent = 0.0
-    day = portfolio.day_state(session, account, latent, now)
+        losses = 0.0
+    day = portfolio.day_state(session, account, losses, now)
     capital = portfolio.capital_at(account, now)
     rule = rule_states(session, user_id, now)[LimitKind.DAILY_LOSS].current
     if not to_note(rule, day, capital, now):

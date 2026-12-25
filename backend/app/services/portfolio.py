@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from fastapi import HTTPException, status
-from sqlalchemy import case, or_
+from sqlalchemy import case
 from sqlmodel import Session, col, func, select
 
 from app.feed.bus import Price
@@ -45,20 +45,16 @@ def capital_at(account: PaperAccount, now: datetime) -> float:
     return account.capital
 
 
-def traded_today(session: Session, user_id: int, now: datetime) -> bool:
-    """Une position ouverte ou fermee depuis minuit a Paris."""
-    start = day_start(now)
-    query = select(Position.id).where(
-        Position.user_id == user_id,
-        or_(col(Position.opened_at) >= start, col(Position.closed_at) >= start),
-    )
+def has_traded(session: Session, user_id: int) -> bool:
+    """Le trader a deja ouvert une position, aujourd'hui ou avant."""
+    query = select(Position.id).where(Position.user_id == user_id)
     return session.exec(query.limit(1)).first() is not None
 
 
 def change_capital(session: Session, user_id: int, requested: float, now: datetime) -> PaperAccount:
-    """Declare ou change le capital. Une hausse assouplit les limites en % : apres un
-    trade dans la journee, elle attend minuit, sinon un trader bloque se debloquerait en
-    declarant plus. Une baisse, ou une hausse avant tout trade, est immediate.
+    """Declare ou change le capital. Une hausse assouplit toutes les limites en % : elle
+    attend minuit, comme tout assouplissement (app.risk.limits). Exception : tant que le
+    trader n'a jamais ouvert de position, il corrige sa saisie. Une baisse est immediate.
     La transaction est validee par l'appelant, qui a verrouille le compte (lock_user)."""
     account = get_account(session, user_id)
     if account is None:
@@ -66,7 +62,7 @@ def change_capital(session: Session, user_id: int, requested: float, now: dateti
     else:
         account.capital = capital_at(account, now)
         account.pending_capital = account.pending_effective_at = None
-        if requested > account.capital and traded_today(session, user_id, now):
+        if requested > account.capital and has_traded(session, user_id):
             account.pending_capital, account.pending_effective_at = requested, next_midnight(now)
         else:
             account.capital = requested
@@ -123,6 +119,12 @@ def unrealized_pnl(positions: Sequence[Position], prices: Mapping[str, Price]) -
     return sum(pnl_at(p, _price_of(p, prices)) for p in positions)
 
 
+def unrealized_losses(positions: Sequence[Position], prices: Mapping[str, Price]) -> float:
+    """Pertes latentes seules, pour la perte du jour (0 ou negatif). Le gain latent d'une
+    position n'y compense pas la perte d'une autre : il peut disparaitre a tout moment."""
+    return sum(min(0.0, pnl_at(p, _price_of(p, prices))) for p in positions)
+
+
 def open_value(positions: Sequence[Position], prices: Mapping[str, Price]) -> float:
     """Valeur des positions ouvertes au prix du moment. Achats et ventes s'ajoutent :
     une vente expose autant qu'un achat."""
@@ -150,9 +152,10 @@ def realized_pnl(session: Session, user_id: int, since: datetime | None = None) 
     return float(session.exec(query).one() or 0)
 
 
-def day_state(session: Session, account: PaperAccount, latent: float, now: datetime) -> DayState:
-    """La journee du trader, de minuit a minuit a Paris. Une position prise aujourd'hui
-    compte meme fermee : fermer ne « rend » pas son trade."""
+def day_state(session: Session, account: PaperAccount, losses: float, now: datetime) -> DayState:
+    """La journee du trader, de minuit a minuit a Paris. `losses` : ses pertes latentes
+    (unrealized_losses). Une position prise aujourd'hui compte meme fermee : fermer ne
+    « rend » pas son trade."""
     start, user_id, until = day_start(now), account.user_id, account.loss_blocked_until
     taken = select(func.count()).where(
         Position.user_id == user_id, col(Position.opened_at) >= start
@@ -160,7 +163,7 @@ def day_state(session: Session, account: PaperAccount, latent: float, now: datet
     return DayState(
         trades=session.exec(taken).one(),
         realized_pnl=realized_pnl(session, user_id, start),
-        unrealized_pnl=latent,
+        unrealized_pnl=losses,
         loss_already_blocked=until is not None and now < as_utc(until),
     )
 
@@ -180,13 +183,12 @@ def account_state(
     session: Session, account: PaperAccount, prices: Mapping[str, Price], now: datetime
 ) -> AccountState:
     positions = open_positions(session, account.user_id)
-    latent = unrealized_pnl(positions, prices)
     return AccountState(
         account=account,
         capital=capital_at(account, now),
-        day=day_state(session, account, latent, now),
+        day=day_state(session, account, unrealized_losses(positions, prices), now),
         realized=realized_pnl(session, account.user_id),
-        unrealized=latent,
+        unrealized=unrealized_pnl(positions, prices),
         at_stake=at_stake(positions, prices),
         open_count=len(positions),
     )

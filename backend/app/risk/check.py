@@ -81,6 +81,7 @@ class DayState:
 
     trades: int
     realized_pnl: float
+    # Somme des positions ouvertes en perte seulement (portfolio.unrealized_losses).
     unrealized_pnl: float
     # La limite de perte a deja bloque le trader aujourd'hui : elle reste atteinte
     # jusqu'a minuit, meme si le prix remonte.

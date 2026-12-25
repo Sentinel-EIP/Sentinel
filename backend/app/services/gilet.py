@@ -82,8 +82,8 @@ def control(
     order = Order(
         request.side, request.quantity, price.price, request.stop_price, request.target_price
     )
-    latent = portfolio.unrealized_pnl(positions, now_prices)
-    day = portfolio.day_state(session, account, latent, now)
+    losses = portfolio.unrealized_losses(positions, now_prices)
+    day = portfolio.day_state(session, account, losses, now)
     capital = portfolio.capital_at(account, now)
     rules = {kind: s.current for kind, s in rule_states(session, user_id, now).items()}
     exposed = portfolio.open_value(positions, now_prices)
