@@ -2,7 +2,7 @@
 
 Fonctions pures, sans base ni reseau. Les regles viennent du contrat front-back
 (docs/API.md, partie 5), elles-memes reprises de la maquette du MVP :
-- trois limites, chacune avec une valeur et un mode (avertir ou bloquer) ;
+- quatre limites, chacune avec une valeur et un mode (avertir ou bloquer) ;
 - la journee va de minuit a minuit, heure de Paris ;
 - durcir une limite s'applique tout de suite, l'assouplir au minuit suivant.
 """
@@ -27,6 +27,7 @@ class LimitKind(StrEnum):
     RISK_PER_TRADE = "max_risk_per_trade_pct"
     DAILY_TRADES = "max_daily_trades"
     DAILY_LOSS = "max_daily_loss_pct"
+    TOTAL_EXPOSURE = "max_total_exposure_pct"
 
 
 DAILY_KINDS = (LimitKind.DAILY_TRADES, LimitKind.DAILY_LOSS)
@@ -51,16 +52,19 @@ class Bounds:
         return abs(steps - round(steps)) < EPSILON
 
 
-# Valeurs, modes et bornes de la maquette (contrat, partie 5.2).
+# Valeurs, modes et bornes de la maquette (contrat, partie 5.2), sauf l'exposition
+# totale, absente de la maquette et ajoutee le 25/12.
 DEFAULT_RULES = {
     LimitKind.RISK_PER_TRADE: Rule(1.0, Mode.WARN),
     LimitKind.DAILY_TRADES: Rule(8, Mode.BLOCK),
     LimitKind.DAILY_LOSS: Rule(3.0, Mode.BLOCK),
+    LimitKind.TOTAL_EXPOSURE: Rule(100, Mode.BLOCK),
 }
 BOUNDS = {
     LimitKind.RISK_PER_TRADE: Bounds(0.5, 5, 0.5),
     LimitKind.DAILY_TRADES: Bounds(1, 30, 1),
     LimitKind.DAILY_LOSS: Bounds(1, 10, 0.5),
+    LimitKind.TOTAL_EXPOSURE: Bounds(10, 200, 10),
 }
 
 

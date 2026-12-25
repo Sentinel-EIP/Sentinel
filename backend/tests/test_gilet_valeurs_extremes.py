@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.feed import bus
-from tests.gilet_outils import BTC, SAFE, Feed, error_code
+from tests.gilet_outils import BTC, SAFE, Feed, declare, error_code
 
 # Vente avec un stop tres loin : 1 000 000 x (1 000 000 000 - 1 000) en jeu, trop
 # grand pour la base (12 chiffres avant la virgule).
@@ -25,7 +25,9 @@ def test_montant_en_jeu_trop_grand_pour_la_base(trader: TestClient, path: str) -
 
 
 def test_montant_en_jeu_juste_sous_la_limite(trader: TestClient) -> None:
-    # 1 000 x (900 000 000 - 1 000) = 900 milliards : ca s'enregistre.
+    # 1 000 x (900 000 000 - 1 000) = 900 milliards : ca s'enregistre. Capital d'un
+    # million, la valeur de la position : l'exposition totale ne la refuse pas.
+    declare(trader, 1_000_000)
     big = HUGE | {"quantity": 1_000, "stop_price": 900_000_000}
     assert trader.post("/portfolio/positions", json=big).status_code == 201
     assert len(trader.get("/risk/checks").json()) == 1

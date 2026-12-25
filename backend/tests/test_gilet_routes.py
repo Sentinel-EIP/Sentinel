@@ -36,6 +36,7 @@ def test_limites_par_defaut_avant_meme_de_declarer_son_capital(
         "max_risk_per_trade_pct": (1, "warn"),
         "max_daily_trades": (8, "block"),
         "max_daily_loss_pct": (3, "block"),
+        "max_total_exposure_pct": (100, "block"),
     }
     assert not any(r["reached"] or r["blocking"] or r["pending"] for r in rules.values())
 

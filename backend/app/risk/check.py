@@ -123,8 +123,8 @@ class Violation:
     value: float
     message: str
     # Fin du blocage : le minuit suivant pour une limite du jour en mode bloquer.
-    # None en mode avertir, et pour le risque par trade : aucune heure ne le leve,
-    # il faut reduire la position.
+    # None en mode avertir, et pour le risque par trade ou l'exposition totale : aucune
+    # heure ne les leve, il faut reduire la position ou en fermer une autre.
     unblocks_at: datetime | None = None
 
 
@@ -139,9 +139,15 @@ class CheckResult:
 
 
 def check_order(
-    order: Order, rules: Mapping[LimitKind, Rule], day: DayState, capital: float, now: datetime
+    order: Order,
+    rules: Mapping[LimitKind, Rule],
+    day: DayState,
+    capital: float,
+    now: datetime,
+    open_value: float = 0.0,
 ) -> CheckResult:
-    """Le verdict du gilet sur une position a ouvrir.
+    """Le verdict du gilet sur une position a ouvrir. `open_value` : valeur au prix du
+    moment des positions deja ouvertes, 0 s'il n'y en a pas.
 
     block si au moins une limite depassee est en mode bloquer, warn si toutes
     celles depassees sont en mode avertir, ok sinon.
@@ -150,7 +156,11 @@ def check_order(
         raise ValueError("le capital doit etre positif")
     risk = position_risk(order)
     risk_pct = risk.amount / capital * 100
-    violations = _violations(risk_pct, rules, day, capital, now)
+    exposure_pct = (open_value + order.quantity * order.entry_price) / capital * 100
+    violations = (
+        *_position_violations(risk_pct, exposure_pct, rules),
+        *_daily_violations(rules, day, capital, now),
+    )
     return CheckResult(
         decision=_decision(violations),
         amount_at_risk=risk.amount,
@@ -161,20 +171,32 @@ def check_order(
     )
 
 
-def _violations(
-    risk_pct: float, rules: Mapping[LimitKind, Rule], day: DayState, capital: float, now: datetime
-) -> tuple[Violation, ...]:
+def _position_violations(
+    risk_pct: float, exposure_pct: float, rules: Mapping[LimitKind, Rule]
+) -> list[Violation]:
+    """Les limites que cette position ferait depasser : la reduire suffit.
+
+    Le risque ne voit que l'ecart au stop : un stop colle au prix laissait passer une
+    position de mille fois le capital. L'exposition regarde la valeur entiere."""
+    values = {LimitKind.RISK_PER_TRADE: risk_pct, LimitKind.TOTAL_EXPOSURE: exposure_pct}
+    return [
+        _violation(kind, rules[kind], value)
+        for kind, value in values.items()
+        if value > rules[kind].value + EPSILON
+    ]
+
+
+def _daily_violations(
+    rules: Mapping[LimitKind, Rule], day: DayState, capital: float, now: datetime
+) -> list[Violation]:
     found = []
-    per_trade = rules[LimitKind.RISK_PER_TRADE]
-    if risk_pct > per_trade.value + EPSILON:
-        found.append(_violation(LimitKind.RISK_PER_TRADE, per_trade, risk_pct))
     for kind in DAILY_KINDS:
         rule = rules[kind]
         if daily_limit_reached(kind, rule, day, capital):
             value = day.trades if kind is LimitKind.DAILY_TRADES else day_loss_pct(day, capital)
             until = blocked_until(kind, rule, day, capital, now)
             found.append(_violation(kind, rule, value, until))
-    return tuple(found)
+    return found
 
 
 def _decision(violations: tuple[Violation, ...]) -> Decision:
@@ -184,13 +206,16 @@ def _decision(violations: tuple[Violation, ...]) -> Decision:
 
 
 def _fr(number: float) -> str:
-    # 1.6 -> "1,6" ; 1.0 -> "1" : l'ecriture francaise des messages.
-    return f"{round(number, 2):g}".replace(".", ",")
+    # 1.6 -> "1,6" ; 1.0 -> "1" : l'ecriture francaise des messages. Pas de format « g » :
+    # il ecrirait 912345000 en « 9,12345e+08 ».
+    return f"{number:.2f}".rstrip("0").rstrip(".").replace(".", ",")
 
 
 _MESSAGES = {
     LimitKind.RISK_PER_TRADE: "Cette position risque {value} % de votre capital, "
     "votre limite est {limit} %.",
+    LimitKind.TOTAL_EXPOSURE: "Avec cette position, vos positions ouvertes valent {value} % de "
+    "votre capital, votre limite est {limit} %.",
     LimitKind.DAILY_TRADES: "Vous avez pris {value} trades aujourd'hui, votre limite est {limit}.",
     LimitKind.DAILY_LOSS: "Votre perte du jour atteint {value} % de votre capital, "
     "votre limite est {limit} %.",

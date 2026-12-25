@@ -82,7 +82,8 @@ def control(
     day = portfolio.day_state(session, account, latent, now)
     capital = portfolio.capital_at(account, now)
     rules = {kind: s.current for kind, s in rule_states(session, user_id, now).items()}
-    result = check_order(order, rules, day, capital, now)
+    exposed = portfolio.open_value(positions, now_prices)
+    result = check_order(order, rules, day, capital, now, exposed)
     if result.amount_at_risk >= MAX_AMOUNT:
         raise out_of_bounds("quantity", "Montant en jeu trop grand, reduisez la quantite")
     newly_blocked = portfolio.remember_loss_block(

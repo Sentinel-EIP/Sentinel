@@ -130,7 +130,7 @@ def _today(
 
 @router.get("/rules", response_model=list[RuleOut])
 def rules(user: CurrentUser, session: SessionDep, prices: PricesDep) -> list[RuleOut]:
-    """Les trois limites en vigueur, leur etat du jour et les changements en attente."""
+    """Les limites en vigueur, leur etat du jour et les changements en attente."""
     now, uid = datetime.now(UTC), user_id_of(user)
     day, capital = _today(session, uid, prices, now)
     states = risk_rules.rule_states(session, uid, now)
