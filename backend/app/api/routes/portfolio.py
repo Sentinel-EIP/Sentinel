@@ -142,7 +142,7 @@ def declare_capital(
     body: AccountIn, user: CurrentUser, session: SessionDep, prices: PricesDep
 ) -> AccountOut:
     """Declare ou change le capital, base de calcul des limites. Refuse (409) tant
-    qu'une position est ouverte. Une hausse apres un trade du jour attend minuit :
+    qu'une position est ouverte. Une hausse attend minuit, sauf avant la toute premiere position :
     `pending` dit alors quand."""
     uid = user_id_of(user)
     portfolio.lock_user(session, uid)

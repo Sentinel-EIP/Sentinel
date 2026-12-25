@@ -141,8 +141,8 @@ def _today(
         return DayState(trades=0, realized_pnl=0, unrealized_pnl=0), 1.0
     positions = portfolio.open_positions(session, user_id)
     known = known_prices(session, prices, [p.symbol for p in positions])
-    latent = portfolio.unrealized_pnl(positions, known)
-    day = portfolio.day_state(session, account, latent, now)
+    losses = portfolio.unrealized_losses(positions, known)
+    day = portfolio.day_state(session, account, losses, now)
     return day, portfolio.capital_at(account, now)
 
 

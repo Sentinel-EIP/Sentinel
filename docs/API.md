@@ -163,11 +163,12 @@ maquette que les testeurs ont vue. Les écarts voulus sont signalés.
   contrôler ou ouvrir une position répond 409 (`conflict`). `GET /risk/rules`
   répond quand même, avec les valeurs par défaut.
 - **Monter son capital assouplit les limites en %** : avec 10 fois plus de
-  capital, une perte de 3 % devient 0,3 %. Une hausse est donc immédiate tant
-  qu'aucune position n'a été ouverte ou fermée dans la journée ; sinon elle
-  attend le minuit suivant, et `pending` dit laquelle et quand
-  (`{ "capital": 100000, "effective_at": "2026-12-19T23:00:00Z" }`). Une baisse
-  est toujours immédiate. Une nouvelle demande remplace celle en attente.
+  capital, une perte de 3 % devient 0,3 %. Une hausse attend donc le minuit
+  suivant, comme tout assouplissement, et `pending` dit laquelle et quand
+  (`{ "capital": 100000, "effective_at": "2026-12-19T23:00:00Z" }`). Exception :
+  tant que le trader n'a jamais ouvert de position, elle est immédiate, pour
+  corriger une erreur de saisie. Une baisse est toujours immédiate. Une nouvelle
+  demande remplace celle en attente.
 - `equity` = capital + gains réalisés + gains latents (affichage seulement).
 - `at_stake` : le « montant en jeu » de la maquette (#58) : la perte si tous
   les stops des positions ouvertes étaient touchés, au prix du moment. Sans
@@ -189,7 +190,9 @@ maquette que les testeurs ont vue. Les écarts voulus sont signalés.
 - **Perte du jour** (`loss_pct`) : résultat des positions fermées aujourd'hui
   + perte latente des positions ouvertes, en % du capital (**décidé le
   20/12**). Un gain latent ne compte pas : il peut disparaître, il n'efface
-  donc pas une perte déjà réalisée (**précisé le 24/12**). Écart voulu avec la maquette, qui ne compte que le
+  donc ni une perte déjà réalisée (**précisé le 24/12**), ni la perte latente
+  d'une autre position : −400 et +400 en cours font 400 de perte (**précisé le
+  25/12**). `unrealized_pnl`, lui, reste la somme de toutes les positions. Écart voulu avec la maquette, qui ne compte que le
   réalisé : sinon on évite la limite en gardant une position perdante ouverte.
 
 ### 5.2 Les règles du trader
