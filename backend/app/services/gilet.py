@@ -173,12 +173,25 @@ def close_position(
     if position.status != "open":
         raise HTTPException(status.HTTP_409_CONFLICT, "Position deja fermee")
     found = current_prices(session, prices, [position.symbol], now)
-    position.exit_price = found[position.symbol].price
-    position.status, position.closed_at, position.close_reason = "closed", now, "manual"
+    settle(session, position, found[position.symbol].price, "manual", prices, now)
+    session.refresh(position)
+    return position
+
+
+def settle(
+    session: Session,
+    position: Position,
+    price: float,
+    reason: str,
+    prices: LatestPrices,
+    now: datetime,
+) -> None:
+    """Ecrit la fermeture et valide la transaction. L'appelant tient le verrou du trader et
+    a verifie que la position est ouverte."""
+    position.status, position.exit_price = "closed", price
+    position.closed_at, position.close_reason = now, reason
     session.add(position)
     # La perte qu'on vient de realiser peut toucher la limite, et un gain realise juste
     # apres l'effacerait.
-    loss_block.note(session, user_id, prices, now)
+    loss_block.note(session, position.user_id, prices, now)
     session.commit()
-    session.refresh(position)
-    return position

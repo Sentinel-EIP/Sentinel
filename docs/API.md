@@ -377,8 +377,8 @@ peut plus en ouvrir (404).
 
 - `pnl` : latent si la position est ouverte (`null` sans prix connu), réalisé si
   elle est fermée ; `pnl_pct` est en % de la valeur de la position à l'entrée.
-- `close_reason` : `manual` dans cette version. `stop_loss`, `take_profit` et
-  `stop_out` sont prêts en base (contrat v0.2 de Sentinel-Lab).
+- `close_reason` : `manual` (le trader a fermé), `stop_loss` ou `take_profit` (fermeture
+  automatique, ci-dessous). `stop_out` est prêt en base (contrat v0.2 de Sentinel-Lab).
 
 - `mode` : `simulation` pour toute la bêta ; `real` viendra avec le pont MT5
   (#179).
@@ -391,8 +391,18 @@ peut plus en ouvrir (404).
 - `status` absent : toutes les positions. `limit` : 50 par défaut, de 1 à 500.
 - Ordres au marché seulement : pas d'ordre limite dans cette version (la
   maquette ouvre d'ailleurs un ordre limite tout de suite, à l'entrée saisie).
-- Pas de clôture automatique au stop ou à l'objectif : le trader ferme
-  lui-même. Prévu ensuite (le worker surveillera les prix).
+- **Fermeture automatique** : chaque seconde, le serveur ferme les positions simulées dont
+  le stop ou l'objectif est atteint. Achat : stop si le prix est inférieur ou égal, objectif
+  s'il est supérieur ou égal ; l'inverse pour une vente.
+  - `exit_price` est le **prix du moment**, pas celui du stop : si le prix saute de 88 100 à
+    87 900, un stop à 88 000 sort à 87 900, comme chez un courtier.
+  - La perte compte dans la perte du jour et peut déclencher le blocage (5.2).
+  - Prix en direct coupé ou actif retiré du suivi : rien ne se ferme tout seul. Au retour des
+    prix, la position se ferme au prix du moment si le niveau est encore dépassé.
+  - Un stop ou un objectif du mauvais côté du prix d'entrée est ignoré.
+  - Une position peut donc se fermer sans action du trader : le front relit
+    `/portfolio/positions` régulièrement, et une fermeture à la main peut répondre 409
+    (« Position déjà fermée »).
 - **Pas de trade passé à noter à la main dans cette version (décidé le
   20/12).** La maquette a « Ajouter une position » pour noter un trade pris
   ailleurs. Écarté pour la bêta : l'analyse du comportement repose sur des
