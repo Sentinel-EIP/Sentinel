@@ -123,6 +123,12 @@ def unrealized_pnl(positions: Sequence[Position], prices: Mapping[str, Price]) -
     return sum(pnl_at(p, _price_of(p, prices)) for p in positions)
 
 
+def open_value(positions: Sequence[Position], prices: Mapping[str, Price]) -> float:
+    """Valeur des positions ouvertes au prix du moment. Achats et ventes s'ajoutent :
+    une vente expose autant qu'un achat."""
+    return sum(p.quantity * _price_of(p, prices) for p in positions)
+
+
 def at_stake(positions: Sequence[Position], prices: Mapping[str, Price]) -> float:
     """Perte si tous les stops etaient touches, au prix du moment. Sans stop, ou une
     fois le stop depasse, toute la position compte."""

@@ -106,6 +106,8 @@ def test_les_valeurs_par_defaut_sont_celles_de_la_maquette() -> None:
         LimitKind.RISK_PER_TRADE: Rule(1, Mode.WARN),
         LimitKind.DAILY_TRADES: Rule(8, Mode.BLOCK),
         LimitKind.DAILY_LOSS: Rule(3, Mode.BLOCK),
+        # Absente de la maquette, ajoutee le 25/12 : pas plus que son capital.
+        LimitKind.TOTAL_EXPOSURE: Rule(100, Mode.BLOCK),
     }
     assert all(BOUNDS[k].accepts(r.value) for k, r in DEFAULT_RULES.items())
 
