@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
 import { ApiError } from "../api/client";
 import { useAuth } from "../store/useAuth";
@@ -26,12 +26,32 @@ function invitationToken(): string | null {
 
 export default function LoginForm() {
   const { login, register } = useAuth();
-  const [token] = useState(invitationToken);
+  const [token, setToken] = useState(invitationToken);
   const mode = token ? "register" : "login";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Un nouveau lien colle dans le meme onglet ne change que le fragment : la page
+  // ne se recharge pas, il faut relire le jeton.
+  useEffect(() => {
+    const reread = () => {
+      setToken(invitationToken());
+      setError(null);
+    };
+    window.addEventListener("hashchange", reread);
+    return () => window.removeEventListener("hashchange", reread);
+  }, []);
+
+  // Compte deja cree avec ce lien (reponse perdue, lien rouvert) : sans ce bouton, il
+  // faudrait modifier l'adresse a la main pour se connecter.
+  function haveAccount() {
+    window.history.replaceState(null, "", "/");
+    setToken(null);
+    setPassword("");
+    setError(null);
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -45,7 +65,8 @@ export default function LoginForm() {
         await login(email, password);
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Erreur inattendue");
+      // Reponse a un lien remplace entre-temps : elle ne dit rien du nouveau.
+      if (token === invitationToken()) setError(err instanceof ApiError ? err.message : "Erreur inattendue");
     } finally {
       setBusy(false);
     }
@@ -113,6 +134,24 @@ export default function LoginForm() {
       >
         {mode === "login" ? "Se connecter" : "Creer le compte"}
       </button>
+      {mode === "register" && (
+        <button
+          type="button"
+          onClick={haveAccount}
+          style={{
+            width: "100%",
+            minHeight: "var(--touch-target-min)",
+            marginTop: "var(--space-2)",
+            background: "transparent",
+            color: "var(--text-secondary)",
+            border: "none",
+            font: "inherit",
+            cursor: "pointer",
+          }}
+        >
+          J'ai deja un compte
+        </button>
+      )}
     </form>
   );
 }

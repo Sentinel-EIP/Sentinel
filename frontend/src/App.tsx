@@ -2,13 +2,21 @@ import { useEffect } from "react";
 
 import HealthBadge from "./components/HealthBadge";
 import LoginForm from "./components/LoginForm";
+import LogoutButton from "./components/LogoutButton";
+import SessionNotice from "./components/SessionNotice";
 import { useAuth } from "./store/useAuth";
 
 export default function App() {
-  const { user, restore, logout } = useAuth();
+  const { user, restore } = useAuth();
 
   useEffect(() => {
     void restore();
+    // Retour sur l'onglet : la session a pu se terminer, ou changer de compte dans un autre.
+    const check = () => {
+      if (document.visibilityState === "visible") void restore();
+    };
+    document.addEventListener("visibilitychange", check);
+    return () => document.removeEventListener("visibilitychange", check);
   }, [restore]);
 
   return (
@@ -29,26 +37,12 @@ export default function App() {
         {user && (
           <>
             <span style={{ color: "var(--text-secondary)" }}>{user.email}</span>
-            <button
-              type="button"
-              onClick={() => void logout()}
-              style={{
-                minHeight: "var(--touch-target-min)",
-                background: "transparent",
-                color: "var(--text-secondary)",
-                border: "1px solid var(--border-strong)",
-                borderRadius: "var(--radius-sm)",
-                padding: "0 var(--space-3)",
-                font: "inherit",
-                cursor: "pointer",
-              }}
-            >
-              Deconnexion
-            </button>
+            <LogoutButton />
           </>
         )}
       </header>
       <main style={{ padding: "var(--space-5)" }}>
+        <SessionNotice />
         {user ? (
           <p style={{ color: "var(--text-secondary)" }}>Connecte en tant que {user.email}.</p>
         ) : (
