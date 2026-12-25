@@ -385,7 +385,7 @@ le verdict **avant** le clic. Rien n'est ouvert.
 
 | Route | Rôle |
 |---|---|
-| `POST /portfolio/positions` | ouvrir : le corps de `/risk/check`, plus `"acknowledge_warnings": true` si le trader a vu les avertissements |
+| `POST /portfolio/positions` | ouvrir : le corps de `/risk/check`, plus `"acknowledge_warnings": true` si le trader a vu les avertissements, et un `client_order_id` contre le double clic (ci-dessous) |
 | `GET /portfolio/positions?status=open\|closed&limit` | ses positions, les plus récentes d'abord, avec le gain latent des ouvertes |
 | `PATCH /portfolio/positions/{id}` | changer ou retirer le stop ou l'objectif d'une position ouverte |
 | `POST /portfolio/positions/{id}/close` | fermer au prix du moment |
@@ -401,6 +401,31 @@ le verdict **avant** le clic. Rien n'est ouvert.
   demande avec `acknowledge_warnings: true` si le trader confirme
   (maquette : « Prendre quand même »).
 - sinon : **201**, la position ouverte au prix du moment.
+
+**Un double clic n'ouvre qu'une position** (#356). Le front choisit un identifiant pour
+chaque position à ouvrir et le met dans le corps : `client_order_id`, un UUID (même nom
+que dans le contrat v0.2 de Sentinel-Lab).
+
+```json
+{ "symbol": "BTCUSDC", "side": "long", "quantity": 0.05, "stop_price": 88000,
+  "client_order_id": "c7f1e2a4-0b6d-4a8e-9d55-3f2b1c9e7a10" }
+```
+
+- **Le même identifiant renvoyé rend la position déjà ouverte** (201), sans nouveau
+  contrôle, sans trade de plus et sans ligne de plus au journal. C'est vrai même si elle a
+  été fermée depuis, si son stop a changé ou si les prix sont coupés : lire `status`.
+- **Côté front** : un identifiant par formulaire, créé à son ouverture
+  (`crypto.randomUUID()`, disponible en https et sur localhost). Garder le même tant que la
+  position n'est pas ouverte : second clic, coupure réseau, avertissement à confirmer, stop
+  corrigé après un refus. En créer un nouveau pour la position suivante.
+- Un refus (409) ou une erreur ne consomme pas l'identifiant.
+- Le même identifiant avec un autre contenu (actif, sens, quantité, stop ou objectif) : 422
+  sur `client_order_id`. Rendre la première position ferait croire au trader qu'il a ouvert
+  ce qu'il vient de saisir. `acknowledge_warnings` ne compte pas.
+- **Ce 422 veut dire qu'une position a déjà été ouverte** avec cet identifiant. Exemple : la
+  réponse s'est perdue, puis le trader a corrigé sa quantité. Relire `/portfolio/positions`
+  et la lui montrer, au lieu de lui laisser croire que rien n'est ouvert.
+- Sans identifiant, chaque demande ouvre une position : deux clics en ouvrent deux.
 
 **Une sortie n'est jamais bloquée par le gilet** : fermer une position marche
 même pendant un blocage (maquette #43). Il faut seulement un prix du moment
