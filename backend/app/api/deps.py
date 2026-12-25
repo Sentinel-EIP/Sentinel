@@ -3,7 +3,7 @@ ouverture d'une session avec son cookie."""
 
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Response, status
+from fastapi import Depends, HTTPException, Path, Response, status
 from fastapi.security import APIKeyCookie
 from sqlmodel import Session
 
@@ -17,6 +17,9 @@ from app.services.accounts import open_session, resolve_session
 SESSION_COOKIE = get_settings().session_cookie
 
 SessionDep = Annotated[Session, Depends(get_session)]
+# Identifiant dans une adresse : INTEGER en base. Au-dela, PostgreSQL refuse la
+# requete ; sans cette borne, l'API repondait 500 au lieu de 422.
+RowId = Annotated[int, Path(le=2**31 - 1, ge=-(2**31))]
 # Cookie httpOnly pose par start_session (decrit dans /docs).
 _session_cookie = APIKeyCookie(name=SESSION_COOKIE, auto_error=False)
 SessionToken = Annotated[str | None, Depends(_session_cookie)]

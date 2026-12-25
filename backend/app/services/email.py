@@ -19,19 +19,20 @@ def send(to: str, subject: str, body: str) -> bool:
     if not settings.SMTP_HOST:
         log.info("email.not_configured", subject=subject)
         return False
-    message = EmailMessage()
-    message["From"] = settings.SMTP_FROM
-    message["To"] = to
-    message["Subject"] = subject
-    message.set_content(body)
     try:
+        message = EmailMessage()
+        message["From"] = settings.SMTP_FROM
+        message["To"] = to
+        message["Subject"] = subject
+        message.set_content(body)
         with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as smtp:
             if settings.SMTP_STARTTLS:
                 smtp.starttls(context=ssl.create_default_context())
             if settings.SMTP_USER:
                 smtp.login(settings.SMTP_USER, settings.SMTP_PASSWORD.get_secret_value())
             smtp.send_message(message)
-    except (OSError, smtplib.SMTPException) as exc:
+    # ValueError, AttributeError : adresse que le module email ne sait pas ecrire.
+    except (OSError, smtplib.SMTPException, ValueError, AttributeError) as exc:
         log.warning("email.failed", subject=subject, error=type(exc).__name__)
         return False
     log.info("email.sent", subject=subject)

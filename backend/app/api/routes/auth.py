@@ -6,9 +6,10 @@ plus venir de l'application (controle de l'origine, app.core.origin).
 """
 
 from datetime import UTC, datetime
+from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Response, status
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
@@ -20,7 +21,27 @@ from app.services import accounts, audit, email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-Email = Field(max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", examples=["alice@example.com"])
+EMAIL_MAX = 254
+
+
+def _fits_once_normalized(email: str) -> str:
+    # Mettre en minuscules peut allonger un texte (« İ » devient deux caracteres).
+    if len(accounts.normalize_email(email)) > EMAIL_MAX:
+        raise ValueError("email trop long")
+    return email
+
+
+# Ni caractere de controle (PostgreSQL refuse l'octet nul, un en-tete d'email refuse les
+# autres), ni crochets : aucune adresse reelle de testeur n'en a.
+Email = Annotated[
+    str,
+    Field(
+        max_length=EMAIL_MAX,
+        pattern=r"^[^@\s\x00-\x1f\x7f\[\]]+@[^@\s\x00-\x1f\x7f\[\]]+\.[^@\s\x00-\x1f\x7f\[\]]+$",
+        examples=["alice@example.com"],
+    ),
+    AfterValidator(_fits_once_normalized),
+]
 # Regle du mot de passe : a l'inscription et a chaque changement seulement.
 Password = Field(min_length=12, max_length=128)
 Token = Field(min_length=20, max_length=128)
@@ -44,7 +65,7 @@ class TokenIn(BaseModel):
 
 
 class ForgotIn(BaseModel):
-    email: str = Email
+    email: Email
 
 
 class ResetIn(BaseModel):
