@@ -207,8 +207,13 @@ Chaque limite a une **valeur** et un **mode** choisi par le trader :
 **Un blocage par la perte du jour tient jusqu'à minuit**, même si la perte repasse
 ensuite sous la limite (le prix remonte, un trade gagnant est fermé) : la limite
 sert à s'arrêter une fois touchée. Il est retenu dès que l'API l'a constaté
-(`GET /risk/rules`, `POST /risk/check` ou une ouverture). En mode `warn`, rien n'est
-retenu : l'avertissement suit la perte du moment.
+(`GET /risk/rules`, `POST /risk/check`, une ouverture ou une fermeture), avec les prix du
+moment : si le flux est coupé, seule la perte déjà réalisée peut le déclencher. En mode
+`warn`, rien n'est retenu : l'avertissement suit la perte du moment.
+
+La perte latente d'une position gardée ouverte compte **chaque jour**. Si elle atteint la
+limite à elle seule, le blocage revient après minuit tant que la position reste ouverte :
+le message de la limite le dit.
 
 Les quatre limites existent toujours, avec leurs valeurs par défaut entre
 parenthèses (celles de la maquette, sauf l'exposition totale, qu'elle n'a pas) ;
@@ -340,6 +345,11 @@ le verdict **avant** le clic. Rien n'est ouvert.
 **Une sortie n'est jamais bloquée par le gilet** : fermer une position marche
 même pendant un blocage (maquette #43). Il faut seulement un prix du moment
 (sinon 503 `price_unavailable`). Position déjà fermée : 409.
+
+**Actif retiré du suivi** (paire arrêtée par la plateforme, changement de devise) : il
+n'aura plus de prix en direct. Ses positions se ferment au dernier prix connu, sinon à la
+dernière clôture d'une heure, et ce prix sert aussi au calcul de la perte du jour. On ne
+peut plus en ouvrir (404).
 
 ```json
 {

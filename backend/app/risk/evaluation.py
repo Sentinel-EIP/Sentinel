@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from itertools import pairwise
 
 from app.risk.alerts import DEFAULT_THRESHOLDS
-from app.risk.check import CheckResult, french_number
+from app.risk.check import CheckResult, apart, french_number
 from app.risk.limits import EPSILON
 
 MODEL_VERSION = "eval-0.1"
@@ -81,7 +81,7 @@ def average_true_range(
 
 
 def _risk(check: CheckResult, limit_pct: float) -> tuple[float, Point]:
-    risk, limit = french_number(check.risk_pct), french_number(limit_pct)
+    risk, limit = apart(check.risk_pct, limit_pct), french_number(limit_pct)
     text = f"Risque de {risk} % du capital, pour une limite de {limit} %"
     over = check.risk_pct > limit_pct + EPSILON
     code = "risk_above_limit" if over else "risk_within_limit"

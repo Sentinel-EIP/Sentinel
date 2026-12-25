@@ -5,7 +5,7 @@ Le controle ne regarde que l'ouverture : une sortie n'est jamais bloquee.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 
@@ -202,8 +202,17 @@ def _daily_violations(
         if daily_limit_reached(kind, rule, day, capital):
             value = day.trades if kind is LimitKind.DAILY_TRADES else day_loss_pct(day, capital)
             until = blocked_until(kind, rule, day, capital, now)
-            found.append(_violation(kind, rule, value, until))
+            violation = _violation(kind, rule, value, until)
+            if kind is LimitKind.DAILY_LOSS and _comes_back_tomorrow(rule, day, capital):
+                violation = replace(violation, message=f"{violation.message} {_COMES_BACK}")
+            found.append(violation)
     return found
+
+
+def _comes_back_tomorrow(rule: Rule, day: DayState, capital: float) -> bool:
+    """La perte latente atteint la limite a elle seule : sans fermer, minuit ne change rien."""
+    latent = DayState(trades=0, realized_pnl=0.0, unrealized_pnl=day.unrealized_pnl)
+    return day_loss_pct(latent, capital) >= rule.value - EPSILON
 
 
 def _decision(violations: tuple[Violation, ...]) -> Decision:
@@ -212,10 +221,10 @@ def _decision(violations: tuple[Violation, ...]) -> Decision:
     return Decision.WARN if violations else Decision.OK
 
 
-def french_number(number: float) -> str:
+def french_number(number: float, decimals: int = 2) -> str:
     # 1.6 -> "1,6" ; 1.0 -> "1" : l'ecriture francaise des messages. Pas de format « g » :
     # il ecrirait 912345000 en « 9,12345e+08 ».
-    return f"{number:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+    return f"{number:.{decimals}f}".rstrip("0").rstrip(".").replace(".", ",")
 
 
 _MESSAGES = {
@@ -236,11 +245,24 @@ _LOSS_ALREADY_BLOCKED = (
 )
 
 
+_COMES_BACK = "Vos positions ouvertes suffisent a l'atteindre : demain aussi, si vous les gardez."
+
+
+def apart(value: float, limit: float) -> str:
+    """La valeur, avec assez de decimales pour ne pas s'ecrire comme la limite quand elle
+    en differe : jamais « risque 1 %, votre limite est 1 % »."""
+    for decimals in range(2, 7):
+        text = french_number(value, decimals)
+        if text != french_number(limit, decimals):
+            break
+    return text
+
+
 def _violation(
     kind: LimitKind, rule: Rule, value: float, unblocks_at: datetime | None = None
 ) -> Violation:
     template = _MESSAGES[kind]
     if kind is LimitKind.DAILY_LOSS and value < rule.value - EPSILON:
         template = _LOSS_ALREADY_BLOCKED
-    message = template.format(value=french_number(value), limit=french_number(rule.value))
+    message = template.format(value=apart(value, rule.value), limit=french_number(rule.value))
     return Violation(kind, rule.mode, rule.value, value, message, unblocks_at)

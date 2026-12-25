@@ -51,6 +51,10 @@ class Bounds:
         steps = (value - self.minimum) / self.step
         return abs(steps - round(steps)) < EPSILON
 
+    def snap(self, value: float) -> float:
+        """La valeur exacte du pas : 1.0000000005 trade serait compte comme 2."""
+        return self.minimum + round((value - self.minimum) / self.step) * self.step
+
 
 # Valeurs, modes et bornes de la maquette (contrat, partie 5.2), sauf l'exposition
 # totale, absente de la maquette et ajoutee le 25/12.
