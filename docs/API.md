@@ -14,7 +14,8 @@ appeler, ce qu'il reçoit, et comment réagir aux erreurs. Issue : #182.
 Les schémas exacts (champs, types, valeurs permises) sont générés par FastAPI
 depuis le code :
 
-- `http://localhost:8000/docs` en dev (Swagger) ;
+- `http://localhost:8000/docs` en dev (Swagger). Les routes du gilet y ont des
+  exemples prêts à envoyer, pour un capital de 10 000 (menu « Examples ») ;
 - `http://localhost:8000/openapi.json` : à donner à `openapi-typescript` pour
   générer les types TypeScript du front, au lieu de les écrire à la main.
 
