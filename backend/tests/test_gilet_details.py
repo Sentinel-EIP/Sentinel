@@ -49,6 +49,22 @@ def test_message_de_la_perte_du_jour() -> None:
     )
 
 
+def test_le_message_ne_dit_jamais_1_pour_une_limite_de_1() -> None:
+    # 100,4 en jeu sur 10 000 : 1,004 %.
+    order = Order(Side.LONG, 1, 1_000, stop_price=899.6)
+    day = DayState(trades=0, realized_pnl=0, unrealized_pnl=0)
+    [violation] = check_order(order, DEFAULT_RULES, day, 10_000, NOW).violations
+    assert violation.message == (
+        "Cette position risque 1,004 % de votre capital, votre limite est 1 %."
+    )
+
+
+def test_un_seuil_presque_exact_est_ramene_au_pas(trader: TestClient) -> None:
+    # Garde tel quel, 1.0000000005 laisserait passer 2 trades.
+    rule = {"value": 1.0000000005, "mode": "block"}
+    assert trader.put("/risk/rules/max_daily_trades", json=rule).json()["value"] == 1
+
+
 @pytest.mark.parametrize(
     ("stop", "target"), [(1_000, 1_100), (950, 1_000)], ids=["stop au prix", "objectif au prix"]
 )

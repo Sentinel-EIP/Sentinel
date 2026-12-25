@@ -17,6 +17,7 @@ from app.risk.check import DayState, Decision, Side, StopIssue, blocked_until, d
 from app.risk.limits import BOUNDS, DAILY_KINDS, LimitKind, Mode, Rule, RuleState
 from app.services import gilet, portfolio, risk_rules
 from app.services.market import Symbol
+from app.services.pricing import known_prices
 
 router = APIRouter(prefix="/risk", tags=["gilet"])
 
@@ -123,7 +124,8 @@ def _today(
     if account is None:
         return DayState(trades=0, realized_pnl=0, unrealized_pnl=0), 1.0
     positions = portfolio.open_positions(session, user_id)
-    latent = portfolio.unrealized_pnl(positions, prices.known(p.symbol for p in positions))
+    known = known_prices(session, prices, [p.symbol for p in positions])
+    latent = portfolio.unrealized_pnl(positions, known)
     return portfolio.day_state(session, user_id, latent, now), account.capital
 
 
@@ -150,7 +152,9 @@ def change_rule(
     portfolio.lock_user(session, uid)
     # Avant d'enregistrer : une erreur ici ne laisse pas un changement a moitie annonce.
     day, capital = _today(session, uid, prices, now)
-    state = risk_rules.change_rule(session, uid, kind, Rule(body.value, body.mode), now)
+    state = risk_rules.change_rule(
+        session, uid, kind, Rule(bounds.snap(body.value), body.mode), now
+    )
     session.commit()
     return _rule_out(kind, state, day, capital, now)
 

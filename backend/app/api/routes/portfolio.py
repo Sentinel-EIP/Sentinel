@@ -16,6 +16,7 @@ from app.models.base import as_utc
 from app.risk.check import Side, day_loss_pct
 from app.risk.limits import trading_day
 from app.services import gilet, portfolio
+from app.services.pricing import known_prices
 
 router = APIRouter(prefix="/portfolio", tags=["portfolio"])
 
@@ -104,7 +105,8 @@ def _read_account(
     session: SessionDep, account: PaperAccount, prices: PricesDep, now: datetime
 ) -> AccountOut:
     symbols = [p.symbol for p in portfolio.open_positions(session, account.user_id)]
-    return _account_out(portfolio.account_state(session, account, prices.known(symbols), now), now)
+    known = known_prices(session, prices, symbols)
+    return _account_out(portfolio.account_state(session, account, known, now), now)
 
 
 @router.get("/account", response_model=AccountOut)
@@ -146,7 +148,7 @@ def positions(
 ) -> list[PositionOut]:
     """Ses positions, les plus recentes d'abord, avec le gain latent des ouvertes."""
     found = portfolio.list_positions(session, user_id_of(user), status, limit)
-    known = prices.known(p.symbol for p in found if p.status == "open")
+    known = known_prices(session, prices, [p.symbol for p in found if p.status == "open"])
     return [_position_out(p, known) for p in found]
 
 
