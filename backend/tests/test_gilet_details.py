@@ -12,7 +12,7 @@ from app.core.errors import ApiError
 from app.feed.latest import LatestPrices
 from app.risk.check import DayState, Order, Side, check_order, reward_risk_ratio
 from app.risk.limits import DEFAULT_RULES, Mode, Rule, RuleState, day_start, request_change
-from tests.gilet_outils import BTC, SAFE, Feed, seed
+from tests.gilet_outils import BTC, SAFE, Feed, error_code, seed, yesterday
 
 NOW = datetime(2026, 12, 25, 18, 0, tzinfo=UTC)
 
@@ -89,6 +89,36 @@ def test_une_position_fermee_garde_son_prix_de_sortie(trader: TestClient, engine
     seed(engine)
     shown = {p["id"]: p for p in trader.get("/portfolio/positions").json()}[closed]
     assert (shown["current_price"], shown["pnl"]) == (None, -100)
+
+
+def test_la_perte_d_une_position_prise_hier_compte_le_jour_ou_on_la_ferme(
+    trader: TestClient, engine: Engine
+) -> None:
+    seed(engine, opened_at=yesterday(), exit_price=700)
+    today = trader.get("/portfolio/account").json()["today"]
+    assert (today["loss_pct"], today["trades"]) == (3, 0)
+    assert error_code(trader.post("/portfolio/positions", json=SAFE)) == (409, "risk_blocked")
+
+
+def test_stop_depasse_toute_la_position_est_en_jeu(
+    trader: TestClient, engine: Engine, feed: Feed
+) -> None:
+    # Rien ne ferme au stop : une fois le prix dessous, il ne protege plus rien.
+    seed(engine, quantity=2)
+    assert trader.get("/portfolio/account").json()["at_stake"] == 100
+    feed.price(BTC, 900)
+    assert trader.get("/portfolio/account").json()["at_stake"] == 1_800
+
+
+def test_une_vente_qui_vient_de_s_ouvrir_affiche_zero_pas_moins_zero(trader: TestClient) -> None:
+    r = trader.post("/portfolio/positions", json=SAFE | {"side": "short", "stop_price": 1_050})
+    assert '"pnl":0.0,"pnl_pct":0.0' in r.text
+
+
+def test_le_journal_se_limite(trader: TestClient) -> None:
+    ids = [trader.post("/portfolio/positions", json=SAFE).json()["id"] for _ in range(2)]
+    [last] = trader.get("/risk/checks", params={"limit": 1}).json()
+    assert last["position_id"] == ids[1]
 
 
 @pytest.mark.parametrize(
