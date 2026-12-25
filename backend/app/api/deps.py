@@ -32,6 +32,12 @@ def get_current_user(session: SessionDep, token: SessionToken) -> User:
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
+def user_id_of(user: User) -> int:
+    """L'identifiant du compte connecte, lu en base : jamais absent."""
+    assert user.id is not None  # noqa: S101 - affine le type pour mypy, jamais faux
+    return user.id
+
+
 def get_current_admin(user: CurrentUser) -> User:
     if not user.is_admin:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Reserve aux administrateurs")

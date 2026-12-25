@@ -8,7 +8,7 @@ Fonctions pures, sans base ni reseau. Les regles viennent du contrat front-back
 """
 
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from enum import StrEnum
 from zoneinfo import ZoneInfo
 
@@ -50,6 +50,10 @@ class Bounds:
         steps = (value - self.minimum) / self.step
         return abs(steps - round(steps)) < EPSILON
 
+    def snap(self, value: float) -> float:
+        """La valeur exacte du pas : 1.0000000005 trade serait compte comme 2."""
+        return self.minimum + round((value - self.minimum) / self.step) * self.step
+
 
 # Valeurs, modes et bornes de la maquette (contrat, partie 5.2).
 DEFAULT_RULES = {
@@ -76,14 +80,20 @@ def trading_day(now: datetime) -> date:
     return now.astimezone(PARIS).date()
 
 
+def day_start(now: datetime) -> datetime:
+    """Le debut du jour du gilet : minuit a Paris, au plus tard now. En UTC."""
+    return datetime.combine(trading_day(now), time(0), tzinfo=PARIS).astimezone(UTC)
+
+
 def next_midnight(now: datetime) -> datetime:
     """Le prochain minuit a Paris, strictement apres now (jamais l'instant present).
+    En UTC : l'API renvoie cette heure telle quelle (docs/API.md, conventions).
 
     zoneinfo gere les changements d'heure : minuit a Paris vaut 23:00 UTC l'hiver,
     22:00 UTC l'ete. Le changement d'heure a lieu la nuit (2 h ou 3 h), jamais a minuit.
     """
     tomorrow = trading_day(now) + timedelta(days=1)
-    return datetime.combine(tomorrow, time(0), tzinfo=PARIS)
+    return datetime.combine(tomorrow, time(0), tzinfo=PARIS).astimezone(UTC)
 
 
 @dataclass(frozen=True)

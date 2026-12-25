@@ -30,13 +30,32 @@ class ErrorDetail(BaseModel):
 
 
 class ErrorBody(BaseModel):
-    code: str  # derive du statut HTTP : not_found, conflict, validation_error...
+    code: str  # derive du statut HTTP (not_found, conflict...), ou precis (ApiError)
     message: str
-    details: list[ErrorDetail] | None = None  # requete invalide (422) seulement
+    # Requete invalide (422) : la liste des champs refuses. Refus du gilet (409) :
+    # le controle complet.
+    details: list[ErrorDetail] | dict[str, Any] | None = None
 
 
 class ErrorOut(BaseModel):
     error: ErrorBody
+
+
+class ApiError(StarletteHTTPException):
+    """Erreur avec un `code` precis, quand le statut HTTP ne suffit pas au front :
+    risk_blocked et risk_warning sont deux 409 differentes."""
+
+    def __init__(self, status_code: int, code: str, message: str, details: Any = None) -> None:
+        super().__init__(status_code, message)
+        self.code = code
+        self.details = details
+
+
+def out_of_bounds(field: str, message: str) -> ApiError:
+    """Un champ du corps refuse par une regle que son type ne sait pas dire. Meme
+    forme qu'une requete invalide ordinaire."""
+    detail = {"loc": ["body", field], "message": message, "type": "out_of_bounds"}
+    return ApiError(422, "validation_error", "Requete invalide", [detail])
 
 
 # Reponse « default » de chaque route dans l'OpenAPI : toute erreur a ce format.
@@ -74,6 +93,8 @@ def status_code_name(status_code: int) -> str:
 # enregistre que pour son type d'exception, d'ou le cast.
 async def http_error(_: Request, error: Exception) -> JSONResponse:
     exc = cast(StarletteHTTPException, error)
+    if isinstance(exc, ApiError):
+        return error_response(exc.status_code, exc.code, str(exc.detail), exc.details)
     return error_response(
         exc.status_code,
         status_code_name(exc.status_code),

@@ -6,7 +6,18 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_fastapi_instrumentator import Instrumentator
 
-from app.api.routes import admin, analysis, auth, health, live, market, risk, users
+from app.api.routes import (
+    admin,
+    analysis,
+    auth,
+    gilet,
+    health,
+    live,
+    market,
+    portfolio,
+    risk,
+    users,
+)
 from app.core.config import Settings, get_settings
 from app.core.errors import ERROR_RESPONSES, install_error_handlers
 from app.core.logging import REQUEST_ID_HEADER, configure_logging, log, request_id_middleware
@@ -78,6 +89,8 @@ app.include_router(admin.router)
 app.include_router(market.router)
 app.include_router(analysis.router)
 app.include_router(risk.router)
+app.include_router(gilet.router)
+app.include_router(portfolio.router)
 app.include_router(live.router)
 
 # /metrics : scrape interne par Prometheus (api:8000/metrics), jamais expose par

@@ -1,0 +1,165 @@
+"""Le gilet pare-balles applique a un trader : controler, ouvrir, fermer
+(docs/API.md, 5.3 et 5.4). Les regles sont dans app.risk, en fonctions pures."""
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from fastapi import HTTPException, status
+from pydantic_core import to_jsonable_python
+from sqlmodel import Session
+
+from app.core.config import get_settings
+from app.core.errors import ApiError, out_of_bounds
+from app.feed.bus import Price
+from app.feed.latest import LatestPrices
+from app.models import Position, RiskCheck
+from app.risk.check import CheckResult, Decision, Order, Side, check_order
+from app.services import portfolio
+from app.services.market import active_symbols
+from app.services.pricing import current_prices
+from app.services.risk_rules import rule_states
+
+# Montant maximal qu'une colonne Numeric(20, 8) peut garder : sans cette borne, le
+# journal d'une position demesuree echouait en 500.
+MAX_AMOUNT = 1e12
+
+
+@dataclass(frozen=True)
+class Request:
+    """La position que le trader prepare, sans prix d'entree : c'est celui du moment."""
+
+    symbol: str
+    side: Side
+    quantity: float
+    stop_price: float | None = None
+    target_price: float | None = None
+
+
+@dataclass(frozen=True)
+class Verdict:
+    price: Price
+    result: CheckResult
+
+    def as_json(self) -> dict[str, Any]:
+        """Le controle, au format du contrat : reponse de /risk/check et `details` d'un refus."""
+        r = self.result
+        return {
+            "decision": r.decision,
+            "entry_price": self.price.price,
+            "price_ts": self.price.ts,
+            "amount_at_risk": r.amount_at_risk,
+            "risk_pct": r.risk_pct,
+            "reward_risk_ratio": r.reward_risk_ratio,
+            "stop_issue": r.stop_issue,
+            "violations": [v.__dict__ for v in r.violations],
+        }
+
+
+def control(
+    session: Session, user_id: int, request: Request, prices: LatestPrices, now: datetime
+) -> Verdict:
+    """Le verdict du gilet au prix du moment. N'ouvre rien."""
+    account = portfolio.get_account(session, user_id)
+    if account is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Declarez votre capital avant de prendre une position"
+        )
+    if request.symbol not in active_symbols(session, get_settings().FEED_PROVIDER):
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, f"Pas de prix en direct pour {request.symbol}"
+        )
+    positions = portfolio.open_positions(session, user_id)
+    # La perte latente compte dans la perte du jour : tous les prix doivent etre frais.
+    symbols = {request.symbol, *(p.symbol for p in positions)}
+    now_prices = current_prices(session, prices, symbols, now)
+    price = now_prices[request.symbol]
+    order = Order(
+        request.side, request.quantity, price.price, request.stop_price, request.target_price
+    )
+    latent = portfolio.unrealized_pnl(positions, now_prices)
+    day = portfolio.day_state(session, user_id, latent, now)
+    rules = {kind: s.current for kind, s in rule_states(session, user_id, now).items()}
+    result = check_order(order, rules, day, account.capital, now)
+    if result.amount_at_risk >= MAX_AMOUNT:
+        raise out_of_bounds("quantity", "Montant en jeu trop grand, reduisez la quantite")
+    return Verdict(price, result)
+
+
+def _journal(
+    session: Session, user_id: int, request: Request, verdict: Verdict, ack: bool, now: datetime
+) -> RiskCheck:
+    result = verdict.result
+    entry = RiskCheck(
+        user_id=user_id,
+        **request.__dict__,
+        entry_price=verdict.price.price,
+        decision=result.decision.value,
+        amount_at_risk=result.amount_at_risk,
+        risk_pct=result.risk_pct,
+        violations=[
+            {**v.__dict__, "unblocks_at": v.unblocks_at.isoformat() if v.unblocks_at else None}
+            for v in result.violations
+        ],
+        acknowledged_warnings=ack and result.decision is Decision.WARN,
+        created_at=now,
+    )
+    session.add(entry)
+    return entry
+
+
+def open_position(
+    session: Session,
+    user_id: int,
+    request: Request,
+    acknowledged: bool,
+    prices: LatestPrices,
+    now: datetime,
+) -> Position:
+    """Refait le controle au prix du moment, le note au journal, puis ouvre ou refuse.
+
+    Un blocage n'a pas de « passer outre » ; un avertissement demande la confirmation
+    du trader."""
+    portfolio.lock_user(session, user_id)
+    verdict = control(session, user_id, request, prices, now)
+    entry = _journal(session, user_id, request, verdict, acknowledged, now)
+    decision = verdict.result.decision
+    if decision is Decision.BLOCK or (decision is Decision.WARN and not acknowledged):
+        session.commit()  # le refus reste au journal
+        blocked = decision is Decision.BLOCK
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            "risk_blocked" if blocked else "risk_warning",
+            "Position bloquee par vos limites" if blocked else "Position au-dela de vos limites",
+            # Memes dates que /risk/check (« Z », pas « +00:00 »).
+            to_jsonable_python(verdict.as_json()),
+        )
+    position = Position(
+        user_id=user_id, **request.__dict__, entry_price=verdict.price.price, opened_at=now
+    )
+    session.add(position)
+    session.flush()
+    entry.position_id = position.id
+    session.commit()
+    session.refresh(position)
+    return position
+
+
+def close_position(
+    session: Session, user_id: int, position_id: int, prices: LatestPrices, now: datetime
+) -> Position:
+    """Ferme au prix du moment, ou au dernier prix connu si l'actif n'est plus suivi.
+    Aucun controle du gilet : une sortie n'est jamais bloquee."""
+    portfolio.lock_user(session, user_id)
+    position = portfolio.find_position(session, user_id, position_id)
+    if position is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Position inconnue")
+    if position.status != "open":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Position deja fermee")
+    found = current_prices(session, prices, [position.symbol], now)
+    position.exit_price = found[position.symbol].price
+    position.status, position.closed_at, position.close_reason = "closed", now, "manual"
+    session.add(position)
+    session.commit()
+    session.refresh(position)
+    return position

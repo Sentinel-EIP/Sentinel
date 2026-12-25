@@ -4,11 +4,7 @@ Le contrat entre le front (React) et l'API (FastAPI) : ce que le front peut
 appeler, ce qu'il reçoit, et comment réagir aux erreurs. Issue : #182.
 
 - **Partie 1 à 4 : en place.** Les routes existent sur `dev`, avec leurs tests.
-  Les exemples utilisent déjà les paires USDC (partie 7) : tant que leur
-  migration n'est pas faite, le serveur suit encore `BTCEUR`, `ETHEUR` et
-  `SOLEUR`.
-- **Partie 5 : décidée le 20/12, à coder.** Le gilet pare-balles en paper
-  trading (#174, #211).
+- **Partie 5 : en place.** Le gilet pare-balles en paper trading (#174, #211).
 - **Partie 6 : ce que le front d'Aurel appelle aujourd'hui**
   (`feat/sprint-frontend-aurel`) et la réponse à chaque appel.
 - **Partie 7 : des paires en USDC pour la bêta**, et pourquoi.
@@ -69,10 +65,12 @@ français, mais ne sert pas à la logique.
 | 401 | `unauthorized` | pas de session, session terminée, identifiants faux |
 | 403 | `forbidden` | origine refusée, route admin sans être admin |
 | 404 | `not_found` | ressource inconnue, **ou qui appartient à un autre utilisateur** |
-| 409 | `conflict` | e-mail déjà utilisé, historique trop court pour une analyse |
+| 409 | `conflict` | e-mail déjà utilisé, historique trop court pour une analyse, capital pas encore déclaré, capital changé avec une position ouverte, position déjà fermée |
 | 422 | `validation_error` | paramètres invalides, avec `details` : `[{ "loc": [...], "message": "...", "type": "..." }]` |
 | 429 | — | trop de tentatives sur `/auth/*` ou sur le changement de mot de passe (10 par minute et par adresse IP, avec une marge de 10 d’un coup), réponse du proxy |
+| 409 | `risk_blocked`, `risk_warning` | refus du gilet, avec le contrôle complet dans `details` (partie 5.4) |
 | 503 | `service_unavailable` | service d'analyse injoignable |
+| 503 | `price_unavailable` | pas de prix du moment (partie 5.3) |
 | 500 | `internal_error` | erreur imprévue, sans détail interne |
 
 ## 3. Routes en place
@@ -133,7 +131,7 @@ Messages du serveur :
 
 ## 5. Le gilet pare-balles de la bêta, en paper trading (#174, #211)
 
-**Décidé le 20/12** (à coder dans #174 et #211). La bêta commence en simulation (décision du
+**Décidé le 20/12**, codé dans #174 et #211. La bêta commence en simulation (décision du
 29/11 : simulation pour tous, réel par MT5 quand le pont sera prêt, #179). Le
 trader déclare son capital, ouvre des positions simulées au prix du marché, et
 le gilet contrôle chaque position **avant** qu'elle soit prise.
@@ -160,9 +158,19 @@ maquette que les testeurs ont vue. Les écarts voulus sont signalés.
 }
 ```
 
+- **Tant que le capital n'est pas déclaré** : `GET /portfolio/account` répond 404,
+  contrôler ou ouvrir une position répond 409 (`conflict`). `GET /risk/rules`
+  répond quand même, avec les valeurs par défaut.
 - `equity` = capital + gains réalisés + gains latents (affichage seulement).
 - `at_stake` : le « montant en jeu » de la maquette (#58) : la perte si tous
-  les stops des positions ouvertes étaient touchés, au prix du moment.
+  les stops des positions ouvertes étaient touchés, au prix du moment. Sans
+  stop, ou une fois le stop dépassé, toute la position compte.
+- Les gains latents affichés utilisent le **dernier prix connu**, même si le flux
+  est coupé (`status` de `/ws/prices` le dit), sinon la dernière clôture d'une heure.
+  Ni l'un ni l'autre pour une position ouverte : 503 `price_unavailable`, jamais un gain
+  compté pour zéro. Vaut aussi pour `GET` et `PUT /risk/rules`, qui donnent l'état du jour.
+- Capital accepté : de 0,01 à 1 milliard (sinon 422).
+- Les nombres ne sont pas arrondis (`3.5000000000000004`) : le front arrondit à l'affichage.
 - **Les limites se calculent sur le `capital` déclaré**, fixe, comme dans la
   maquette : un gain latent ne doit pas faire monter le risque permis.
 - **La journée** va de minuit à minuit, heure de Paris (**décidé le 20/12**).
@@ -198,6 +206,10 @@ maquette (hors bornes : 422) :
 | `max_daily_trades` | 1 | 30 | 1 |
 | `max_daily_loss_pct` | 1 | 10 | 0.5 |
 
+Prévues par #197 et déjà acceptées par la base, mais pas encore codées (422 pour
+l'instant) : `max_weekly_loss_pct` (perte de la semaine), `max_total_exposure_pct`
+(exposition totale) et `require_stop` (stop obligatoire).
+
 Les autres réglages de la page « Risque » de la maquette (stop par défaut,
 stop automatique, alerte de surtrading, confirmation des trades) sont des
 préférences d'affichage : ils restent dans le front pour la bêta.
@@ -210,6 +222,10 @@ la position est à risque (`quantité × entrée`), comme dans la maquette.
 |---|---|
 | `GET /risk/rules` | les trois limites en vigueur, leur état du jour et les changements en attente |
 | `PUT /risk/rules/{kind}` | `{ "value": 2, "mode": "block" }` |
+
+`reached` : la limite **du jour** est atteinte, quel que soit son mode. `blocking` : elle
+l'est en mode `block`, plus aucune position ne s'ouvre avant `blocked_until`. Toujours
+`false` pour une limite qui juge chaque position : `/risk/check` le dit.
 
 **Le garde-fou anti-contournement (décidé le 20/12) : durcir s'applique tout
 de suite, assouplir s'applique au minuit suivant** (heure de Paris), blocage
@@ -280,7 +296,12 @@ le verdict **avant** le clic. Rien n'est ouvert.
   sans stop valable, ou avec un objectif du mauvais côté de l'entrée.
 - `entry_price` : dernier prix du flux en direct. Flux coupé ou prix de plus
   de 60 s : 503, `code` = `price_unavailable` (on ne contrôle pas sur un prix
-  périmé).
+  périmé). Vaut aussi pour les actifs des positions déjà ouvertes : leur perte
+  latente compte dans la perte du jour. Actif non suivi : 404.
+- Montant en jeu de 1 000 milliards ou plus : 422 sur `quantity` (il ne tient pas
+  en base).
+- `quantity` est en **unités de l'actif** (`0.05` = 0,05 BTC), jamais en lots, de
+  0,00000001 à 1 million. `stop_price` et `target_price` : de 0,00000001 à 1 milliard.
 - Couleurs : `block` en `risk-critical`, `warn` en avertissement (règle
   produit 3).
 
@@ -295,16 +316,23 @@ le verdict **avant** le clic. Rien n'est ouvert.
 À l'ouverture, le serveur refait le contrôle (le prix a pu bouger) :
 - `block` : **409**, `code` = `risk_blocked`, le contrôle complet dans
   `details` ; rien n'est ouvert. Le gilet n'a pas de bouton « passer outre »
-  (maquette : « Ajouter » désactivé, avec la raison) : le blocage tient
-  jusqu'au minuit suivant.
+  (maquette : « Ajouter » désactivé, avec la raison). Une limite du jour tient jusqu'à
+  `unblocks_at` ; une limite sur la position elle-même (`unblocks_at` à `null`) se lève en
+  réduisant la position.
 - `warn` sans `acknowledge_warnings` : **409**, `code` = `risk_warning`, le
   contrôle dans `details`. Le front montre les avertissements, puis renvoie la
   demande avec `acknowledge_warnings: true` si le trader confirme
   (maquette : « Prendre quand même »).
 - sinon : **201**, la position ouverte au prix du moment.
 
-**Une sortie n'est jamais bloquée** : fermer une position marche toujours,
-même pendant un blocage (maquette #43).
+**Une sortie n'est jamais bloquée par le gilet** : fermer une position marche
+même pendant un blocage (maquette #43). Il faut seulement un prix du moment
+(sinon 503 `price_unavailable`). Position déjà fermée : 409.
+
+**Actif retiré du suivi** (paire arrêtée par la plateforme, changement de devise) : il
+n'aura plus de prix en direct. Ses positions se ferment au dernier prix connu, sinon à la
+dernière clôture d'une heure, et ce prix sert aussi au calcul de la perte du jour. On ne
+peut plus en ouvrir (404).
 
 ```json
 {
@@ -312,13 +340,24 @@ même pendant un blocage (maquette #43).
   "entry_price": 91234.5, "stop_price": 88000.0, "target_price": 98000.0,
   "opened_at": "2026-12-19T18:00:01Z", "status": "open", "mode": "simulation",
   "current_price": 91500.0, "pnl": 13.3, "pnl_pct": 0.3,
-  "closed_at": null, "exit_price": null
+  "closed_at": null, "exit_price": null, "close_reason": null
 }
 ```
 
+- `pnl` : latent si la position est ouverte (`null` sans prix connu), réalisé si
+  elle est fermée ; `pnl_pct` est en % de la valeur de la position à l'entrée.
+- `close_reason` : `manual` dans cette version. `stop_loss`, `take_profit` et
+  `stop_out` sont prêts en base (contrat v0.2 de Sentinel-Lab).
+
 - `mode` : `simulation` pour toute la bêta ; `real` viendra avec le pont MT5
-  (#179), et le même format servira au contrat v0.2 de Sentinel-Lab
-  (« ordres, exécutions, positions », #138).
+  (#179).
+- **Correspondance avec la `Position` du contrat v0.2** de Sentinel-Lab (#138) : mêmes
+  noms, sauf `id` ici et `position_id` là-bas. Pour une position **ouverte**, le contrat
+  veut `pnl` à `null` (l'API y met le gain latent). Il demande aussi `currency`, que
+  l'API donne une seule fois, dans `/portfolio/account`.
+- Stop et objectif sont fixés à l'ouverture : aucune route ne les change dans cette
+  version. La table `position_changes` est prête pour la suite.
+- `status` absent : toutes les positions. `limit` : 50 par défaut, de 1 à 500.
 - Ordres au marché seulement : pas d'ordre limite dans cette version (la
   maquette ouvre d'ailleurs un ordre limite tout de suite, à l'entrée saisie).
 - Pas de clôture automatique au stop ou à l'objectif : le trader ferme
@@ -334,7 +373,12 @@ même pendant un blocage (maquette #43).
 
 `GET /risk/checks?limit` : chaque contrôle fait à l'ouverture d'une position
 (décision, limites dépassées, avertissements acceptés ou non), le plus récent
-d'abord. Avec `GET /portfolio/positions?status=closed`, c'est le journal des
+d'abord. `limit` : 50 par défaut, de 1 à 500, comme pour les positions. Chaque ligne a
+`id`, `created_at`, `symbol`, `side`, `quantity`, `entry_price`, `stop_price`,
+`target_price`, `decision`, `amount_at_risk`, `risk_pct` et `violations` (comme en 5.3),
+`acknowledged_warnings`, et `position_id` : `null` si la position n'a pas été ouverte.
+
+Avec `GET /portfolio/positions?status=closed`, c'est le journal des
 trades, et la matière de l'analyse du comportement (#197).
 
 ### 5.6 Les données de chacun (#211)
