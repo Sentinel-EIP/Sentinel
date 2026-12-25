@@ -39,7 +39,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml \
 ```
 
 puis ouvrir le lien affiche. Les emails du dev sont visibles sur
-http://localhost:8025 (Mailpit). Les bougies BTCEUR et ETHEUR arrivent dans la
+http://localhost:8025 (Mailpit). Les bougies BTCUSDC et ETHUSDC arrivent dans la
 minute (collecte au demarrage du worker, puis tous les quarts d'heure).
 Voir [CONTRIBUTING.md](CONTRIBUTING.md) pour les commandes et conventions.
 
