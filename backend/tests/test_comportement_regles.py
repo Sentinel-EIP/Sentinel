@@ -61,6 +61,12 @@ def test_seuls_les_vingt_derniers_trades_comptent() -> None:
     assert usual_size([*old, *usual(20)]) == 100
 
 
+def test_le_vingt_et_unieme_trade_ne_compte_plus() -> None:
+    # 10 trades a 100 et 10 a 300 : 200. Un trade de plus, plus ancien, ferait 300.
+    twenty = [*usual(10, size=100), *usual(10, size=300)]
+    assert usual_size([Trade(0, NOW - timedelta(days=1), 300), *twenty]) == 200
+
+
 # --- Position trop grosse -----------------------------------------------------
 
 
