@@ -120,7 +120,10 @@ comparant deux états successifs.
 
 - `orders` : des `OrderRequest` du contrat, plus `expires_at`†. Vide presque toujours.
 - `client_order_id` : 20 caractères au plus. L'EA le met dans le commentaire de l'ordre
-  MT5, limité à 31 caractères.
+  MT5, limité à 31 caractères. C'est un identifiant court **choisi par le serveur**, à ne
+  pas confondre avec celui que le front envoie au serveur contre le double clic
+  (`docs/API.md` 5.4) : un UUID fait 36 caractères et ne tiendrait pas dans ce commentaire.
+  Le serveur garde la correspondance entre les deux.
 - `closed_since`† : le serveur le fait avancer une fois les fermetures enregistrées. Une
   position envoyée deux fois n'est comptée qu'une fois (`position_id`).
 
