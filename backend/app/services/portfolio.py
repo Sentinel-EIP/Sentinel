@@ -60,8 +60,10 @@ def find_position(session: Session, user_id: int, position_id: int) -> Position 
 
 def pnl_at(position: Position, price: float) -> float:
     """Gain (ou perte, negative) de la position a ce prix."""
-    gap = price - position.entry_price
-    return (gap if position.side == Side.LONG else -gap) * position.quantity
+    # Pas de « -gap » : une vente au prix d'entree afficherait un gain de -0.
+    entry = position.entry_price
+    gap = price - entry if position.side == Side.LONG else entry - price
+    return gap * position.quantity
 
 
 def pnl_pct(position: Position, pnl: float) -> float:

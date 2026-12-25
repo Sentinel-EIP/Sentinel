@@ -36,16 +36,21 @@ def together(call: Callable[[int], Response]) -> list[int]:
         return sorted(pool.map(click, range(CLICKS)))
 
 
-def test_une_seule_place_un_seul_trade(
-    trader: TestClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def slow_check(*args: Any) -> CheckResult:
-        # Laisse aux autres clics le temps de compter les trades avant l'ecriture : sans
-        # le verrou, plusieurs passeraient a chaque fois, pas de temps en temps.
+@pytest.fixture
+def slow_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Un controle qui dure : les autres clics ont le temps de lire avant l'ecriture. Sans
+    le verrou, ils passeraient a chaque fois, pas de temps en temps."""
+
+    def slow(*args: Any) -> CheckResult:
         sleep(0.1)
         return check_order(*args)
 
-    monkeypatch.setattr(gilet, "check_order", slow_check)
+    monkeypatch.setattr(gilet, "check_order", slow)
+
+
+def test_une_seule_place_un_seul_trade(
+    trader: TestClient, engine: Engine, slow_check: None
+) -> None:
     for _ in range(7):
         seed(engine, exit_price=1_000)
     # 7 trades sur 8 : un seul des clics passe.
@@ -59,18 +64,17 @@ def test_une_position_ne_se_ferme_qu_une_fois(trader: TestClient, engine: Engine
     assert statuses == [200] + [409] * (CLICKS - 1)
 
 
-def test_ouvrir_et_changer_de_capital_en_meme_temps(trader: TestClient) -> None:
-    # Jamais une position ouverte sous un capital, puis jugee avec un autre.
+def test_ouvrir_et_changer_de_capital_en_meme_temps(trader: TestClient, slow_check: None) -> None:
+    # Jamais une position controlee avec un capital, puis tenue avec un autre : le
+    # changement passe avant l'ouverture, ou il est refuse.
     def call(i: int) -> Response:
-        if i % 2:
+        if i == 0:
             return trader.post(POSITIONS, json=SAFE)
+        sleep(0.03)  # l'ouverture est deja en train de controler
         return trader.put("/portfolio/account", json={"capital": 9_000})
 
-    statuses = together(call)
-    assert set(statuses) <= {200, 201, 409}
-    capital = trader.get("/portfolio/account").json()["capital"]
-    changed = 200 in statuses
-    assert capital == (9_000 if changed else 10_000)
+    assert together(call) == [201] + [409] * (CLICKS - 1)
+    assert trader.get("/portfolio/account").json()["capital"] == 10_000
 
 
 def test_regler_la_meme_limite_en_meme_temps(trader: TestClient) -> None:

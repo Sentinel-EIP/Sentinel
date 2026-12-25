@@ -60,5 +60,9 @@ def test_les_heures_sont_en_utc(trader: TestClient) -> None:
     trader.post("/portfolio/positions", json=SAFE)
     [violation] = trader.post("/risk/check", json=SAFE).json()["violations"]
     assert violation["unblocks_at"].endswith("Z")
+    # Un refus porte le meme controle, dans le meme format.
+    details = trader.post("/portfolio/positions", json=SAFE).json()["error"]["details"]
+    assert details["price_ts"].endswith("Z")
+    assert details["violations"] == [violation]
     [rule] = [r for r in trader.get("/risk/rules").json() if r["blocking"]]
     assert rule["blocked_until"].endswith("Z")
