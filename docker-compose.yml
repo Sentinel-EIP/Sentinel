@@ -185,6 +185,8 @@ services:
       SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
       # Meme valeur que le worker : /alerts refuse une unite non collectee.
       MARKET_TIMEFRAMES: ${MARKET_TIMEFRAMES:-1h,1d}
+      # Meme valeur que le feed : l'API ne propose que les actifs de cette source.
+      FEED_PROVIDER: ${FEED_PROVIDER:-binance}
       ML_SERVICE_URL: http://ml:8100
       # Seuils de l'analyse du comportement (GET /risk/behavior).
       REVENGE_SIZE_RATIO: ${REVENGE_SIZE_RATIO:-2}

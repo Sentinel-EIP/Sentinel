@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
+from fastapi import HTTPException, status
 from sqlalchemy import case
 from sqlmodel import Session, col, func, select
 
@@ -24,7 +25,10 @@ def lock_user(session: Session, user_id: int) -> None:
     Sans ce verrou, deux ouvertures simultanees verraient toutes les deux « 7 trades
     sur 8 » et passeraient. FOR NO KEY UPDATE (key_share) : ne bloque pas les lignes
     qui referencent ce compte (journal, sessions). SQLite (tests) l'ignore."""
-    session.exec(select(User.id).where(User.id == user_id).with_for_update(key_share=True)).one()
+    query = select(User.id).where(User.id == user_id).with_for_update(key_share=True)
+    if session.exec(query).one_or_none() is None:
+        # Compte supprime par un administrateur depuis le debut de la requete.
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session terminee")
 
 
 def get_account(session: Session, user_id: int) -> PaperAccount | None:
