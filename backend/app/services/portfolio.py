@@ -17,7 +17,7 @@ from app.feed.latest import price_unavailable
 from app.models import PaperAccount, Position, User
 from app.models.base import as_utc
 from app.risk.check import DayState, Order, Side, position_risk
-from app.risk.limits import day_start, next_midnight, week_start
+from app.risk.limits import LimitKind, day_start, next_midnight, period_end, week_start
 
 
 def lock_user(session: Session, user_id: int) -> None:
@@ -45,6 +45,16 @@ def capital_at(account: PaperAccount, now: datetime) -> float:
     return account.capital
 
 
+def _week_capital(account: PaperAccount, now: datetime) -> float:
+    """Le capital qui sert a la limite de la semaine : jamais plus que celui du debut de la
+    semaine. Sinon, declarer plus de capital le mardi soir suffirait pour continuer a perdre
+    le mercredi, alors qu'assouplir la limite elle-meme attend lundi."""
+    capital = capital_at(account, now)
+    if account.week_capital is None or not _still(account.week_capital_until, now):
+        return capital
+    return min(account.week_capital, capital)
+
+
 def has_traded(session: Session, user_id: int) -> bool:
     """Le trader a deja ouvert une position, aujourd'hui ou avant."""
     query = select(Position.id).where(Position.user_id == user_id)
@@ -53,8 +63,9 @@ def has_traded(session: Session, user_id: int) -> bool:
 
 def change_capital(session: Session, user_id: int, requested: float, now: datetime) -> PaperAccount:
     """Declare ou change le capital. Une hausse assouplit toutes les limites en % : elle
-    attend minuit, comme tout assouplissement (app.risk.limits). Exception : tant que le
-    trader n'a jamais ouvert de position, il corrige sa saisie. Une baisse est immediate.
+    attend minuit, comme tout assouplissement (app.risk.limits), et le lundi suivant pour la
+    limite de la semaine (_week_capital). Exception : tant que le trader n'a jamais ouvert de
+    position, il corrige sa saisie. Une baisse est immediate.
     La transaction est validee par l'appelant, qui a verrouille le compte (lock_user)."""
     account = get_account(session, user_id)
     if account is None:
@@ -62,7 +73,12 @@ def change_capital(session: Session, user_id: int, requested: float, now: dateti
     else:
         account.capital = capital_at(account, now)
         account.pending_capital = account.pending_effective_at = None
-        if requested > account.capital and has_traded(session, user_id):
+        traded = has_traded(session, user_id)
+        if traded and not _still(account.week_capital_until, now):
+            # Premier changement de la semaine : le capital d'avant est celui de son debut.
+            account.week_capital = account.capital
+            account.week_capital_until = period_end(LimitKind.WEEKLY_LOSS, now)
+        if requested > account.capital and traded:
             account.pending_capital, account.pending_effective_at = requested, next_midnight(now)
         else:
             account.capital = requested
@@ -167,6 +183,7 @@ def day_state(session: Session, account: PaperAccount, losses: float, now: datet
         loss_already_blocked=_still(account.loss_blocked_until, now),
         week_realized_pnl=realized_pnl(session, user_id, week_start(now)),
         week_loss_already_blocked=_still(account.weekly_loss_blocked_until, now),
+        week_capital=_week_capital(account, now),
     )
 
 

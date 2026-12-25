@@ -48,6 +48,9 @@ COMES_BACK = {
     "prochaine aussi, si vous les gardez.",
 }
 
+# Sans cette phrase, le pourcentage semble faux a celui qui vient de declarer plus de capital.
+BEFORE_RAISE = "Jusqu'a lundi, elle se calcule sur votre capital d'avant la hausse."
+
 NO_STOP = "Vous avez choisi de toujours mettre un stop : cette position n'en a pas."
 USELESS_STOP = (
     "Vous avez choisi de toujours mettre un stop : celui-ci est du mauvais cote du prix, "

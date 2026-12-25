@@ -10,7 +10,7 @@ from datetime import datetime
 from enum import StrEnum
 
 from app.risk.limits import EPSILON, PERIOD_KINDS, LimitKind, Mode, Rule, period_end
-from app.risk.messages import COMES_BACK, NO_STOP, USELESS_STOP, limit_message
+from app.risk.messages import BEFORE_RAISE, COMES_BACK, NO_STOP, USELESS_STOP, limit_message
 
 
 class Side(StrEnum):
@@ -91,6 +91,9 @@ class DayState:
     # limite deja touchee, comme ci-dessus.
     week_realized_pnl: float = 0.0
     week_loss_already_blocked: bool = False
+    # Le capital qui sert a la semaine : une hausse n'y compte qu'a partir du lundi suivant.
+    # None : le capital en vigueur.
+    week_capital: float | None = None
 
     def already_blocked(self, kind: LimitKind) -> bool:
         if kind is LimitKind.WEEKLY_LOSS:
@@ -113,7 +116,7 @@ def day_loss_pct(day: DayState, capital: float) -> float:
 
 
 def week_loss_pct(day: DayState, capital: float) -> float:
-    return _loss_pct(day.week_realized_pnl, day.unrealized_pnl, capital)
+    return _loss_pct(day.week_realized_pnl, day.unrealized_pnl, day.week_capital or capital)
 
 
 def _period_value(kind: LimitKind, day: DayState, capital: float) -> float:
@@ -241,10 +244,12 @@ def _period_violations(
         if limit_reached(kind, rule, day, capital):
             until = blocked_until(kind, rule, day, capital, now)
             violation = _violation(kind, rule, _period_value(kind, day, capital), until)
+            notes = [violation.message]
             if kind in COMES_BACK and latent_pct >= rule.value - EPSILON:
-                message = f"{violation.message} {COMES_BACK[kind]}"
-                violation = replace(violation, message=message)
-            found.append(violation)
+                notes.append(COMES_BACK[kind])
+            if kind is LimitKind.WEEKLY_LOSS and (day.week_capital or capital) < capital:
+                notes.append(BEFORE_RAISE)
+            found.append(replace(violation, message=" ".join(notes)))
     return found
 
 

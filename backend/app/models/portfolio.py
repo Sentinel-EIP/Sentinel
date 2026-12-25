@@ -42,6 +42,11 @@ class PaperAccount(SQLModel, table=True):
             "(pending_capital IS NULL) = (pending_effective_at IS NULL)",
             name="ck_paper_accounts_pending_complete",
         ),
+        CheckConstraint("week_capital > 0", name="ck_paper_accounts_week_capital"),
+        CheckConstraint(
+            "(week_capital IS NULL) = (week_capital_until IS NULL)",
+            name="ck_paper_accounts_week_complete",
+        ),
     )
 
     user_id: int = Field(foreign_key="users.id", ondelete="CASCADE", primary_key=True)
@@ -50,6 +55,10 @@ class PaperAccount(SQLModel, table=True):
     # Hausse de capital demandee : elle attend minuit.
     pending_capital: float | None = Field(default=None, sa_column=_amount(nullable=True))
     pending_effective_at: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
+    # Capital du debut de la semaine, retenu quand le trader en change : une hausse ne compte
+    # pour la limite de la semaine qu'a partir du lundi suivant.
+    week_capital: float | None = Field(default=None, sa_column=_amount(nullable=True))
+    week_capital_until: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
     # Blocage par la perte du jour, puis de la semaine, deja constate : il tient jusqu'a
     # cette heure, meme si la perte latente diminue.
     loss_blocked_until: datetime | None = Field(default=None, sa_column=_ts(nullable=True))

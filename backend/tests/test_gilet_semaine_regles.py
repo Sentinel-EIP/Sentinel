@@ -153,6 +153,25 @@ def test_le_message_previent_quand_la_semaine_prochaine_sera_bloquee(
     assert ("la semaine prochaine aussi, si vous les gardez" in message) is again
 
 
+@pytest.mark.parametrize(
+    ("before", "loss", "said"),
+    [(5_000, 6, True), (10_000, 3, False), (None, 3, False)],
+)
+def test_la_semaine_se_calcule_sur_le_capital_d_avant_la_hausse(
+    before: float | None, loss: float, said: bool
+) -> None:
+    """300 $ de perte et 10 000 de capital en vigueur ; `before` : celui du debut de semaine.
+    La limite du jour, elle, suit le capital en vigueur, et son message n'en parle pas."""
+    state = day(week=-300, today=-300, week_capital=before)
+    assert week_loss_pct(state, 10_000) == pytest.approx(loss)
+    violations = verdict(state, max_weekly_loss_pct=Rule(3, Mode.BLOCK)).violations
+    found = {v.kind: (v.value, "Jusqu'a lundi, elle se calcule" in v.message) for v in violations}
+    assert found == {
+        LimitKind.DAILY_LOSS: (pytest.approx(3), False),
+        KIND: (pytest.approx(loss), said),
+    }
+
+
 # --- Durcir tout de suite, assouplir lundi ------------------------------------
 
 

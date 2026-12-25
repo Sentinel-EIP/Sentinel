@@ -167,7 +167,8 @@ maquette que les testeurs ont vue. Les écarts voulus sont signalés.
 - **Monter son capital assouplit les limites en %** : avec 10 fois plus de
   capital, une perte de 3 % devient 0,3 %. Une hausse attend donc le minuit
   suivant, comme tout assouplissement, et `pending` dit laquelle et quand
-  (`{ "capital": 100000, "effective_at": "2026-12-19T23:00:00Z" }`). Exception :
+  (`{ "capital": 100000, "effective_at": "2026-12-19T23:00:00Z" }`). Pour la perte de la
+  semaine, elle ne compte qu'à partir du lundi suivant (5.2). Exception :
   tant que le trader n'a jamais ouvert de position, elle est immédiate, pour
   corriger une erreur de saisie. Une baisse est toujours immédiate. Une nouvelle
   demande remplace celle en attente.
@@ -248,9 +249,10 @@ de 10 000 $ et la limite par défaut, le trader s'arrête à 600 $ de perte depu
   moment, elle bloque aussitôt jusqu'à lundi. Le front peut prévenir avant, avec
   `week.loss_pct`.
 - Rien n'oblige à la garder au-dessus de celle du jour : la première atteinte bloque.
-- Limite connue : elle se calcule sur le capital du moment. Une hausse de capital, qui
-  attend minuit, élargit aussi la limite de la semaine en cours, mais ne lève pas un
-  blocage déjà posé.
+- **Déclarer plus de capital ne l'élargit pas avant lundi** : elle se calcule sur le capital
+  du début de la semaine, ou sur le capital en vigueur s'il est plus petit. Sinon, passer de
+  10 000 à 20 000 $ le mardi soir ferait tomber une perte de 600 $ de 6 à 3 % dès mercredi.
+  `week.loss_pct` et le message en tiennent compte.
 
 **Stop obligatoire** (`require_stop`, ajouté le 26/12) : arrêté par défaut. Le trader
 qui l'active s'engage à mettre un stop sur chaque position. Sans lui, une petite

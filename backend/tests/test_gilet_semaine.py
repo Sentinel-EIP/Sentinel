@@ -12,6 +12,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 from app.models import PaperAccount, Position, RiskRule, User
+from app.models.base import as_utc
 from app.risk.limits import LimitKind, period_end, week_start
 from tests.conftest import register
 from tests.gilet_outils import BTC, SAFE, Feed, declare, error_code, seed
@@ -217,3 +218,78 @@ def test_changer_de_capital_ne_leve_pas_le_blocage(
         s.commit()
     assert alice.get(ACCOUNT).json()["capital"] == capital
     assert week_rule(alice)["blocking"] is True
+
+
+# --- Changer de capital ne contourne pas la limite ----------------------------
+
+
+def raised(client: TestClient, engine: Engine, capital: float) -> None:
+    """Une hausse demandee, dont le minuit est passe."""
+    declare(client, capital)
+    with Session(engine) as s:
+        account = s.exec(select(PaperAccount)).one()
+        account.pending_effective_at = datetime.now(UTC) - timedelta(seconds=1)
+        s.commit()
+
+
+def week_loss(client: TestClient) -> float:
+    return float(client.get(ACCOUNT).json()["week"]["loss_pct"])
+
+
+def test_une_hausse_de_capital_n_elargit_pas_la_semaine_en_cours(
+    alice: TestClient, engine: Engine
+) -> None:
+    lost(engine, 500)
+    raised(alice, engine, 100_000)
+    account = alice.get(ACCOUNT).json()
+    # 500 de perte : 5 % du capital de lundi, et non 0,5 % du nouveau. Le jour, lui, suit.
+    assert (account["capital"], account["week"]["loss_pct"]) == (100_000, pytest.approx(5))
+    lost(engine, 100)
+    r = alice.post(POSITIONS, json=SAFE | {"acknowledge_warnings": True})
+    assert error_code(r) == (409, "risk_blocked")
+    [violation] = r.json()["error"]["details"]["violations"]
+    assert violation["kind"] == "max_weekly_loss_pct"
+    assert "votre capital d'avant la hausse" in violation["message"]
+
+
+def test_lundi_la_hausse_compte_aussi_pour_la_semaine(alice: TestClient, engine: Engine) -> None:
+    lost(engine, 500)
+    raised(alice, engine, 100_000)
+    with Session(engine) as s:
+        account = s.exec(select(PaperAccount)).one()
+        assert account.week_capital_until is not None
+        assert as_utc(account.week_capital_until) == next_monday()
+        account.week_capital_until = datetime.now(UTC) - timedelta(seconds=1)
+        s.commit()
+    assert week_loss(alice) == pytest.approx(0.5)
+
+
+def test_deux_hausses_dans_la_semaine_ne_s_ajoutent_pas(alice: TestClient, engine: Engine) -> None:
+    lost(engine, 500)
+    raised(alice, engine, 20_000)
+    raised(alice, engine, 100_000)
+    assert week_loss(alice) == pytest.approx(5)
+
+
+def test_une_baisse_compte_tout_de_suite_pour_la_semaine(alice: TestClient, engine: Engine) -> None:
+    lost(engine, 400)
+    declare(alice, 5_000)
+    assert week_loss(alice) == pytest.approx(8)
+    assert week_rule(alice)["blocking"] is True
+
+
+def test_corriger_une_baisse_retrouve_le_capital_du_debut_de_semaine(
+    alice: TestClient, engine: Engine
+) -> None:
+    lost(engine, 100)
+    declare(alice, 1_000)  # un zero oublie
+    raised(alice, engine, 10_000)
+    assert week_loss(alice) == pytest.approx(1)
+
+
+def test_avant_la_premiere_position_corriger_sa_saisie_ne_laisse_pas_de_trace(
+    alice: TestClient, engine: Engine
+) -> None:
+    declare(alice, 100_000)  # 10 000 etait une erreur
+    lost(engine, 500)
+    assert week_loss(alice) == pytest.approx(0.5)
