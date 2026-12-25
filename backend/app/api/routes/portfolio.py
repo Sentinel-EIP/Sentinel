@@ -4,9 +4,10 @@ from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Path, Query, status
+from fastapi import APIRouter, Body, HTTPException, Path, Query, status
 from pydantic import BaseModel, Field
 
+from app.api import examples
 from app.api.deps import CurrentUser, SessionDep, user_id_of
 from app.api.routes.gilet import OrderIn
 from app.feed.bus import Price
@@ -25,7 +26,7 @@ PositionId = Annotated[int, Path(ge=-(2**31), le=2**31 - 1)]
 
 
 class AccountIn(BaseModel):
-    capital: float = Field(ge=0.01, le=1e9, allow_inf_nan=False)
+    capital: float = Field(ge=0.01, le=1e9, allow_inf_nan=False, examples=[examples.CAPITAL])
 
 
 class TodayOut(BaseModel):
@@ -173,7 +174,10 @@ def positions(
 
 @router.post("/positions", response_model=PositionOut, status_code=status.HTTP_201_CREATED)
 def open_position(
-    body: PositionIn, user: CurrentUser, session: SessionDep, prices: PricesDep
+    body: Annotated[PositionIn, Body(openapi_examples=examples.POSITIONS)],
+    user: CurrentUser,
+    session: SessionDep,
+    prices: PricesDep,
 ) -> PositionOut:
     """Ouvre une position simulee au prix du moment, si le gilet l'accepte.
 
