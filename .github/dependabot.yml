@@ -1,9 +1,9 @@
-# Mises a jour des dependances proposees par PR vers dev, chaque lundi.
+# Mises a jour des dependances proposees par PR vers dev, le 1er de chaque mois.
 # Par ecosysteme : une PR groupee pour les versions mineures et correctives,
 # et une PR par version majeure (elles cassent souvent la compatibilite : on
 # les evalue une par une). Aucune PR si rien n'a bouge.
 # Les correctifs de securite (failles connues) arrivent en plus, sans attendre
-# le lundi.
+# le debut du mois.
 # Pas de `target-branch` : les PR vont deja vers dev, la branche par defaut. Avec
 # cette option, GitHub n'applique plus le reste du bloc aux PR de securite
 # (prefixe chore(deps) compris) : leur titre « Bump ... » serait refuse par
@@ -14,7 +14,7 @@ updates:
   # Dependances Python verrouillees dans backend/uv.lock et ml/uv.lock.
   - package-ecosystem: uv
     directories: ["/backend", "/ml"]
-    schedule: { interval: weekly, day: monday }
+    schedule: { interval: monthly }
     commit-message: { prefix: "chore(deps)" }
     groups:
       python:
@@ -23,7 +23,7 @@ updates:
 
   - package-ecosystem: npm
     directory: /frontend
-    schedule: { interval: weekly, day: monday }
+    schedule: { interval: monthly }
     commit-message: { prefix: "chore(deps)" }
     groups:
       npm:
@@ -34,7 +34,7 @@ updates:
   # Python et de Node se changent a la main : elles touchent aussi la CI.
   - package-ecosystem: docker
     directory: /infra/docker
-    schedule: { interval: weekly, day: monday }
+    schedule: { interval: monthly }
     commit-message: { prefix: "chore(deps)" }
     groups:
       images:
@@ -49,7 +49,7 @@ updates:
   # Images tierces de la compose (timescale, redis).
   - package-ecosystem: docker-compose
     directory: /
-    schedule: { interval: weekly, day: monday }
+    schedule: { interval: monthly }
     commit-message: { prefix: "chore(deps)" }
     groups:
       compose:
@@ -57,10 +57,10 @@ updates:
         update-types: ["minor", "patch"]
 
   # Hooks de .pre-commit-config.yaml, epingles par SHA (commentaire frozen).
-  # La version de ruff doit suivre celle des uv.lock (PR uv du meme lundi).
+  # La version de ruff doit suivre celle des uv.lock (PR uv du meme mois).
   - package-ecosystem: pre-commit
     directory: /
-    schedule: { interval: weekly, day: monday }
+    schedule: { interval: monthly }
     commit-message: { prefix: "chore(deps)" }
     groups:
       pre-commit:
@@ -70,7 +70,7 @@ updates:
   # Actions epinglees par SHA : Dependabot met a jour le SHA et le commentaire.
   - package-ecosystem: github-actions
     directory: /
-    schedule: { interval: weekly, day: monday }
+    schedule: { interval: monthly }
     commit-message: { prefix: "chore(deps)" }
     groups:
       actions:
