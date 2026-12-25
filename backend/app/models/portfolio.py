@@ -35,11 +35,24 @@ class PaperAccount(SQLModel, table=True):
     """Le capital declare par le trader : la base de calcul de ses limites."""
 
     __tablename__ = "paper_accounts"
-    __table_args__ = (CheckConstraint("capital > 0", name="ck_paper_accounts_capital"),)
+    __table_args__ = (
+        CheckConstraint("capital > 0", name="ck_paper_accounts_capital"),
+        CheckConstraint("pending_capital > 0", name="ck_paper_accounts_pending_capital"),
+        CheckConstraint(
+            "(pending_capital IS NULL) = (pending_effective_at IS NULL)",
+            name="ck_paper_accounts_pending_complete",
+        ),
+    )
 
     user_id: int = Field(foreign_key="users.id", ondelete="CASCADE", primary_key=True)
     capital: float = Field(sa_column=_amount())
     currency: str = Field(default="USDC", max_length=10)
+    # Hausse de capital demandee un jour de trading : elle attend minuit.
+    pending_capital: float | None = Field(default=None, sa_column=_amount(nullable=True))
+    pending_effective_at: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
+    # Blocage par la perte du jour deja constate : il tient jusqu'a cette heure, meme
+    # si la perte latente diminue.
+    loss_blocked_until: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
     created_at: datetime = Field(default_factory=utcnow, sa_column=_ts())
     updated_at: datetime = Field(default_factory=utcnow, sa_column=_updated_at())
 

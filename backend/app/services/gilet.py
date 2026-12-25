@@ -15,7 +15,8 @@ from app.feed.bus import Price
 from app.feed.latest import LatestPrices
 from app.models import Position, RiskCheck
 from app.risk.check import CheckResult, Decision, Order, Side, check_order
-from app.services import portfolio
+from app.risk.limits import LimitKind
+from app.services import loss_block, portfolio
 from app.services.market import active_symbols
 from app.services.pricing import current_prices
 from app.services.risk_rules import rule_states
@@ -40,6 +41,7 @@ class Request:
 class Verdict:
     price: Price
     result: CheckResult
+    loss_to_note: bool  # la perte du jour bloque : a retenir jusqu'a minuit (loss_block)
 
     def as_json(self) -> dict[str, Any]:
         """Le controle, au format du contrat : reponse de /risk/check et `details` d'un refus."""
@@ -59,7 +61,8 @@ class Verdict:
 def control(
     session: Session, user_id: int, request: Request, prices: LatestPrices, now: datetime
 ) -> Verdict:
-    """Le verdict du gilet au prix du moment. N'ouvre rien."""
+    """Le verdict du gilet au prix du moment. N'ouvre rien et n'ecrit rien : l'appelant
+    note un blocage par la perte du jour (`loss_to_note`)."""
     account = portfolio.get_account(session, user_id)
     if account is None:
         raise HTTPException(
@@ -78,12 +81,14 @@ def control(
         request.side, request.quantity, price.price, request.stop_price, request.target_price
     )
     latent = portfolio.unrealized_pnl(positions, now_prices)
-    day = portfolio.day_state(session, user_id, latent, now)
+    day = portfolio.day_state(session, account, latent, now)
+    capital = portfolio.capital_at(account, now)
     rules = {kind: s.current for kind, s in rule_states(session, user_id, now).items()}
-    result = check_order(order, rules, day, account.capital, now)
+    result = check_order(order, rules, day, capital, now)
     if result.amount_at_risk >= MAX_AMOUNT:
         raise out_of_bounds("quantity", "Montant en jeu trop grand, reduisez la quantite")
-    return Verdict(price, result)
+    to_note = loss_block.to_note(rules[LimitKind.DAILY_LOSS], day, capital, now)
+    return Verdict(price, result, to_note)
 
 
 def _journal(
@@ -125,6 +130,8 @@ def open_position(
     entry = _journal(session, user_id, request, verdict, acknowledged, now)
     decision = verdict.result.decision
     if decision is Decision.BLOCK or (decision is Decision.WARN and not acknowledged):
+        if verdict.loss_to_note:
+            loss_block.note(session, user_id, prices, now)
         session.commit()  # le refus reste au journal
         blocked = decision is Decision.BLOCK
         raise ApiError(
@@ -160,6 +167,9 @@ def close_position(
     position.exit_price = found[position.symbol].price
     position.status, position.closed_at, position.close_reason = "closed", now, "manual"
     session.add(position)
+    # La perte qu'on vient de realiser peut toucher la limite, et un gain realise juste
+    # apres l'effacerait.
+    loss_block.note(session, user_id, prices, now)
     session.commit()
     session.refresh(position)
     return position
