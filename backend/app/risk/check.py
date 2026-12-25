@@ -5,7 +5,7 @@ Le controle ne regarde que l'ouverture : une sortie n'est jamais bloquee.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 
@@ -82,6 +82,9 @@ class DayState:
     trades: int
     realized_pnl: float
     unrealized_pnl: float
+    # La limite de perte a deja bloque le trader aujourd'hui : elle reste atteinte
+    # jusqu'a minuit, meme si le prix remonte.
+    loss_already_blocked: bool = False
 
 
 def day_loss_pct(day: DayState, capital: float) -> float:
@@ -99,7 +102,7 @@ def daily_limit_reached(kind: LimitKind, rule: Rule, day: DayState, capital: flo
     if kind is LimitKind.DAILY_TRADES:
         return day.trades >= rule.value
     if kind is LimitKind.DAILY_LOSS:
-        return day_loss_pct(day, capital) >= rule.value - EPSILON
+        return day.loss_already_blocked or day_loss_pct(day, capital) >= rule.value - EPSILON
     raise ValueError(f"{kind} n'est pas une limite du jour")
 
 
@@ -120,8 +123,8 @@ class Violation:
     value: float
     message: str
     # Fin du blocage : le minuit suivant pour une limite du jour en mode bloquer.
-    # None en mode avertir, et pour le risque par trade : aucune heure ne le leve,
-    # il faut reduire la position.
+    # None en mode avertir, et pour le risque par trade ou l'exposition totale : aucune
+    # heure ne les leve, il faut reduire la position ou en fermer une autre.
     unblocks_at: datetime | None = None
 
 
@@ -136,9 +139,15 @@ class CheckResult:
 
 
 def check_order(
-    order: Order, rules: Mapping[LimitKind, Rule], day: DayState, capital: float, now: datetime
+    order: Order,
+    rules: Mapping[LimitKind, Rule],
+    day: DayState,
+    capital: float,
+    now: datetime,
+    open_value: float = 0.0,
 ) -> CheckResult:
-    """Le verdict du gilet sur une position a ouvrir.
+    """Le verdict du gilet sur une position a ouvrir. `open_value` : valeur au prix du
+    moment des positions deja ouvertes, 0 s'il n'y en a pas.
 
     block si au moins une limite depassee est en mode bloquer, warn si toutes
     celles depassees sont en mode avertir, ok sinon.
@@ -147,7 +156,11 @@ def check_order(
         raise ValueError("le capital doit etre positif")
     risk = position_risk(order)
     risk_pct = risk.amount / capital * 100
-    violations = _violations(risk_pct, rules, day, capital, now)
+    exposure_pct = (open_value + order.quantity * order.entry_price) / capital * 100
+    violations = (
+        *_position_violations(risk_pct, exposure_pct, rules),
+        *_daily_violations(rules, day, capital, now),
+    )
     return CheckResult(
         decision=_decision(violations),
         amount_at_risk=risk.amount,
@@ -158,20 +171,41 @@ def check_order(
     )
 
 
-def _violations(
-    risk_pct: float, rules: Mapping[LimitKind, Rule], day: DayState, capital: float, now: datetime
-) -> tuple[Violation, ...]:
+def _position_violations(
+    risk_pct: float, exposure_pct: float, rules: Mapping[LimitKind, Rule]
+) -> list[Violation]:
+    """Les limites que cette position ferait depasser : la reduire suffit.
+
+    Le risque ne voit que l'ecart au stop : un stop colle au prix laissait passer une
+    position de mille fois le capital. L'exposition regarde la valeur entiere."""
+    values = {LimitKind.RISK_PER_TRADE: risk_pct, LimitKind.TOTAL_EXPOSURE: exposure_pct}
+    return [
+        _violation(kind, rules[kind], value)
+        for kind, value in values.items()
+        if value > rules[kind].value + EPSILON
+    ]
+
+
+def _daily_violations(
+    rules: Mapping[LimitKind, Rule], day: DayState, capital: float, now: datetime
+) -> list[Violation]:
     found = []
-    per_trade = rules[LimitKind.RISK_PER_TRADE]
-    if risk_pct > per_trade.value + EPSILON:
-        found.append(_violation(LimitKind.RISK_PER_TRADE, per_trade, risk_pct))
     for kind in DAILY_KINDS:
         rule = rules[kind]
         if daily_limit_reached(kind, rule, day, capital):
             value = day.trades if kind is LimitKind.DAILY_TRADES else day_loss_pct(day, capital)
             until = blocked_until(kind, rule, day, capital, now)
-            found.append(_violation(kind, rule, value, until))
-    return tuple(found)
+            violation = _violation(kind, rule, value, until)
+            if kind is LimitKind.DAILY_LOSS and _comes_back_tomorrow(rule, day, capital):
+                violation = replace(violation, message=f"{violation.message} {_COMES_BACK}")
+            found.append(violation)
+    return found
+
+
+def _comes_back_tomorrow(rule: Rule, day: DayState, capital: float) -> bool:
+    """La perte latente atteint la limite a elle seule : sans fermer, minuit ne change rien."""
+    latent = DayState(trades=0, realized_pnl=0.0, unrealized_pnl=day.unrealized_pnl)
+    return day_loss_pct(latent, capital) >= rule.value - EPSILON
 
 
 def _decision(violations: tuple[Violation, ...]) -> Decision:
@@ -189,10 +223,22 @@ def french_number(number: float, decimals: int = 2) -> str:
 _MESSAGES = {
     LimitKind.RISK_PER_TRADE: "Cette position risque {value} % de votre capital, "
     "votre limite est {limit} %.",
+    LimitKind.TOTAL_EXPOSURE: "Avec cette position, vos positions ouvertes valent {value} % de "
+    "votre capital, votre limite est {limit} %.",
     LimitKind.DAILY_TRADES: "Vous avez pris {value} trades aujourd'hui, votre limite est {limit}.",
     LimitKind.DAILY_LOSS: "Votre perte du jour atteint {value} % de votre capital, "
     "votre limite est {limit} %.",
 }
+
+# La perte est repassee sous la limite apres l'avoir touchee : le dire, sinon le
+# message semble faux.
+_LOSS_ALREADY_BLOCKED = (
+    "Votre perte du jour a touche votre limite de {limit} %. Elle est maintenant de "
+    "{value} %, mais le blocage tient jusqu'a minuit."
+)
+
+
+_COMES_BACK = "Vos positions ouvertes suffisent a l'atteindre : demain aussi, si vous les gardez."
 
 
 def _apart(value: float, limit: float) -> str:
@@ -208,7 +254,8 @@ def _apart(value: float, limit: float) -> str:
 def _violation(
     kind: LimitKind, rule: Rule, value: float, unblocks_at: datetime | None = None
 ) -> Violation:
-    message = _MESSAGES[kind].format(
-        value=_apart(value, rule.value), limit=french_number(rule.value)
-    )
+    template = _MESSAGES[kind]
+    if kind is LimitKind.DAILY_LOSS and value < rule.value - EPSILON:
+        template = _LOSS_ALREADY_BLOCKED
+    message = template.format(value=_apart(value, rule.value), limit=french_number(rule.value))
     return Violation(kind, rule.mode, rule.value, value, message, unblocks_at)

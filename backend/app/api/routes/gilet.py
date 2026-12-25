@@ -15,7 +15,7 @@ from app.feed.latest import PricesDep
 from app.models import RiskCheck
 from app.risk.check import DayState, Decision, Side, StopIssue, blocked_until, daily_limit_reached
 from app.risk.limits import BOUNDS, DAILY_KINDS, LimitKind, Mode, Rule, RuleState
-from app.services import gilet, portfolio, risk_rules
+from app.services import gilet, loss_block, portfolio, risk_rules
 from app.services.market import Symbol
 from app.services.pricing import known_prices
 
@@ -126,15 +126,20 @@ def _today(
     positions = portfolio.open_positions(session, user_id)
     known = known_prices(session, prices, [p.symbol for p in positions])
     latent = portfolio.unrealized_pnl(positions, known)
-    return portfolio.day_state(session, user_id, latent, now), account.capital
+    day = portfolio.day_state(session, account, latent, now)
+    return day, portfolio.capital_at(account, now)
 
 
 @router.get("/rules", response_model=list[RuleOut])
 def rules(user: CurrentUser, session: SessionDep, prices: PricesDep) -> list[RuleOut]:
-    """Les trois limites en vigueur, leur etat du jour et les changements en attente."""
+    """Les limites en vigueur, leur etat du jour et les changements en attente."""
     now, uid = datetime.now(UTC), user_id_of(user)
     day, capital = _today(session, uid, prices, now)
     states = risk_rules.rule_states(session, uid, now)
+    if loss_block.to_note(states[LimitKind.DAILY_LOSS].current, day, capital, now):
+        loss_block.note(session, uid, prices, now)
+        session.commit()
+        day, capital = _today(session, uid, prices, now)
     return [_rule_out(kind, state, day, capital, now) for kind, state in states.items()]
 
 
@@ -152,9 +157,10 @@ def change_rule(
     portfolio.lock_user(session, uid)
     # Avant d'enregistrer : une erreur ici ne laisse pas un changement a moitie annonce.
     day, capital = _today(session, uid, prices, now)
-    state = risk_rules.change_rule(
-        session, uid, kind, Rule(bounds.snap(body.value), body.mode), now
-    )
+    rule = Rule(bounds.snap(body.value), body.mode)
+    state = risk_rules.change_rule(session, uid, kind, rule, now)
+    if kind is LimitKind.DAILY_LOSS and loss_block.note(session, uid, prices, now):
+        day, capital = _today(session, uid, prices, now)
     session.commit()
     return _rule_out(kind, state, day, capital, now)
 
@@ -163,8 +169,11 @@ def change_rule(
 def check(body: OrderIn, user: CurrentUser, session: SessionDep, prices: PricesDep) -> Any:
     """Le verdict du gilet pendant que le trader prepare sa position. N'ouvre rien et
     n'ecrit rien au journal."""
-    now = datetime.now(UTC)
-    return gilet.control(session, user_id_of(user), body.to_request(), prices, now).as_json()
+    now, uid = datetime.now(UTC), user_id_of(user)
+    verdict = gilet.control(session, uid, body.to_request(), prices, now)
+    if verdict.loss_to_note and loss_block.note(session, uid, prices, now):
+        session.commit()
+    return verdict.as_json()
 
 
 @router.get("/checks", response_model=list[JournalOut])

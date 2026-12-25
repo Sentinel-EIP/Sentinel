@@ -154,6 +154,7 @@ maquette que les testeurs ont vue. Les écarts voulus sont signalés.
   "capital": 10000.0, "currency": "USDC", "equity": 10120.5,
   "realized_pnl": 150.0, "unrealized_pnl": -29.5,
   "today": { "date": "2026-12-19", "trades": 3, "loss_pct": 0.8, "open_positions": 1 },
+  "pending": null,
   "at_stake": 161.7
 }
 ```
@@ -161,6 +162,12 @@ maquette que les testeurs ont vue. Les écarts voulus sont signalés.
 - **Tant que le capital n'est pas déclaré** : `GET /portfolio/account` répond 404,
   contrôler ou ouvrir une position répond 409 (`conflict`). `GET /risk/rules`
   répond quand même, avec les valeurs par défaut.
+- **Monter son capital assouplit les limites en %** : avec 10 fois plus de
+  capital, une perte de 3 % devient 0,3 %. Une hausse est donc immédiate tant
+  qu'aucune position n'a été ouverte ou fermée dans la journée ; sinon elle
+  attend le minuit suivant, et `pending` dit laquelle et quand
+  (`{ "capital": 100000, "effective_at": "2026-12-19T23:00:00Z" }`). Une baisse
+  est toujours immédiate. Une nouvelle demande remplace celle en attente.
 - `equity` = capital + gains réalisés + gains latents (affichage seulement).
 - `at_stake` : le « montant en jeu » de la maquette (#58) : la perte si tous
   les stops des positions ouvertes étaient touchés, au prix du moment. Sans
@@ -195,20 +202,34 @@ Chaque limite a une **valeur** et un **mode** choisi par le trader :
 | `max_risk_per_trade_pct` | % du capital (1) | `warn` | le risque de **cette** position dépasse la limite |
 | `max_daily_trades` | nombre (8) | `block` | les trades du jour ont **atteint** la limite (8 sur 8 : le 9e est refusé) |
 | `max_daily_loss_pct` | % du capital (3) | `block` | la perte du jour a **atteint** la limite |
+| `max_total_exposure_pct` | % du capital (100) | `block` | la valeur des positions ouvertes, **avec celle-ci**, dépasse la limite |
 
-Les trois limites existent toujours, avec les valeurs par défaut de la
-maquette entre parenthèses ; le trader les règle, dans les bornes de la
-maquette (hors bornes : 422) :
+**Un blocage par la perte du jour tient jusqu'à minuit**, même si la perte repasse
+ensuite sous la limite (le prix remonte, un trade gagnant est fermé) : la limite
+sert à s'arrêter une fois touchée. Il est retenu dès que l'API l'a constaté
+(`GET /portfolio/account`, `GET /risk/rules`, `POST /risk/check`, une ouverture ou une
+fermeture), avec les prix du
+moment : si le flux est coupé, seule la perte déjà réalisée peut le déclencher. En mode
+`warn`, rien n'est retenu : l'avertissement suit la perte du moment.
+
+La perte latente d'une position gardée ouverte compte **chaque jour**. Si elle atteint la
+limite à elle seule, le blocage revient après minuit tant que la position reste ouverte :
+le message de la limite le dit.
+
+Les quatre limites existent toujours, avec leurs valeurs par défaut entre
+parenthèses (celles de la maquette, sauf l'exposition totale, qu'elle n'a pas) ;
+le trader les règle, dans ces bornes (hors bornes : 422) :
 
 | `kind` | Minimum | Maximum | Pas |
 |---|---|---|---|
 | `max_risk_per_trade_pct` | 0.5 | 5 | 0.5 |
 | `max_daily_trades` | 1 | 30 | 1 |
 | `max_daily_loss_pct` | 1 | 10 | 0.5 |
+| `max_total_exposure_pct` | 10 | 200 | 10 |
 
 Prévues par #197 et déjà acceptées par la base, mais pas encore codées (422 pour
-l'instant) : `max_weekly_loss_pct` (perte de la semaine), `max_total_exposure_pct`
-(exposition totale) et `require_stop` (stop obligatoire).
+l'instant) : `max_weekly_loss_pct` (perte de la semaine) et `require_stop` (stop
+obligatoire).
 
 Les autres réglages de la page « Risque » de la maquette (stop par défaut,
 stop automatique, alerte de surtrading, confirmation des trades) sont des
@@ -218,9 +239,16 @@ préférences d'affichage : ils restent dans le front pour la bêta.
 stop égal à l'entrée ou du mauvais côté**, il ne limite aucune perte : toute
 la position est à risque (`quantité × entrée`), comme dans la maquette.
 
+**Exposition totale** (ajoutée le 25/12) = `quantité × prix du moment`, additionnée sur
+les positions ouvertes et celle à ouvrir. Achats et ventes s'additionnent. Sans
+elle, un stop collé au prix rendait le risque presque nul et laissait passer une
+position de mille fois le capital. À 100 %, on ne tient pas plus que son capital.
+Si le prix fait monter l'exposition au-delà de la limite, rien n'est fermé : seule
+une nouvelle position est refusée.
+
 | Route | Rôle |
 |---|---|
-| `GET /risk/rules` | les trois limites en vigueur, leur état du jour et les changements en attente |
+| `GET /risk/rules` | les quatre limites en vigueur, leur état du jour et les changements en attente |
 | `PUT /risk/rules/{kind}` | `{ "value": 2, "mode": "block" }` |
 
 `reached` : la limite **du jour** est atteinte, quel que soit son mode. `blocking` : elle
@@ -287,8 +315,8 @@ le verdict **avant** le clic. Rien n'est ouvert.
   mode avertir), `block` (au moins une limite en mode bloquer).
 - `unblocks_at` (demandé dans #197) : l'heure de déblocage d'une limite du jour
   en mode `block`, le minuit suivant. `null` en mode `warn`, et pour
-  `max_risk_per_trade_pct` : aucune heure ne lève ce blocage, il faut réduire
-  la position.
+  `max_risk_per_trade_pct` et `max_total_exposure_pct` : aucune heure ne lève ce
+  blocage, il faut réduire la position (ou en fermer une autre, pour l'exposition).
 - `stop_issue` : `null`, `missing` (pas de stop) ou `wrong_side` (stop égal à
   l'entrée ou du mauvais côté) ; dans les deux derniers cas, `amount_at_risk`
   vaut toute la position.

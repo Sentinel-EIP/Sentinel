@@ -37,7 +37,7 @@ def _read(session: Session, user_id: int, kind: LimitKind) -> tuple[RiskRule | N
 
 
 def rule_states(session: Session, user_id: int, now: datetime) -> dict[LimitKind, RuleState]:
-    """Les trois limites en vigueur : reglees par le trader, sinon celles par defaut.
+    """Les limites en vigueur : reglees par le trader, sinon celles par defaut.
     Un assouplissement dont le minuit est passe s'applique ici, sans attendre d'ecriture."""
     return {kind: apply_due(_read(session, user_id, kind)[1], now) for kind in LimitKind}
 
