@@ -228,8 +228,8 @@ le trader les règle, dans ces bornes (hors bornes : 422) :
 | `max_total_exposure_pct` | 10 | 200 | 10 |
 
 Prévues par #197 et déjà acceptées par la base, mais pas encore codées (422 pour
-l'instant) : `max_weekly_loss_pct` (perte de la semaine), `max_total_exposure_pct`
-(exposition totale) et `require_stop` (stop obligatoire).
+l'instant) : `max_weekly_loss_pct` (perte de la semaine) et `require_stop` (stop
+obligatoire).
 
 Les autres réglages de la page « Risque » de la maquette (stop par défaut,
 stop automatique, alerte de surtrading, confirmation des trades) sont des
