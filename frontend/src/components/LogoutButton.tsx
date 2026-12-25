@@ -1,29 +1,41 @@
 import { useState } from "react";
 
+import { ApiError } from "../api/client";
 import { useAuth } from "../store/useAuth";
 
 export default function LogoutButton() {
   const logout = useAuth((s) => s.logout);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   async function click() {
-    setFailed(false);
+    setFailure(null);
+    setBusy(true);
     try {
       await logout();
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      // La reponse a pu se perdre apres la fermeture de la session : ne pas l'affirmer
+      // ouverte. Un 429, lui, vient du proxy : l'API n'a rien recu.
+      setFailure(
+        error instanceof ApiError && error.status === 429
+          ? `Votre session est encore ouverte. ${error.message}.`
+          : "Deconnexion non confirmee, votre session est peut-etre encore ouverte. Reessayez.",
+      );
+    } finally {
+      setBusy(false);
     }
   }
 
   return (
     <>
-      {failed && (
+      {failure && (
         <span role="alert" style={{ color: "var(--field-invalid)" }}>
-          Deconnexion impossible, votre session est encore ouverte. Reessayez.
+          {failure}
         </span>
       )}
       <button
         type="button"
+        disabled={busy}
         onClick={() => void click()}
         style={{
           minHeight: "var(--touch-target-min)",

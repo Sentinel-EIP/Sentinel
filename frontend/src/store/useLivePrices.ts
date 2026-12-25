@@ -26,7 +26,7 @@ let reopened = false;
 async function sessionEnded(current: LiveFeed): Promise<void> {
   if (reopened) {
     reopened = false;
-    useAuth.setState({ user: null });
+    useAuth.getState().sessionEnded();
     return;
   }
   await useAuth.getState().restore(); // user a null si la session est terminee

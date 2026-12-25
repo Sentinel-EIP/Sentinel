@@ -44,6 +44,15 @@ export default function LoginForm() {
     return () => window.removeEventListener("hashchange", reread);
   }, []);
 
+  // Compte deja cree avec ce lien (reponse perdue, lien rouvert) : sans ce bouton, il
+  // faudrait modifier l'adresse a la main pour se connecter.
+  function haveAccount() {
+    window.history.replaceState(null, "", "/");
+    setToken(null);
+    setPassword("");
+    setError(null);
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -56,7 +65,8 @@ export default function LoginForm() {
         await login(email, password);
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Erreur inattendue");
+      // Reponse a un lien remplace entre-temps : elle ne dit rien du nouveau.
+      if (token === invitationToken()) setError(err instanceof ApiError ? err.message : "Erreur inattendue");
     } finally {
       setBusy(false);
     }
@@ -124,6 +134,24 @@ export default function LoginForm() {
       >
         {mode === "login" ? "Se connecter" : "Creer le compte"}
       </button>
+      {mode === "register" && (
+        <button
+          type="button"
+          onClick={haveAccount}
+          style={{
+            width: "100%",
+            minHeight: "var(--touch-target-min)",
+            marginTop: "var(--space-2)",
+            background: "transparent",
+            color: "var(--text-secondary)",
+            border: "none",
+            font: "inherit",
+            cursor: "pointer",
+          }}
+        >
+          J'ai deja un compte
+        </button>
+      )}
     </form>
   );
 }

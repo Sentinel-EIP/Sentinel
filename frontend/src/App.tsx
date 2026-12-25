@@ -11,6 +11,12 @@ export default function App() {
 
   useEffect(() => {
     void restore();
+    // Retour sur l'onglet : la session a pu se terminer, ou changer de compte dans un autre.
+    const check = () => {
+      if (document.visibilityState === "visible") void restore();
+    };
+    document.addEventListener("visibilitychange", check);
+    return () => document.removeEventListener("visibilitychange", check);
   }, [restore]);
 
   return (

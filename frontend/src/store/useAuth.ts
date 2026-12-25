@@ -18,13 +18,15 @@ interface AuthState {
   login: (email: string, password: string) => Promise<void>;
   register: (invitationToken: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  // Le serveur a dit que la session est terminee (flux de prix ferme en 4401).
+  sessionEnded: () => void;
 }
 
 // Une verification de session lente ne doit pas effacer une connexion faite entre-temps :
 // chaque connexion ou deconnexion perime les verifications deja parties.
 let changes = 0;
 
-export const useAuth = create<AuthState>((set) => {
+export const useAuth = create<AuthState>((set, get) => {
   const connect = (user: User | null) => {
     changes += 1;
     set({ user, unverified: false });
@@ -49,7 +51,13 @@ export const useAuth = create<AuthState>((set) => {
       }
     },
     login: async (email, password) => {
-      connect(await apiFetch<User>("/auth/login", { method: "POST", body: { email, password } }));
+      try {
+        connect(await apiFetch<User>("/auth/login", { method: "POST", body: { email, password } }));
+      } catch (error) {
+        // L'API repond de nouveau : « Sentinel ne repond pas » serait devenu faux.
+        if (get().unverified && error instanceof ApiError && error.status === 401) void get().restore();
+        throw error;
+      }
     },
     register: async (token, password) => {
       connect(await apiFetch<User>("/auth/register", { method: "POST", body: { token, password } }));
@@ -60,5 +68,6 @@ export const useAuth = create<AuthState>((set) => {
       await apiFetch("/auth/logout", { method: "POST" });
       connect(null);
     },
+    sessionEnded: () => connect(null),
   };
 });
