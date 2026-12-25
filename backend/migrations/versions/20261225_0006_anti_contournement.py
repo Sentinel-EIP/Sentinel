@@ -2,7 +2,8 @@
 (docs/API.md, 5.1 et 5.2).
 
 Trois colonnes facultatives sur paper_accounts. Le retour arriere les supprime :
-une hausse en attente est oubliee, le capital en vigueur reste.
+une hausse en attente est oubliee (le capital en vigueur reste), et un blocage du jour
+n'est plus retenu.
 
 Revision ID: 0006
 Revises: 0005

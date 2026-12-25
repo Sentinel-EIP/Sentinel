@@ -10,7 +10,7 @@ from app.core.errors import ApiError
 from app.feed.latest import LatestPrices
 from app.models import PaperAccount
 from app.risk.check import DayState, blocked_until
-from app.risk.limits import LimitKind, Rule
+from app.risk.limits import EPSILON, LimitKind, Rule
 from app.services import portfolio
 from app.services.pricing import current_prices
 from app.services.risk_rules import rule_states
@@ -20,6 +20,15 @@ def to_note(rule: Rule, day: DayState, capital: float, now: datetime) -> bool:
     """La perte du jour bloque, et rien ne le retient encore."""
     until = blocked_until(LimitKind.DAILY_LOSS, rule, day, capital, now)
     return until is not None and not day.loss_already_blocked
+
+
+def note_if_reached(
+    session: Session, user_id: int, loss_pct: float, prices: LatestPrices, now: datetime
+) -> bool:
+    """`note`, seulement si cette perte du jour atteint la limite : l'affichage du compte ne
+    prend pas de verrou pour rien."""
+    rule = rule_states(session, user_id, now)[LimitKind.DAILY_LOSS].current
+    return loss_pct >= rule.value - EPSILON and note(session, user_id, prices, now)
 
 
 def note(session: Session, user_id: int, prices: LatestPrices, now: datetime) -> bool:

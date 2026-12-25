@@ -207,7 +207,8 @@ Chaque limite a une **valeur** et un **mode** choisi par le trader :
 **Un blocage par la perte du jour tient jusqu'à minuit**, même si la perte repasse
 ensuite sous la limite (le prix remonte, un trade gagnant est fermé) : la limite
 sert à s'arrêter une fois touchée. Il est retenu dès que l'API l'a constaté
-(`GET /risk/rules`, `POST /risk/check`, une ouverture ou une fermeture), avec les prix du
+(`GET /portfolio/account`, `GET /risk/rules`, `POST /risk/check`, une ouverture ou une
+fermeture), avec les prix du
 moment : si le flux est coupé, seule la perte déjà réalisée peut le déclencher. En mode
 `warn`, rien n'est retenu : l'avertissement suit la perte du moment.
 
