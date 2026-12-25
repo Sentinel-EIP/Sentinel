@@ -8,15 +8,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import case, or_, update
+from fastapi import HTTPException, status
+from sqlalchemy import case, or_
 from sqlmodel import Session, col, func, select
 
 from app.feed.bus import Price
 from app.feed.latest import price_unavailable
 from app.models import PaperAccount, Position, User
 from app.models.base import as_utc
-from app.risk.check import DayState, Order, Side, blocked_until, position_risk
-from app.risk.limits import LimitKind, Rule, day_start, next_midnight
+from app.risk.check import DayState, Order, Side, position_risk
+from app.risk.limits import day_start, next_midnight
 
 
 def lock_user(session: Session, user_id: int) -> None:
@@ -25,7 +26,10 @@ def lock_user(session: Session, user_id: int) -> None:
     Sans ce verrou, deux ouvertures simultanees verraient toutes les deux « 7 trades
     sur 8 » et passeraient. FOR NO KEY UPDATE (key_share) : ne bloque pas les lignes
     qui referencent ce compte (journal, sessions). SQLite (tests) l'ignore."""
-    session.exec(select(User.id).where(User.id == user_id).with_for_update(key_share=True)).one()
+    query = select(User.id).where(User.id == user_id).with_for_update(key_share=True)
+    if session.exec(query).one_or_none() is None:
+        # Compte supprime par un administrateur depuis le debut de la requete.
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session terminee")
 
 
 def get_account(session: Session, user_id: int) -> PaperAccount | None:
@@ -68,22 +72,6 @@ def change_capital(session: Session, user_id: int, requested: float, now: dateti
             account.capital = requested
     session.add(account)
     return account
-
-
-def remember_loss_block(
-    session: Session, user_id: int, rule: Rule, day: DayState, capital: float, now: datetime
-) -> bool:
-    """Un blocage par la perte du jour, annonce jusqu'a minuit, doit tenir jusqu'a minuit.
-    Vrai si le blocage vient d'etre note : l'appelant valide la transaction."""
-    until = blocked_until(LimitKind.DAILY_LOSS, rule, day, capital, now)
-    if until is None or day.loss_already_blocked:
-        return False
-    session.exec(
-        update(PaperAccount)
-        .where(col(PaperAccount.user_id) == user_id)
-        .values(loss_blocked_until=until)
-    )
-    return True
 
 
 def open_positions(session: Session, user_id: int) -> Sequence[Position]:
