@@ -10,11 +10,15 @@ Trois taches tournent ensemble :
   dernier prix perdu ;
 - watch_symbols : relit les actifs suivis chaque minute ; si la liste change,
   tout repart avec la nouvelle.
+
+A cote, watch_exits (exits.py) ferme les positions simulees dont le stop ou
+l'objectif est atteint.
 """
 
 import asyncio
 import signal
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from redis.asyncio import Redis
@@ -26,6 +30,8 @@ from app.core.sentry import init_sentry
 from app.db.session import engine
 from app.feed import bus
 from app.feed.bus import Price
+from app.feed.exits import close_now, watch_exits
+from app.feed.latest import get_latest_prices
 from app.feed.providers import PriceProvider, get_provider
 from app.services.market import active_symbols
 
@@ -141,7 +147,11 @@ async def serve() -> None:
 
     log.info("feed.startup", source=provider.name)
     try:
-        await run(provider, redis, load)
+        with contextmanager(get_latest_prices)() as prices:
+            await asyncio.gather(
+                run(provider, redis, load),
+                watch_exits(lambda: asyncio.to_thread(close_now, prices)),
+            )
     except asyncio.CancelledError:
         log.info("feed.stopped", source=provider.name)
     finally:

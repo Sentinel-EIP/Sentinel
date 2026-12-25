@@ -271,7 +271,8 @@ services:
   # Une seule connexion au flux de prix du fournisseur (Binance : flux public,
   # sans cle) pour les actifs suivis ; publie les prix dans Redis chaque
   # seconde. L'api les relaie aux navigateurs sur /ws/prices.
-  # Base : liste des actifs suivis, relue chaque minute. Internet : par app.
+  # Ferme aussi les positions simulees dont le stop ou l'objectif est atteint.
+  # Base : actifs suivis (relus chaque minute), positions. Internet : par app.
   feed:
     <<: *durci
     build:
