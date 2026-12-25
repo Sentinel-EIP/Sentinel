@@ -14,7 +14,7 @@ from app.core.errors import ApiError, out_of_bounds
 from app.feed.bus import Price
 from app.feed.latest import LatestPrices
 from app.models import Position, RiskCheck
-from app.risk.check import CheckResult, Decision, Order, Side, check_order
+from app.risk.check import CheckResult, Decision, Order, Side, check_order, daily_loss_share
 from app.risk.limits import LimitKind
 from app.services import portfolio
 from app.services.market import active_symbols
@@ -41,6 +41,8 @@ class Verdict:
     price: Price
     result: CheckResult
     newly_blocked: bool  # le blocage du jour vient d'etre note, a valider (commit)
+    risk_limit_pct: float  # la limite de risque par trade en vigueur
+    daily_loss_share: float  # part de la limite de perte du jour consommee, 1 = atteinte
 
     def as_json(self) -> dict[str, Any]:
         """Le controle, au format du contrat : reponse de /risk/check et `details` d'un refus."""
@@ -89,7 +91,13 @@ def control(
     newly_blocked = portfolio.remember_loss_block(
         session, user_id, rules[LimitKind.DAILY_LOSS], day, capital, now
     )
-    return Verdict(price, result, newly_blocked)
+    return Verdict(
+        price,
+        result,
+        newly_blocked,
+        risk_limit_pct=rules[LimitKind.RISK_PER_TRADE].value,
+        daily_loss_share=daily_loss_share(rules[LimitKind.DAILY_LOSS], day, capital),
+    )
 
 
 def _journal(

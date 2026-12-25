@@ -106,6 +106,13 @@ def daily_limit_reached(kind: LimitKind, rule: Rule, day: DayState, capital: flo
     raise ValueError(f"{kind} n'est pas une limite du jour")
 
 
+def daily_loss_share(rule: Rule, day: DayState, capital: float) -> float:
+    """Part de la limite de perte du jour deja consommee : 1 des qu'elle est atteinte."""
+    if daily_limit_reached(LimitKind.DAILY_LOSS, rule, day, capital):
+        return 1.0
+    return day_loss_pct(day, capital) / rule.value
+
+
 def blocked_until(
     kind: LimitKind, rule: Rule, day: DayState, capital: float, now: datetime
 ) -> datetime | None:

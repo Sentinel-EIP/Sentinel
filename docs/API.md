@@ -420,10 +420,50 @@ d'abord. Aucune alerte : `{ "alerts": [] }`. Format validé dans #197.
 - Seuils réglables sur le serveur : `REVENGE_SIZE_RATIO`,
   `REVENGE_WINDOW_MINUTES`, `OVERSIZED_SIZE_RATIO`.
 
-### 5.8 Plus tard (#336)
+### 5.8 L'évaluation de la position, dans `POST /risk/check` (#336)
 
-**L'évaluation de position** (score de risque, points positifs et négatifs,
-confiance) s'ajoutera à la réponse de `/risk/check`. Format validé dans #197.
+La réponse de `/risk/check` (5.3) porte aussi une évaluation, calculée par des
+règles fixes. Elle aide à décider, elle ne bloque rien : le verdict reste
+`decision`. Format validé dans #197, règles de Jules dans #336.
+
+```json
+{
+  "risk_score": 45, "confidence": null, "reliability": null, "model_version": "eval-0.1",
+  "pros": [ { "code": "has_stop", "message": "Un stop limite la perte" } ],
+  "cons": [ { "code": "stop_inside_noise", "message": "Stop a moins d'une amplitude moyenne du prix : le bruit peut le toucher" } ]
+}
+```
+
+(`amount_at_risk` et `reward_risk_ratio`, prévus par #197, sont déjà dans la réponse.)
+
+`risk_score` va de 0 (faible) à 100 (fort). C'est la somme de quatre critères :
+
+| Critère | Poids | Calcul |
+|---|---|---|
+| Risque de la position | 40 | proportionnel : 0 sans risque, 40 dès la limite `max_risk_per_trade_pct` du trader |
+| Stop | 25 | 25 sans stop valable, ou avec un stop à moins d'1 ATR du prix ; 0 sinon |
+| Gain/risque | 20 | 0 à partir de 2, 20 à 1 ou moins, proportionnel entre les deux ; 20 s'il est inconnu (pas d'objectif) |
+| Volatilité du moment | 15 | proportionnel : 15 dès 120 % par an |
+
+| `pros` | Quand | `cons` | Quand |
+|---|---|---|---|
+| `risk_within_limit` | risque dans la limite du trader | `risk_above_limit` | risque au-dessus |
+| `has_stop` | stop du bon côté du prix | `no_stop` | stop absent, égal au prix ou du mauvais côté |
+| `stop_outside_noise` | stop à 1 ATR ou plus | `stop_inside_noise` | stop à moins d'1 ATR |
+| `good_reward_risk` | gain/risque de 2 ou plus | `poor_reward_risk` | gain/risque sous 1 |
+| | | `high_volatility` | volatilité de 80 % par an ou plus (seuil d'avertissement de `/alerts`) |
+| | | `near_daily_loss_limit` | 80 % de la limite de perte du jour consommés, ou plus |
+
+- **Sans données de marché suffisantes** (moins de 31 bougies d'une heure, ou des
+  bougies périmées) : `risk_score` vaut `null`, et les codes `stop_*_noise` et
+  `high_volatility` sont absents. Les autres points restent.
+- **ATR** : amplitude moyenne des 14 dernières bougies d'une heure. **Volatilité** :
+  celle du cône (`POST /analysis/volatility`), sur les mêmes 500 bougies, calculée
+  par le backend pour répondre même si le service ML est arrêté.
+- `confidence` et `reliability` : `null` tant que Sentinel-Lab ne les a pas
+  mesurées (règle produit 5). Le front ne doit pas afficher de chiffre à la place.
+- `near_daily_loss_limit` est un avertissement : il ne compte pas dans le score.
+- Les 409 de l'ouverture (5.4) gardent le contrôle seul, sans l'évaluation.
 
 ## 6. Le front d'Aurel : chaque appel et sa réponse
 
