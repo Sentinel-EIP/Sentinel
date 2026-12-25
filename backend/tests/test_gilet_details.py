@@ -1,0 +1,103 @@
+"""Details du gilet que rien ne verifiait : trouves le 25/12 en cassant le code expres,
+aucun autre test ne voyait la difference (docs/API.md, 5.1 a 5.4)."""
+
+from datetime import UTC, datetime, timedelta
+
+import fakeredis
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine
+
+from app.core.errors import ApiError
+from app.feed.latest import LatestPrices
+from app.risk.check import DayState, Order, Side, check_order, reward_risk_ratio
+from app.risk.limits import DEFAULT_RULES, Mode, Rule, RuleState, day_start, request_change
+from tests.gilet_outils import BTC, SAFE, Feed, seed
+
+NOW = datetime(2026, 12, 25, 18, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("now", "start"),
+    [
+        # Minuit a Paris : 23 h UTC l'hiver, 22 h UTC l'ete.
+        (NOW, datetime(2026, 12, 24, 23, tzinfo=UTC)),
+        (datetime(2026, 7, 1, 12, tzinfo=UTC), datetime(2026, 6, 30, 22, tzinfo=UTC)),
+        # Minuit pile ouvre la nouvelle journee.
+        (datetime(2026, 12, 24, 23, tzinfo=UTC), datetime(2026, 12, 24, 23, tzinfo=UTC)),
+        # Les deux jours de changement d'heure commencent avec l'ancienne heure.
+        (datetime(2027, 3, 28, 12, tzinfo=UTC), datetime(2027, 3, 27, 23, tzinfo=UTC)),
+        (datetime(2026, 10, 25, 12, tzinfo=UTC), datetime(2026, 10, 24, 22, tzinfo=UTC)),
+    ],
+)
+def test_la_journee_commence_a_minuit_heure_de_paris(now: datetime, start: datetime) -> None:
+    assert day_start(now) == start
+
+
+def test_baisser_une_limite_en_mode_avertir_la_laisse_en_avertir() -> None:
+    # Durcir la valeur ne doit pas passer le trader en mode bloquer sans qu'il l'ait demande.
+    state = request_change(RuleState(Rule(2, Mode.WARN)), Rule(1, Mode.WARN), NOW)
+    assert state == RuleState(Rule(1, Mode.WARN))
+
+
+def test_message_de_la_perte_du_jour() -> None:
+    order = Order(Side.LONG, 1, 1_000, stop_price=950)
+    day = DayState(trades=1, realized_pnl=-350, unrealized_pnl=0)
+    [violation] = check_order(order, DEFAULT_RULES, day, 10_000, NOW).violations
+    assert violation.message == (
+        "Votre perte du jour atteint 3,5 % de votre capital, votre limite est 3 %."
+    )
+
+
+def test_le_message_ne_dit_jamais_1_pour_une_limite_de_1() -> None:
+    # 100,4 en jeu sur 10 000 : 1,004 %.
+    order = Order(Side.LONG, 1, 1_000, stop_price=899.6)
+    day = DayState(trades=0, realized_pnl=0, unrealized_pnl=0)
+    [violation] = check_order(order, DEFAULT_RULES, day, 10_000, NOW).violations
+    assert violation.message == (
+        "Cette position risque 1,004 % de votre capital, votre limite est 1 %."
+    )
+
+
+def test_un_seuil_presque_exact_est_ramene_au_pas(trader: TestClient) -> None:
+    # Garde tel quel, 1.0000000005 laisserait passer 2 trades.
+    rule = {"value": 1.0000000005, "mode": "block"}
+    assert trader.put("/risk/rules/max_daily_trades", json=rule).json()["value"] == 1
+
+
+@pytest.mark.parametrize(
+    ("stop", "target"), [(1_000, 1_100), (950, 1_000)], ids=["stop au prix", "objectif au prix"]
+)
+def test_un_stop_ou_un_objectif_au_prix_ne_donne_pas_de_rapport(stop: float, target: float) -> None:
+    assert reward_risk_ratio(Order(Side.LONG, 1, 1_000, stop, target)) is None
+
+
+def test_un_prix_de_60_secondes_sert_encore_pas_au_dela() -> None:
+    redis = fakeredis.FakeRedis()
+    Feed(redis).price(BTC, 1_000)
+    prices = LatestPrices(redis)
+    ts = prices.known([BTC])[BTC].ts
+    assert prices.fresh([BTC], ts + timedelta(seconds=60))[BTC].price == 1_000
+    with pytest.raises(ApiError):
+        prices.fresh([BTC], ts + timedelta(seconds=60, milliseconds=1))
+
+
+def test_une_position_fermee_garde_son_prix_de_sortie(trader: TestClient, engine: Engine) -> None:
+    # Une autre position ouverte sur le meme actif : son prix du moment (1 000) ne doit
+    # pas s'afficher sur celle qui est fermee.
+    closed = seed(engine, exit_price=900)
+    seed(engine)
+    shown = {p["id"]: p for p in trader.get("/portfolio/positions").json()}[closed]
+    assert (shown["current_price"], shown["pnl"]) == (None, -100)
+
+
+@pytest.mark.parametrize(
+    ("losses", "message"),
+    [(1, "Position au-dela de vos limites"), (400, "Position bloquee par vos limites")],
+)
+def test_le_refus_dit_s_il_se_confirme(
+    trader: TestClient, engine: Engine, losses: float, message: str
+) -> None:
+    seed(engine, exit_price=1_000 - losses)
+    r = trader.post("/portfolio/positions", json=SAFE | {"stop_price": 800})
+    assert r.json()["error"]["message"] == message
