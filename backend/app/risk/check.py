@@ -1,10 +1,10 @@
 """Gilet pare-balles : le controle d'une position avant qu'elle soit prise.
 
 Fonctions pures, sans base ni reseau (contrat front-back, docs/API.md, 5.2 et 5.3).
-Le controle ne regarde que l'ouverture : une sortie n'est jamais bloquee.
+Une sortie n'est jamais bloquee. Le stop d'une position deja ouverte : app.risk.stop_change.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
@@ -53,15 +53,16 @@ def position_risk(order: Order) -> PositionRisk:
     whole = order.quantity * order.entry_price
     if order.stop_price is None:
         return PositionRisk(whole, StopIssue.MISSING)
-    gap = _signed_gap(order.side, order.entry_price, order.stop_price)
+    gap = signed_gap(order.side, order.entry_price, order.stop_price)
     if gap <= 0:
         return PositionRisk(whole, StopIssue.WRONG_SIDE)
     return PositionRisk(gap * order.quantity, None)
 
 
-def _signed_gap(side: Side, entry: float, stop: float) -> float:
-    # Positif quand le stop est du bon cote : sous l'entree a l'achat, au-dessus a la vente.
-    return entry - stop if side is Side.LONG else stop - entry
+def signed_gap(side: Side, price: float, level: float) -> float:
+    """Ecart entre un prix et un niveau, positif quand ce niveau est du cote des pertes : sous
+    le prix a l'achat, au-dessus a la vente. C'est la qu'un stop doit etre."""
+    return price - level if side is Side.LONG else level - price
 
 
 def reward_risk_ratio(order: Order) -> float | None:
@@ -69,8 +70,8 @@ def reward_risk_ratio(order: Order) -> float | None:
     l'objectif est du mauvais cote (il ne rapporterait rien)."""
     if order.target_price is None or order.stop_price is None:
         return None
-    risk = _signed_gap(order.side, order.entry_price, order.stop_price)
-    reward = -_signed_gap(order.side, order.entry_price, order.target_price)
+    risk = signed_gap(order.side, order.entry_price, order.stop_price)
+    reward = -signed_gap(order.side, order.entry_price, order.target_price)
     if risk <= 0 or reward <= 0:
         return None
     return reward / risk
@@ -195,13 +196,14 @@ def check_order(
     risk = position_risk(order)
     risk_pct = risk.amount / capital * 100
     exposure_pct = (open_value + order.quantity * order.entry_price) / capital * 100
+    values = {LimitKind.RISK_PER_TRADE: risk_pct, LimitKind.TOTAL_EXPOSURE: exposure_pct}
     violations = (
-        *_stop_violations(risk.stop_issue, rules[LimitKind.REQUIRE_STOP]),
-        *_position_violations(risk_pct, exposure_pct, rules),
-        *_period_violations(rules, day, capital, now),
+        *stop_violations(risk.stop_issue, rules[LimitKind.REQUIRE_STOP]),
+        *position_violations(values, rules),
+        *period_violations(rules, day, capital, now),
     )
     return CheckResult(
-        decision=_decision(violations),
+        decision=decide(violations),
         amount_at_risk=risk.amount,
         risk_pct=risk_pct,
         reward_risk_ratio=reward_risk_ratio(order),
@@ -210,7 +212,7 @@ def check_order(
     )
 
 
-def _stop_violations(issue: StopIssue | None, rule: Rule) -> list[Violation]:
+def stop_violations(issue: StopIssue | None, rule: Rule) -> list[Violation]:
     """Le trader s'est oblige a mettre un stop : un stop du mauvais cote n'en est pas un."""
     if not rule.value or issue is None:
         return []
@@ -218,14 +220,13 @@ def _stop_violations(issue: StopIssue | None, rule: Rule) -> list[Violation]:
     return [Violation(LimitKind.REQUIRE_STOP, rule.mode, rule.value, 0, message)]
 
 
-def _position_violations(
-    risk_pct: float, exposure_pct: float, rules: Mapping[LimitKind, Rule]
+def position_violations(
+    values: Mapping[LimitKind, float], rules: Mapping[LimitKind, Rule]
 ) -> list[Violation]:
     """Les limites que cette position ferait depasser : la reduire suffit.
 
     Le risque ne voit que l'ecart au stop : un stop colle au prix laissait passer une
     position de mille fois le capital. L'exposition regarde la valeur entiere."""
-    values = {LimitKind.RISK_PER_TRADE: risk_pct, LimitKind.TOTAL_EXPOSURE: exposure_pct}
     return [
         _violation(kind, rules[kind], value)
         for kind, value in values.items()
@@ -233,13 +234,18 @@ def _position_violations(
     ]
 
 
-def _period_violations(
-    rules: Mapping[LimitKind, Rule], day: DayState, capital: float, now: datetime
+def period_violations(
+    rules: Mapping[LimitKind, Rule],
+    day: DayState,
+    capital: float,
+    now: datetime,
+    kinds: Iterable[LimitKind] = PERIOD_KINDS,
 ) -> list[Violation]:
+    """Les limites du jour et de la semaine deja atteintes, parmi `kinds`."""
     # La perte latente seule : la ou elle atteint la limite, attendre ne change rien.
     latent_pct = _loss_pct(0.0, day.unrealized_pnl, capital)
     found = []
-    for kind in PERIOD_KINDS:
+    for kind in kinds:
         rule = rules[kind]
         if limit_reached(kind, rule, day, capital):
             until = blocked_until(kind, rule, day, capital, now)
@@ -253,7 +259,7 @@ def _period_violations(
     return found
 
 
-def _decision(violations: tuple[Violation, ...]) -> Decision:
+def decide(violations: tuple[Violation, ...]) -> Decision:
     if any(v.mode is Mode.BLOCK for v in violations):
         return Decision.BLOCK
     return Decision.WARN if violations else Decision.OK

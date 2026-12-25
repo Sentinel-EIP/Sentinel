@@ -5,7 +5,7 @@ par son seul identifiant.
 """
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from fastapi import HTTPException, status
@@ -16,8 +16,9 @@ from app.feed.bus import Price
 from app.feed.latest import price_unavailable
 from app.models import PaperAccount, Position, User
 from app.models.base import as_utc
-from app.risk.check import DayState, Order, Side, position_risk
+from app.risk.check import DayState, Side, position_risk
 from app.risk.limits import LimitKind, day_start, next_midnight, period_end, week_start
+from app.services.levels import Held, held_positions
 
 
 def lock_user(session: Session, user_id: int) -> None:
@@ -103,10 +104,16 @@ def list_positions(
     return session.exec(query.limit(limit)).all()
 
 
-def find_position(session: Session, user_id: int, position_id: int) -> Position | None:
-    """La position, si elle appartient a ce trader ; None sinon, qu'elle existe ou non."""
+def still_open(session: Session, user_id: int, position_id: int) -> Position:
+    """La position a fermer ou a modifier : 404 si elle n'est pas a ce trader, qu'elle existe
+    ou non, et 409 si elle est deja fermee."""
     query = select(Position).where(Position.id == position_id, Position.user_id == user_id)
-    return session.exec(query).one_or_none()
+    position = session.exec(query).one_or_none()
+    if position is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Position inconnue")
+    if position.status != "open":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Position deja fermee")
+    return position
 
 
 def pnl_at(position: Position, price: float) -> float:
@@ -153,14 +160,18 @@ def open_value(positions: Sequence[Position], prices: Mapping[str, Price]) -> fl
     return sum(p.quantity * _price_of(p, prices) for p in positions)
 
 
-def at_stake(positions: Sequence[Position], prices: Mapping[str, Price]) -> float:
-    """Perte si tous les stops etaient touches, au prix du moment. Sans stop, ou une
-    fois le stop depasse, toute la position compte."""
+def at_stake(open_now: Sequence[Held], prices: Mapping[str, Price]) -> float:
+    """Perte si tous les stops etaient touches, au prix du moment. Sans stop, avec un stop
+    ignore, ou une fois le stop depasse, toute la position compte."""
     return sum(
         position_risk(
-            Order(Side(p.side), p.quantity, _price_of(p, prices), stop_price=p.stop_price)
+            replace(
+                held.order,
+                entry_price=_price_of(held.position, prices),
+                stop_price=held.active["stop_price"],
+            )
         ).amount
-        for p in positions
+        for held in open_now
     )
 
 
@@ -235,13 +246,16 @@ class AccountState:
 def account_state(
     session: Session, account: PaperAccount, prices: Mapping[str, Price], now: datetime
 ) -> AccountState:
-    positions = open_positions(session, account.user_id)
+    open_now = held_positions(
+        session, Position.user_id == account.user_id, Position.status == "open"
+    )
+    positions = [held.position for held in open_now]
     return AccountState(
         account=account,
         capital=capital_at(account, now),
         day=day_state(session, account, unrealized_losses(positions, prices), now),
         realized=realized_pnl(session, account.user_id),
         unrealized=unrealized_pnl(positions, prices),
-        at_stake=at_stake(positions, prices),
+        at_stake=at_stake(open_now, prices),
         open_count=len(positions),
     )

@@ -56,6 +56,7 @@ USELESS_STOP = (
     "Vous avez choisi de toujours mettre un stop : celui-ci est du mauvais cote du prix, "
     "il ne limite aucune perte."
 )
+STOP_TOUCHED = "Stop deja touche : il ne peut plus etre eloigne ni retire"
 
 
 def limit_message(kind: LimitKind, value: float, limit: float) -> str:
@@ -63,3 +64,9 @@ def limit_message(kind: LimitKind, value: float, limit: float) -> str:
     if kind in _ALREADY_BLOCKED and value < limit - EPSILON:
         template = _ALREADY_BLOCKED[kind]
     return template.format(value=apart(value, limit), limit=french_number(limit))
+
+
+def already_reached(price: float) -> str:
+    """Un nouveau stop ou objectif refuse : le mettre reviendrait a fermer la position."""
+    now = french_number(price, 8)
+    return f"Deja atteint au prix du moment ({now}) : la position se fermerait aussitot"

@@ -38,6 +38,18 @@ POSITIONS = ORDERS | {
     ),
 }
 
+# Pour une position prise avec les exemples ci-dessus : des achats. Pas d'exemple avec null, qui
+# retire un niveau : FastAPI enleve les null de cette page, il resterait une demande vide.
+LEVELS = {
+    "objectif": _example("Changer l'objectif", target_price=1_000_000),
+    "stop": _example("Changer le stop, a adapter au prix du moment", stop_price=45_000),
+    "eloigner": _example(
+        "Eloigner beaucoup le stop, avertissement accepte",
+        stop_price=10_000,
+        acknowledge_warnings=True,
+    ),
+}
+
 RULES = {
     "durcir": _example("Un pourcentage ou un nombre de trades", value=2, mode="block"),
     "exposition": _example("max_total_exposure_pct : de 10 en 10", value=50, mode="block"),
