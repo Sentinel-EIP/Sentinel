@@ -1,0 +1,53 @@
+"""Les phrases du gilet, montrees telles quelles au trader (docs/API.md, 5.3)."""
+
+from app.risk.limits import EPSILON, LimitKind
+
+
+def french_number(number: float, decimals: int = 2) -> str:
+    # 1.6 -> "1,6" ; 1.0 -> "1" : l'ecriture francaise des messages. Pas de format « g » :
+    # il ecrirait 912345000 en « 9,12345e+08 ».
+    return f"{number:.{decimals}f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
+def apart(value: float, limit: float) -> str:
+    """La valeur, avec assez de decimales pour ne pas s'ecrire comme la limite quand elle
+    en differe : jamais « risque 1 %, votre limite est 1 % »."""
+    for decimals in range(2, 7):
+        text = french_number(value, decimals)
+        if text != french_number(limit, decimals):
+            break
+    return text
+
+
+_LIMITS = {
+    LimitKind.RISK_PER_TRADE: "Cette position risque {value} % de votre capital, "
+    "votre limite est {limit} %.",
+    LimitKind.TOTAL_EXPOSURE: "Avec cette position, vos positions ouvertes valent {value} % de "
+    "votre capital, votre limite est {limit} %.",
+    LimitKind.DAILY_TRADES: "Vous avez pris {value} trades aujourd'hui, votre limite est {limit}.",
+    LimitKind.DAILY_LOSS: "Votre perte du jour atteint {value} % de votre capital, "
+    "votre limite est {limit} %.",
+}
+
+# La perte est repassee sous la limite apres l'avoir touchee : le dire, sinon le
+# message semble faux.
+_LOSS_ALREADY_BLOCKED = (
+    "Votre perte du jour a touche votre limite de {limit} %. Elle est maintenant de "
+    "{value} %, mais le blocage tient jusqu'a minuit."
+)
+
+# Minuit ne suffira pas : la perte latente atteint la limite a elle seule.
+COMES_BACK = "Vos positions ouvertes suffisent a l'atteindre : demain aussi, si vous les gardez."
+
+NO_STOP = "Vous avez choisi de toujours mettre un stop : cette position n'en a pas."
+USELESS_STOP = (
+    "Vous avez choisi de toujours mettre un stop : celui-ci est du mauvais cote du prix, "
+    "il ne limite aucune perte."
+)
+
+
+def limit_message(kind: LimitKind, value: float, limit: float) -> str:
+    template = _LIMITS[kind]
+    if kind is LimitKind.DAILY_LOSS and value < limit - EPSILON:
+        template = _LOSS_ALREADY_BLOCKED
+    return template.format(value=apart(value, limit), limit=french_number(limit))

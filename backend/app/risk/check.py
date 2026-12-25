@@ -10,6 +10,7 @@ from datetime import datetime
 from enum import StrEnum
 
 from app.risk.limits import DAILY_KINDS, EPSILON, LimitKind, Mode, Rule, next_midnight
+from app.risk.messages import COMES_BACK, limit_message
 
 
 class Side(StrEnum):
@@ -205,7 +206,7 @@ def _daily_violations(
             until = blocked_until(kind, rule, day, capital, now)
             violation = _violation(kind, rule, value, until)
             if kind is LimitKind.DAILY_LOSS and _comes_back_tomorrow(rule, day, capital):
-                violation = replace(violation, message=f"{violation.message} {_COMES_BACK}")
+                violation = replace(violation, message=f"{violation.message} {COMES_BACK}")
             found.append(violation)
     return found
 
@@ -222,48 +223,8 @@ def _decision(violations: tuple[Violation, ...]) -> Decision:
     return Decision.WARN if violations else Decision.OK
 
 
-def french_number(number: float, decimals: int = 2) -> str:
-    # 1.6 -> "1,6" ; 1.0 -> "1" : l'ecriture francaise des messages. Pas de format « g » :
-    # il ecrirait 912345000 en « 9,12345e+08 ».
-    return f"{number:.{decimals}f}".rstrip("0").rstrip(".").replace(".", ",")
-
-
-_MESSAGES = {
-    LimitKind.RISK_PER_TRADE: "Cette position risque {value} % de votre capital, "
-    "votre limite est {limit} %.",
-    LimitKind.TOTAL_EXPOSURE: "Avec cette position, vos positions ouvertes valent {value} % de "
-    "votre capital, votre limite est {limit} %.",
-    LimitKind.DAILY_TRADES: "Vous avez pris {value} trades aujourd'hui, votre limite est {limit}.",
-    LimitKind.DAILY_LOSS: "Votre perte du jour atteint {value} % de votre capital, "
-    "votre limite est {limit} %.",
-}
-
-# La perte est repassee sous la limite apres l'avoir touchee : le dire, sinon le
-# message semble faux.
-_LOSS_ALREADY_BLOCKED = (
-    "Votre perte du jour a touche votre limite de {limit} %. Elle est maintenant de "
-    "{value} %, mais le blocage tient jusqu'a minuit."
-)
-
-
-_COMES_BACK = "Vos positions ouvertes suffisent a l'atteindre : demain aussi, si vous les gardez."
-
-
-def apart(value: float, limit: float) -> str:
-    """La valeur, avec assez de decimales pour ne pas s'ecrire comme la limite quand elle
-    en differe : jamais « risque 1 %, votre limite est 1 % »."""
-    for decimals in range(2, 7):
-        text = french_number(value, decimals)
-        if text != french_number(limit, decimals):
-            break
-    return text
-
-
 def _violation(
     kind: LimitKind, rule: Rule, value: float, unblocks_at: datetime | None = None
 ) -> Violation:
-    template = _MESSAGES[kind]
-    if kind is LimitKind.DAILY_LOSS and value < rule.value - EPSILON:
-        template = _LOSS_ALREADY_BLOCKED
-    message = template.format(value=apart(value, rule.value), limit=french_number(rule.value))
+    message = limit_message(kind, value, rule.value)
     return Violation(kind, rule.mode, rule.value, value, message, unblocks_at)
