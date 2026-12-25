@@ -3,14 +3,13 @@
 from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal, Self
-from uuid import UUID
 
 from fastapi import APIRouter, Body, HTTPException, Path, Query, status
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from app.api import examples
 from app.api.deps import CurrentUser, SessionDep, user_id_of
-from app.api.routes.gilet import OrderIn
+from app.api.routes.gilet import OrderIn, StrictIn
 from app.api.routes.gilet import Price as Level
 from app.feed.bus import Price
 from app.feed.latest import PricesDep
@@ -28,7 +27,7 @@ router = APIRouter(prefix="/portfolio", tags=["portfolio"])
 PositionId = Annotated[int, Path(ge=-(2**31), le=2**31 - 1)]
 
 
-class AccountIn(BaseModel):
+class AccountIn(StrictIn):
     capital: float = Field(ge=0.01, le=1e9, allow_inf_nan=False, examples=[examples.CAPITAL])
 
 
@@ -61,20 +60,11 @@ class AccountOut(BaseModel):
     at_stake: float  # perte si tous les stops etaient touches, au prix du moment
 
 
-class PositionIn(OrderIn):
-    acknowledge_warnings: bool = False
-    client_order_id: UUID | None = Field(
-        None,
-        description="Choisi par le front, un par position a ouvrir : renvoyer le meme rend la "
-        "position deja ouverte au lieu d'en ouvrir une seconde",
-    )
+class CloseIn(StrictIn):
+    """Rien a envoyer : ignorer `quantity` vendrait tout a qui demande d'en vendre une partie."""
 
 
-class LevelsIn(BaseModel):
-    # Un champ inconnu est refuse : avec « stop » au lieu de « stop_price », le trader
-    # croirait son stop change.
-    model_config = ConfigDict(extra="forbid")
-
+class LevelsIn(StrictIn):
     stop_price: Level | None = None
     target_price: Level | None = None
     acknowledge_warnings: bool = False
@@ -216,7 +206,7 @@ def positions(
 
 @router.post("/positions", response_model=PositionOut, status_code=status.HTTP_201_CREATED)
 def open_position(
-    body: Annotated[PositionIn, Body(openapi_examples=examples.POSITIONS)],
+    body: Annotated[OrderIn, Body(openapi_examples=examples.POSITIONS)],
     user: CurrentUser,
     session: SessionDep,
     prices: PricesDep,
@@ -265,9 +255,13 @@ def change_levels(
 
 @router.post("/positions/{position_id}/close", response_model=PositionOut)
 def close_position(
-    position_id: PositionId, user: CurrentUser, session: SessionDep, prices: PricesDep
+    position_id: PositionId,
+    user: CurrentUser,
+    session: SessionDep,
+    prices: PricesDep,
+    body: Annotated[CloseIn | None, Body(openapi_examples=examples.CLOSE)] = None,
 ) -> PositionOut:
-    """Ferme au prix du moment. Marche toujours, meme pendant un blocage."""
+    """Ferme toute la position au prix du moment. Marche toujours, meme pendant un blocage."""
     position = gilet.close_position(
         session, user_id_of(user), position_id, prices, datetime.now(UTC)
     )
