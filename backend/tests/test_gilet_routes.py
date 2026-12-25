@@ -36,6 +36,7 @@ def test_limites_par_defaut_avant_meme_de_declarer_son_capital(
         "max_risk_per_trade_pct": (1, "warn"),
         "max_daily_trades": (8, "block"),
         "max_daily_loss_pct": (3, "block"),
+        "max_weekly_loss_pct": (6, "block"),
         "max_total_exposure_pct": (100, "block"),
         "require_stop": (0, "block"),
     }
@@ -96,9 +97,8 @@ def test_seuil_hors_des_bornes_de_la_maquette(trader: TestClient, kind: str, val
     assert r.json()["error"]["details"][0]["loc"] == ["body", "value"]
 
 
-@pytest.mark.parametrize("kind", ["max_leverage", "max_weekly_loss_pct"])
-def test_limite_inconnue_ou_pas_encore_codee(trader: TestClient, kind: str) -> None:
-    assert error_code(_change(trader, kind, 1, "block")) == (422, "validation_error")
+def test_limite_inconnue(trader: TestClient) -> None:
+    assert error_code(_change(trader, "max_leverage", 1, "block")) == (422, "validation_error")
 
 
 def test_limite_atteinte_l_etat_du_jour_le_dit(trader: TestClient, engine: Engine) -> None:
