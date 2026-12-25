@@ -15,6 +15,10 @@ export class ApiError extends Error {
   }
 }
 
+// Une API bloquee ne doit pas laisser l'ecran attendre sans fin. Au-dessus du plus long
+// calcul de l'API (cone de volatilite : 10 s).
+const TIMEOUT_MS = 20_000;
+
 interface RequestOptions {
   method?: "GET" | "POST";
   body?: unknown;
@@ -31,14 +35,26 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
       headers,
       credentials: "include",
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch {
     throw new ApiError(0, "offline", "API injoignable");
   }
-  const data = res.status === 204 ? null : await res.json().catch(() => null);
+  let readable = true;
+  const data =
+    res.status === 204
+      ? null
+      : await res.json().catch(() => {
+          readable = false;
+          return null;
+        });
   if (!res.ok) {
     const error = data?.error ?? {};
-    throw new ApiError(res.status, error.code ?? "http_error", error.message ?? `Erreur ${res.status}`);
+    // 429 : reponse du proxy, sans le format d'erreur de l'API.
+    const fallback = res.status === 429 ? "Trop de tentatives, reessayez dans une minute" : `Erreur ${res.status}`;
+    throw new ApiError(res.status, error.code ?? "http_error", error.message ?? fallback);
   }
+  // 200 avec une page HTML ou un corps coupe : ce n'est pas l'API qui a repondu.
+  if (!readable) throw new ApiError(0, "invalid_response", "Reponse illisible, reessayez");
   return data as T;
 }

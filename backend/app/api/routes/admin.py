@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel
 from sqlmodel import col, select
 
-from app.api.deps import CurrentAdmin, SessionDep
+from app.api.deps import CurrentAdmin, RowId, SessionDep
 from app.api.routes.auth import Email
 from app.core.config import get_settings
 from app.models import Invitation, User
@@ -22,7 +22,7 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 
 
 class InvitationIn(BaseModel):
-    email: str = Email
+    email: Email
     is_admin: bool = False
 
 
@@ -84,7 +84,7 @@ def invitations(_: CurrentAdmin, session: SessionDep) -> list[InvitationOut]:
 
 
 @router.delete("/invitations/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT)
-def revoke(invitation_id: int, admin: CurrentAdmin, session: SessionDep) -> None:
+def revoke(invitation_id: RowId, admin: CurrentAdmin, session: SessionDep) -> None:
     invitation = session.get(Invitation, invitation_id)
     if invitation is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Invitation inconnue")
@@ -128,7 +128,7 @@ def _other_user(user_id: int, admin: User, session: SessionDep) -> User:
 
 
 @router.post("/users/{user_id}/deactivate", status_code=status.HTTP_204_NO_CONTENT)
-def deactivate(user_id: int, admin: CurrentAdmin, session: SessionDep) -> None:
+def deactivate(user_id: RowId, admin: CurrentAdmin, session: SessionDep) -> None:
     """Coupe l'acces tout de suite : sessions fermees, connexion refusee."""
     user = _other_user(user_id, admin, session)
     accounts.set_active(session, user, False)
@@ -137,7 +137,7 @@ def deactivate(user_id: int, admin: CurrentAdmin, session: SessionDep) -> None:
 
 
 @router.post("/users/{user_id}/reactivate", status_code=status.HTTP_204_NO_CONTENT)
-def reactivate(user_id: int, admin: CurrentAdmin, session: SessionDep) -> None:
+def reactivate(user_id: RowId, admin: CurrentAdmin, session: SessionDep) -> None:
     user = _other_user(user_id, admin, session)
     accounts.set_active(session, user, True)
     audit.record(session, "user_reactivated", admin.id, target_user_id=user_id)
@@ -145,7 +145,7 @@ def reactivate(user_id: int, admin: CurrentAdmin, session: SessionDep) -> None:
 
 
 @router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_user(user_id: int, admin: CurrentAdmin, session: SessionDep) -> None:
+def delete_user(user_id: RowId, admin: CurrentAdmin, session: SessionDep) -> None:
     """Suppression definitive (demande d'effacement, testeur exclu), avec les
     invitations de son email. Le journal garde l'action, sans l'email."""
     user = _other_user(user_id, admin, session)
@@ -155,7 +155,7 @@ def delete_user(user_id: int, admin: CurrentAdmin, session: SessionDep) -> None:
 
 
 @router.post("/users/{user_id}/password-reset", response_model=ResetLink)
-def reset_link(user_id: int, admin: CurrentAdmin, session: SessionDep) -> ResetLink:
+def reset_link(user_id: RowId, admin: CurrentAdmin, session: SessionDep) -> ResetLink:
     """Lien de reinitialisation a transmettre soi-meme, quand l'email ne passe pas."""
     user = session.get(User, user_id)
     if user is None or not user.is_active:
