@@ -1,10 +1,15 @@
 """Une valeur que PostgreSQL refuse est une erreur du client, jamais une 500.
 
-SQLite accepte certaines de ces valeurs : sur lui, ces tests verifient seulement
-que l'API les arrete avant la base."""
+SQLite accepte certaines de ces valeurs : la connexion avec un octet nul et l'email qui
+s'allonge ne prouvent quelque chose que sur PostgreSQL (la CI)."""
+
+import smtplib
 
 import pytest
 from fastapi.testclient import TestClient
+
+from app.core.config import get_settings
+from app.services import email
 
 TOO_BIG = 2**31  # premier entier refuse par une colonne INTEGER
 
@@ -45,6 +50,49 @@ def test_octet_nul_refuse_dans_un_email(client: TestClient, admin_headers: dict[
     assert client.post("/admin/invitations", json=body).status_code == 422
 
 
+@pytest.mark.parametrize(
+    "address",
+    [
+        "a\x1cb@x.fr",  # caractere de controle : refuse par un en-tete d'email
+        "a\x7fb@x.fr",
+        "a@[.x",
+        # 212 caracteres, mais 412 une fois en minuscules : la colonne en tient 254.
+        "\u0130" * 200 + "@example.com",
+    ],
+)
+def test_adresse_impossible_refusee_avant_la_base(
+    client: TestClient, admin_headers: dict[str, str], address: str
+) -> None:
+    r = client.post("/admin/invitations", json={"email": address})
+    assert (r.status_code, r.json()["error"]["code"]) == (422, "validation_error")
+    [own] = client.get("/admin/invitations").json()  # celle de l'admin, rien d'autre
+    assert own["email"] == "admin@example.com"
+
+
+@pytest.mark.parametrize(
+    "address", ["prenom.nom+beta@sous.domaine.fr", "\u00e9l\u00e9onore@example.com", "O'Neil@x.io"]
+)
+def test_les_adresses_ordinaires_passent(
+    client: TestClient, admin_headers: dict[str, str], address: str
+) -> None:
+    r = client.post("/admin/invitations", json={"email": address})
+    assert (r.status_code, r.json()["email"]) == (201, address.lower())
+
+
+def test_une_adresse_que_l_email_ne_sait_pas_ecrire_ne_fait_pas_tomber_l_envoi(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Dernier filet : l'invitation est deja enregistree, l'admin doit recevoir son lien.
+    def no_network(*_: object, **__: object) -> None:
+        raise OSError("aucun envoi pendant les tests")
+
+    monkeypatch.setattr(get_settings(), "SMTP_HOST", "smtp.example.com")
+    monkeypatch.setattr(smtplib, "SMTP", no_network)
+    assert email.send("a@[.x", "Sujet", "Texte") is False
+    assert email.send("a\nb@x.fr", "Sujet", "Texte") is False
+
+
 def test_type_d_analyse_illisible(client: TestClient, auth_headers: dict[str, str]) -> None:
     assert client.get("/analysis/results", params={"kind": "\x00"}).status_code == 422
-    assert client.get("/analysis/results", params={"kind": "volatility_cone"}).status_code == 200
+    for kind in ("volatility_cone", "Var_95"):
+        assert client.get("/analysis/results", params={"kind": kind}).status_code == 200

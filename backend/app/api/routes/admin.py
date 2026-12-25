@@ -22,7 +22,7 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 
 
 class InvitationIn(BaseModel):
-    email: str = Email
+    email: Email
     is_admin: bool = False
 
 
