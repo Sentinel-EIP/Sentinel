@@ -274,7 +274,10 @@ def test_deux_hausses_dans_la_semaine_ne_s_ajoutent_pas(alice: TestClient, engin
 def test_une_baisse_compte_tout_de_suite_pour_la_semaine(alice: TestClient, engine: Engine) -> None:
     lost(engine, 400)
     declare(alice, 5_000)
+    # Retenu avant toute lecture des limites : remonter son capital ensuite n'y change rien.
+    assert noted(engine) == (False, True)
     assert week_loss(alice) == pytest.approx(8)
+    raised(alice, engine, 10_000)
     assert week_rule(alice)["blocking"] is True
 
 

@@ -165,6 +165,9 @@ def declare_capital(
         )
     now = datetime.now(UTC)
     found = portfolio.change_capital(session, uid, body.capital, now)
+    # Une baisse fait monter la perte en % : la limite qu'elle fait toucher est retenue, que le
+    # trader regarde ses limites ou non avant de remonter son capital.
+    loss_block.note(session, uid, prices, now)
     session.commit()
     session.refresh(found)
     return _account_out(_read_account(session, found, prices, now), now)

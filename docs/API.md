@@ -170,8 +170,10 @@ maquette que les testeurs ont vue. Les écarts voulus sont signalés.
   (`{ "capital": 100000, "effective_at": "2026-12-19T23:00:00Z" }`). Pour la perte de la
   semaine, elle ne compte qu'à partir du lundi suivant (5.2). Exception :
   tant que le trader n'a jamais ouvert de position, elle est immédiate, pour
-  corriger une erreur de saisie. Une baisse est toujours immédiate. Une nouvelle
-  demande remplace celle en attente.
+  corriger une erreur de saisie. Une nouvelle demande remplace celle en attente.
+- **Une baisse est toujours immédiate**, et fait monter la perte en %. Si une limite de perte
+  est alors touchée, le blocage tient jusqu'à minuit, ou lundi pour la semaine : faire
+  confirmer une forte baisse évite qu'un zéro oublié bloque le trader.
 - `equity` = capital + gains réalisés + gains latents (affichage seulement).
 - `at_stake` : le « montant en jeu » de la maquette (#58) : la perte si tous
   les stops des positions ouvertes étaient touchés, au prix du moment. Sans
@@ -299,7 +301,8 @@ ou non. Pour `max_weekly_loss_pct`, au lundi suivant.
 - un changement qui fait les deux (baisser le seuil et passer en `warn`)
   durcit tout de suite ce qui durcit, et met le reste en attente : de 3 %
   `block` à 2 % `warn`, la règle devient 2 % `block` tout de suite, et
-  `pending` = 2 % `warn` au minuit suivant.
+  `pending` = 2 % `warn` au minuit suivant. Dans l'autre sens, de 6 % `warn` à
+  10 % `block`, elle devient 6 % `block` : avec 7 % de perte, elle bloque aussitôt.
 
 Pourquoi cette règle plutôt que celle de la maquette : la maquette ne diffère
 un changement que **pendant un blocage**. Elle laisse un trou, noté par sa
