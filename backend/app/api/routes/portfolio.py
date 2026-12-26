@@ -14,10 +14,11 @@ from app.feed.bus import Price
 from app.feed.latest import PricesDep
 from app.models import PaperAccount, Position
 from app.models.base import as_utc
-from app.risk.check import Side, day_loss_pct
-from app.risk.limits import trading_day
+from app.risk.check import Side, day_loss_pct, week_loss_pct
+from app.risk.limits import trading_day, week_start
 from app.services import gilet, loss_block, portfolio
 from app.services.pricing import known_prices
+from app.services.risk_rules import current_rules
 
 router = APIRouter(prefix="/portfolio", tags=["portfolio"])
 
@@ -36,6 +37,11 @@ class TodayOut(BaseModel):
     open_positions: int
 
 
+class WeekOut(BaseModel):
+    start: date  # le lundi
+    loss_pct: float
+
+
 class PendingCapitalOut(BaseModel):
     capital: float
     effective_at: datetime
@@ -48,6 +54,7 @@ class AccountOut(BaseModel):
     realized_pnl: float
     unrealized_pnl: float
     today: TodayOut
+    week: WeekOut
     pending: PendingCapitalOut | None  # hausse de capital qui attend minuit
     at_stake: float  # perte si tous les stops etaient touches, au prix du moment
 
@@ -96,6 +103,9 @@ def _account_out(state: portfolio.AccountState, now: datetime) -> AccountOut:
             loss_pct=day_loss_pct(state.day, capital),
             open_positions=state.open_count,
         ),
+        week=WeekOut(
+            start=trading_day(week_start(now)), loss_pct=week_loss_pct(state.day, capital)
+        ),
         pending=_pending(state.account, now),
         at_stake=state.at_stake,
     )
@@ -118,10 +128,10 @@ def _position_out(position: Position, prices: Mapping[str, Price]) -> PositionOu
 
 def _read_account(
     session: SessionDep, account: PaperAccount, prices: PricesDep, now: datetime
-) -> AccountOut:
+) -> portfolio.AccountState:
     symbols = [p.symbol for p in portfolio.open_positions(session, account.user_id)]
     known = known_prices(session, prices, symbols)
-    return _account_out(portfolio.account_state(session, account, known, now), now)
+    return portfolio.account_state(session, account, known, now)
 
 
 @router.get("/account", response_model=AccountOut)
@@ -131,11 +141,13 @@ def account(user: CurrentUser, session: SessionDep, prices: PricesDep) -> Accoun
     found = portfolio.get_account(session, uid)
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Capital non declare")
-    shown = _read_account(session, found, prices, now)
-    # Une perte affichee au-dela de la limite est une perte constatee : elle bloque.
-    if loss_block.note_if_reached(session, uid, shown.today.loss_pct, prices, now):
+    state = _read_account(session, found, prices, now)
+    # Une perte affichee au-dela d'une limite est une perte constatee : elle bloque.
+    if loss_block.to_note(current_rules(session, uid, now), state.day, state.capital, now):
+        loss_block.note(session, uid, prices, now)
         session.commit()
-    return shown
+        state = _read_account(session, found, prices, now)
+    return _account_out(state, now)
 
 
 @router.put("/account", response_model=AccountOut)
@@ -153,9 +165,12 @@ def declare_capital(
         )
     now = datetime.now(UTC)
     found = portfolio.change_capital(session, uid, body.capital, now)
+    # Une baisse fait monter la perte en % : la limite qu'elle fait toucher est retenue, que le
+    # trader regarde ses limites ou non avant de remonter son capital.
+    loss_block.note(session, uid, prices, now)
     session.commit()
     session.refresh(found)
-    return _read_account(session, found, prices, now)
+    return _account_out(_read_account(session, found, prices, now), now)
 
 
 @router.get("/positions", response_model=list[PositionOut])
