@@ -13,6 +13,7 @@ from app.feed.latest import LatestPrices, get_latest_prices
 from app.main import app
 from app.models import PaperAccount
 from app.services import loss_watch, portfolio
+from tests.changer_stop_outils import change
 from tests.conftest import TEST_DATABASE_URL, register
 from tests.gilet_outils import BTC, SAFE, Feed, declare, error_code, seed
 
@@ -52,6 +53,16 @@ def test_un_blocage_annonce_tient(
     assert verdict["decision"] == "block"
     assert retained(engine) == [True]
     assert error_code(trader.post(POSITIONS, json=SMALL)) == (409, "risk_blocked")
+
+
+def test_un_blocage_annonce_en_retirant_son_stop_tient(
+    trader: TestClient, engine: Engine, feed: Feed
+) -> None:
+    pid = seed(engine, stop_price=500)
+    prices = ThenUp(feed)
+    app.dependency_overrides[get_latest_prices] = lambda: prices
+    assert error_code(change(trader, pid, stop_price=None)) == (409, "risk_blocked")
+    assert retained(engine) == [True]
 
 
 def test_une_chute_qui_touche_plusieurs_traders_les_retient_tous(

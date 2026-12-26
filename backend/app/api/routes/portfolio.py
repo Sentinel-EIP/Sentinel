@@ -2,21 +2,22 @@
 
 from collections.abc import Mapping
 from datetime import UTC, date, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from fastapi import APIRouter, Body, HTTPException, Path, Query, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.api import examples
 from app.api.deps import CurrentUser, SessionDep, user_id_of
 from app.api.routes.gilet import OrderIn
+from app.api.routes.gilet import Price as Level
 from app.feed.bus import Price
 from app.feed.latest import PricesDep
 from app.models import PaperAccount, Position
 from app.models.base import as_utc
 from app.risk.check import Side, day_loss_pct, week_loss_pct
 from app.risk.limits import trading_day, week_start
-from app.services import gilet, loss_block, portfolio
+from app.services import gilet, loss_block, portfolio, position_change
 from app.services.pricing import known_prices
 from app.services.risk_rules import current_rules
 
@@ -61,6 +62,26 @@ class AccountOut(BaseModel):
 
 class PositionIn(OrderIn):
     acknowledge_warnings: bool = False
+
+
+class LevelsIn(BaseModel):
+    # Un champ inconnu est refuse : avec « stop » au lieu de « stop_price », le trader
+    # croirait son stop change.
+    model_config = ConfigDict(extra="forbid")
+
+    stop_price: Level | None = None
+    target_price: Level | None = None
+    acknowledge_warnings: bool = False
+
+    @model_validator(mode="after")
+    def something_to_change(self) -> Self:
+        if not self.sent():
+            raise ValueError("indiquez stop_price ou target_price")
+        return self
+
+    def sent(self) -> dict[str, float | None]:
+        """Les niveaux presents dans la demande, None pour ceux a retirer."""
+        return self.model_dump(include={"stop_price", "target_price"}, exclude_unset=True)
 
 
 class PositionOut(BaseModel):
@@ -208,6 +229,31 @@ def open_position(
         datetime.now(UTC),
     )
     return _position_out(position, prices.known([position.symbol]))
+
+
+@router.patch("/positions/{position_id}", response_model=PositionOut)
+def change_levels(
+    position_id: PositionId,
+    body: Annotated[LevelsIn, Body(openapi_examples=examples.LEVELS)],
+    user: CurrentUser,
+    session: SessionDep,
+    prices: PricesDep,
+) -> PositionOut:
+    """Change le stop ou l'objectif d'une position ouverte. Un champ absent ne change pas, `null`
+    retire le niveau : `{"target_price": null}`.
+
+    Resserrer le stop et changer l'objectif marchent toujours, meme pendant un blocage.
+    Eloigner ou retirer le stop repasse par le gilet : memes 409 qu'a l'ouverture."""
+    position = position_change.change_levels(
+        session,
+        user_id_of(user),
+        position_id,
+        body.sent(),
+        body.acknowledge_warnings,
+        prices,
+        datetime.now(UTC),
+    )
+    return _position_out(position, known_prices(session, prices, [position.symbol]))
 
 
 @router.post("/positions/{position_id}/close", response_model=PositionOut)
