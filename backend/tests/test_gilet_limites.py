@@ -108,7 +108,7 @@ def test_les_valeurs_par_defaut_sont_celles_de_la_maquette() -> None:
         LimitKind.DAILY_LOSS: Rule(3, Mode.BLOCK),
         # Absente de la maquette, ajoutee le 25/12 : pas plus que son capital.
         LimitKind.TOTAL_EXPOSURE: Rule(100, Mode.BLOCK),
-        # Absente de la maquette, ajoutee le 25/12 (#352) : arretee tant que le trader ne
+        # Absente de la maquette, ajoutee le 26/12 (#352) : arretee tant que le trader ne
         # la demande pas.
         LimitKind.REQUIRE_STOP: Rule(0, Mode.BLOCK),
     }

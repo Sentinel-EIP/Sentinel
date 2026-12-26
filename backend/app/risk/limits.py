@@ -58,7 +58,7 @@ class Bounds:
 
 
 # Valeurs, modes et bornes de la maquette (contrat, partie 5.2), sauf l'exposition
-# totale et le stop obligatoire, absents de la maquette et ajoutes le 25/12.
+# totale et le stop obligatoire, absents de la maquette et ajoutes les 25 et 26/12.
 DEFAULT_RULES = {
     LimitKind.RISK_PER_TRADE: Rule(1.0, Mode.WARN),
     LimitKind.DAILY_TRADES: Rule(8, Mode.BLOCK),

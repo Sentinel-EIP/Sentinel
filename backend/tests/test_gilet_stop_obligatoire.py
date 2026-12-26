@@ -156,6 +156,22 @@ def test_active_en_mode_bloquer_la_position_sans_stop_est_refusee(trader: TestCl
     assert trader.post(POSITIONS, json=SMALL | {"stop_price": 950}).status_code == 201
 
 
+@pytest.mark.parametrize(("side", "gap"), [("long", -1e-9), ("short", 1e-9)])
+def test_un_stop_que_la_base_arrondit_au_prix_d_entree_n_en_est_pas_un(
+    trader: TestClient, side: str, gap: float
+) -> None:
+    """Enregistre, il vaudrait le prix d'entree : il serait ignore, et rien ne limiterait la
+    perte d'une position qui en declare une de zero."""
+    trader.put(RULE, json={"value": 1, "mode": "block"})
+    order = SAFE | {"side": side, "stop_price": 1_000 + gap}
+    check = trader.post("/risk/check", json=order).json()
+    assert (check["stop_issue"], check["amount_at_risk"]) == ("wrong_side", 1_000)
+    assert error_code(trader.post(POSITIONS, json=order)) == (409, "risk_blocked")
+    # A la huitieme decimale, la base garde l'ecart : c'est un vrai stop, tres serre.
+    kept = trader.post(POSITIONS, json=order | {"stop_price": 1_000 + gap * 10})
+    assert (kept.status_code, kept.json()["stop_price"]) == (201, 1_000 + gap * 10)
+
+
 def test_active_en_mode_avertir_le_trader_peut_confirmer(trader: TestClient) -> None:
     changed = trader.put(RULE, json={"value": 1, "mode": "warn"}).json()
     assert (changed["value"], changed["mode"], changed["pending"]) == (1, "warn", None)

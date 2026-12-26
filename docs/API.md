@@ -236,7 +236,7 @@ n'a pas) ; le trader les règle, dans ces bornes (hors bornes : 422) :
 Prévue par #197 et déjà acceptée par la base, mais pas encore codée (422 pour
 l'instant) : `max_weekly_loss_pct` (perte de la semaine).
 
-**Stop obligatoire** (`require_stop`, ajouté le 25/12) : arrêté par défaut. Le trader
+**Stop obligatoire** (`require_stop`, ajouté le 26/12) : arrêté par défaut. Le trader
 qui l'active s'engage à mettre un stop sur chaque position. Sans lui, une petite
 position sans stop passe sans rien dire : 50 $ sur un capital de 10 000 $, c'est
 0,5 % en jeu. Dans la violation, `limit` vaut 1 et `value` 0.
@@ -346,6 +346,7 @@ le verdict **avant** le clic. Rien n'est ouvert.
   en base).
 - `quantity` est en **unités de l'actif** (`0.05` = 0,05 BTC), jamais en lots, de
   0,00000001 à 1 million. `stop_price` et `target_price` : de 0,00000001 à 1 milliard.
+  Ces montants sont arrondis à 8 décimales **avant** le contrôle, comme en base.
 - Couleurs : `block` en `risk-critical`, `warn` en avertissement (règle
   produit 3).
 
