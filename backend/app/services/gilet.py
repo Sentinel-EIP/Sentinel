@@ -1,6 +1,7 @@
 """Le gilet pare-balles applique a un trader : controler, ouvrir, fermer
 (docs/API.md, 5.3 et 5.4). Les regles sont dans app.risk, en fonctions pures."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -40,6 +41,7 @@ class Request:
 @dataclass(frozen=True)
 class Verdict:
     price: Price
+    prices: Mapping[str, Price]  # ceux du calcul : l'actif demande et les positions ouvertes
     result: CheckResult
     loss_to_note: bool  # une limite de perte bloque : a retenir jusqu'au bout (loss_block)
     risk_limit_pct: float  # la limite de risque par trade en vigueur
@@ -92,6 +94,7 @@ def control(
         raise out_of_bounds("quantity", "Montant en jeu trop grand, reduisez la quantite")
     return Verdict(
         price,
+        now_prices,
         result,
         loss_to_note=bool(loss_block.to_note(rules, day, capital, now)),
         risk_limit_pct=rules[LimitKind.RISK_PER_TRADE].value,
@@ -139,7 +142,7 @@ def open_position(
     decision = verdict.result.decision
     if decision is Decision.BLOCK or (decision is Decision.WARN and not acknowledged):
         if verdict.loss_to_note:
-            loss_block.note(session, user_id, prices, now)
+            loss_block.note(session, user_id, prices, now, verdict.prices)
         session.commit()  # le refus reste au journal
         blocked = decision is Decision.BLOCK
         raise ApiError(

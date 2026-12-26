@@ -207,7 +207,11 @@ def check(
     prepare. N'ouvre rien et n'ecrit rien au journal."""
     now, uid, request = datetime.now(UTC), user_id_of(user), body.to_request()
     verdict = gilet.control(session, uid, request, prices, now)
-    if verdict.loss_to_note and loss_block.note(session, uid, prices, now):
+    if verdict.loss_to_note:
+        loss_block.note(session, uid, prices, now, verdict.prices)
+        # Refait sous le verrou, que le blocage soit retenu ou non : une position fermee
+        # pendant la premiere lecture y comptait deux fois, latente puis realisee.
+        verdict = gilet.control(session, uid, request, prices, now)
         session.commit()
     evaluated = evaluation.evaluate_request(session, request, verdict, now)
     return evaluated.__dict__ | verdict.as_json()

@@ -4,7 +4,7 @@ Chaque lecture filtre sur l'utilisateur (#211) : aucune fonction ne lit une lign
 par son seul identifiant.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -141,6 +141,12 @@ def unrealized_losses(positions: Sequence[Position], prices: Mapping[str, Price]
     return sum(min(0.0, pnl_at(p, _price_of(p, prices))) for p in positions)
 
 
+def sure_losses(positions: Sequence[Position], prices: Mapping[str, Price]) -> float:
+    """Pertes latentes des positions dont le prix du moment est connu. Les autres ne
+    peuvent que s'y ajouter : une limite atteinte ainsi l'est vraiment."""
+    return unrealized_losses([p for p in positions if p.symbol in prices], prices)
+
+
 def open_value(positions: Sequence[Position], prices: Mapping[str, Price]) -> float:
     """Valeur des positions ouvertes au prix du moment. Achats et ventes s'ajoutent :
     une vente expose autant qu'un achat."""
@@ -158,14 +164,43 @@ def at_stake(positions: Sequence[Position], prices: Mapping[str, Price]) -> floa
     )
 
 
-def realized_pnl(session: Session, user_id: int, since: datetime | None = None) -> float:
-    """Gain des positions fermees, depuis `since` ou depuis toujours."""
+def realized_by_user(
+    session: Session, user_ids: Collection[int], since: datetime | None = None
+) -> dict[int, float]:
+    """Gain des positions fermees, depuis `since` ou depuis toujours. Un trader sans
+    position fermee est absent du resultat."""
     sign = case((col(Position.side) == Side.LONG.value, 1), else_=-1)
     gain = (col(Position.exit_price) - col(Position.entry_price)) * col(Position.quantity) * sign
-    query = select(func.sum(gain)).where(Position.user_id == user_id, Position.status == "closed")
+    query = select(Position.user_id, func.sum(gain)).where(
+        col(Position.user_id).in_(user_ids), Position.status == "closed"
+    )
     if since is not None:
         query = query.where(col(Position.closed_at) >= since)
-    return float(session.exec(query).one() or 0)
+    found = session.exec(query.group_by(col(Position.user_id)))
+    return {user_id: float(total or 0) for user_id, total in found}
+
+
+def realized_pnl(session: Session, user_id: int, since: datetime | None = None) -> float:
+    return realized_by_user(session, [user_id], since).get(user_id, 0.0)
+
+
+def to_day_state(
+    account: PaperAccount, trades: int, today: float, week: float, losses: float, now: datetime
+) -> DayState:
+    """`today` et `week` : gains realises ; `losses` : pertes latentes."""
+    return DayState(
+        trades=trades,
+        realized_pnl=today,
+        unrealized_pnl=losses,
+        loss_already_blocked=_still(account.loss_blocked_until, now),
+        week_realized_pnl=week,
+        week_loss_already_blocked=_still(account.weekly_loss_blocked_until, now),
+        week_capital=_week_capital(account, now),
+    )
+
+
+def _still(until: datetime | None, now: datetime) -> bool:
+    return until is not None and now < as_utc(until)
 
 
 def day_state(session: Session, account: PaperAccount, losses: float, now: datetime) -> DayState:
@@ -176,19 +211,14 @@ def day_state(session: Session, account: PaperAccount, losses: float, now: datet
     taken = select(func.count()).where(
         Position.user_id == user_id, col(Position.opened_at) >= start
     )
-    return DayState(
-        trades=session.exec(taken).one(),
-        realized_pnl=realized_pnl(session, user_id, start),
-        unrealized_pnl=losses,
-        loss_already_blocked=_still(account.loss_blocked_until, now),
-        week_realized_pnl=realized_pnl(session, user_id, week_start(now)),
-        week_loss_already_blocked=_still(account.weekly_loss_blocked_until, now),
-        week_capital=_week_capital(account, now),
+    return to_day_state(
+        account,
+        session.exec(taken).one(),
+        realized_pnl(session, user_id, start),
+        realized_pnl(session, user_id, week_start(now)),
+        losses,
+        now,
     )
-
-
-def _still(until: datetime | None, now: datetime) -> bool:
-    return until is not None and now < as_utc(until)
 
 
 @dataclass(frozen=True)
