@@ -138,7 +138,7 @@ trader déclare son capital, ouvre des positions simulées au prix du marché, e
 le gilet contrôle chaque position **avant** qu'elle soit prise.
 
 **Référence : la maquette du MVP** (dépôt Maquette, PR #43, #44, #58 et #60,
-validées par Jules). Les règles ci-dessous reprennent les siennes (3 limites,
+validées par Jules). Les règles ci-dessous reprennent les siennes (ses 3 limites,
 modes et valeurs par défaut, risque d'un trade, limites du jour « atteintes »,
 garde-fou anti-contournement), pour que le vrai produit se comporte comme la
 maquette que les testeurs ont vue. Les écarts voulus sont signalés.
@@ -207,6 +207,7 @@ Chaque limite a une **valeur** et un **mode** choisi par le trader :
 | `max_daily_trades` | nombre (8) | `block` | les trades du jour ont **atteint** la limite (8 sur 8 : le 9e est refusé) |
 | `max_daily_loss_pct` | % du capital (3) | `block` | la perte du jour a **atteint** la limite |
 | `max_total_exposure_pct` | % du capital (100) | `block` | la valeur des positions ouvertes, **avec celle-ci**, dépasse la limite |
+| `require_stop` | 1 = activé, 0 = arrêté (0) | `block` | cette position n'a pas de stop, ou un stop du mauvais côté du prix |
 
 **Un blocage par la perte du jour tient jusqu'à minuit**, même si la perte repasse
 ensuite sous la limite (le prix remonte, un trade gagnant est fermé) : la limite
@@ -220,9 +221,9 @@ La perte latente d'une position gardée ouverte compte **chaque jour**. Si elle 
 limite à elle seule, le blocage revient après minuit tant que la position reste ouverte :
 le message de la limite le dit.
 
-Les quatre limites existent toujours, avec leurs valeurs par défaut entre
-parenthèses (celles de la maquette, sauf l'exposition totale, qu'elle n'a pas) ;
-le trader les règle, dans ces bornes (hors bornes : 422) :
+Ces limites existent toujours, avec leurs valeurs par défaut entre parenthèses
+(celles de la maquette, sauf l'exposition totale et le stop obligatoire, qu'elle
+n'a pas) ; le trader les règle, dans ces bornes (hors bornes : 422) :
 
 | `kind` | Minimum | Maximum | Pas |
 |---|---|---|---|
@@ -230,10 +231,20 @@ le trader les règle, dans ces bornes (hors bornes : 422) :
 | `max_daily_trades` | 1 | 30 | 1 |
 | `max_daily_loss_pct` | 1 | 10 | 0.5 |
 | `max_total_exposure_pct` | 10 | 200 | 10 |
+| `require_stop` | 0 | 1 | 1 |
 
-Prévues par #197 et déjà acceptées par la base, mais pas encore codées (422 pour
-l'instant) : `max_weekly_loss_pct` (perte de la semaine) et `require_stop` (stop
-obligatoire).
+Prévue par #197 et déjà acceptée par la base, mais pas encore codée (422 pour
+l'instant) : `max_weekly_loss_pct` (perte de la semaine).
+
+**Stop obligatoire** (`require_stop`, ajouté le 26/12) : arrêté par défaut. Le trader
+qui l'active s'engage à mettre un stop sur chaque position. Sans lui, une petite
+position sans stop passe sans rien dire : 50 $ sur un capital de 10 000 $, c'est
+0,5 % en jeu. Dans la violation, `limit` vaut 1 et `value` 0.
+- L'activer durcit : tout de suite, dans le mode demandé. L'arrêter assouplit : au
+  minuit suivant.
+- Arrêté, son mode ne compte pas : passer de `0 / block` à `1 / warn` avertit tout
+  de suite, et ne bloque jamais.
+- Les positions déjà ouvertes sans stop ne sont pas touchées.
 
 Les autres réglages de la page « Risque » de la maquette (stop par défaut,
 stop automatique, alerte de surtrading, confirmation des trades) sont des
@@ -252,7 +263,7 @@ une nouvelle position est refusée.
 
 | Route | Rôle |
 |---|---|
-| `GET /risk/rules` | les quatre limites en vigueur, leur état du jour et les changements en attente |
+| `GET /risk/rules` | toutes les limites en vigueur, leur état du jour et les changements en attente |
 | `PUT /risk/rules/{kind}` | `{ "value": 2, "mode": "block" }` |
 
 `reached` : la limite **du jour** est atteinte, quel que soit son mode. `blocking` : elle
@@ -262,7 +273,7 @@ l'est en mode `block`, plus aucune position ne s'ouvre avant `blocked_until`. To
 **Le garde-fou anti-contournement (décidé le 20/12) : durcir s'applique tout
 de suite, assouplir s'applique au minuit suivant** (heure de Paris), blocage
 ou non.
-- durcir = baisser un seuil, passer de `warn` à `block` ;
+- durcir = baisser un seuil, passer de `warn` à `block`, activer le stop obligatoire ;
 - assouplir = monter un seuil, passer de `block` à `warn` ; la réponse donne
   `pending.effective_at`, et la règle en vigueur tient jusque-là. Un nouveau
   changement remplace celui en attente ; revenir à la valeur en vigueur
@@ -319,8 +330,9 @@ le verdict **avant** le clic. Rien n'est ouvert.
   mode avertir), `block` (au moins une limite en mode bloquer).
 - `unblocks_at` (demandé dans #197) : l'heure de déblocage d'une limite du jour
   en mode `block`, le minuit suivant. `null` en mode `warn`, et pour
-  `max_risk_per_trade_pct` et `max_total_exposure_pct` : aucune heure ne lève ce
-  blocage, il faut réduire la position (ou en fermer une autre, pour l'exposition).
+  `max_risk_per_trade_pct`, `max_total_exposure_pct` et `require_stop` : aucune heure ne
+  lève ce blocage, il faut réduire la position (ou en fermer une autre, pour
+  l'exposition), ou mettre un stop.
 - `stop_issue` : `null`, `missing` (pas de stop) ou `wrong_side` (stop égal à
   l'entrée ou du mauvais côté) ; dans les deux derniers cas, `amount_at_risk`
   vaut toute la position.
@@ -334,6 +346,7 @@ le verdict **avant** le clic. Rien n'est ouvert.
   en base).
 - `quantity` est en **unités de l'actif** (`0.05` = 0,05 BTC), jamais en lots, de
   0,00000001 à 1 million. `stop_price` et `target_price` : de 0,00000001 à 1 milliard.
+  Ces montants sont arrondis à 8 décimales **avant** le contrôle, comme en base.
 - Couleurs : `block` en `risk-critical`, `warn` en avertissement (règle
   produit 3).
 
@@ -350,7 +363,7 @@ le verdict **avant** le clic. Rien n'est ouvert.
   `details` ; rien n'est ouvert. Le gilet n'a pas de bouton « passer outre »
   (maquette : « Ajouter » désactivé, avec la raison). Une limite du jour tient jusqu'à
   `unblocks_at` ; une limite sur la position elle-même (`unblocks_at` à `null`) se lève en
-  réduisant la position.
+  réduisant la position ou en lui mettant un stop.
 - `warn` sans `acknowledge_warnings` : **409**, `code` = `risk_warning`, le
   contrôle dans `details`. Le front montre les avertissements, puis renvoie la
   demande avec `acknowledge_warnings: true` si le trader confirme

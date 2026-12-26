@@ -10,8 +10,9 @@ from dataclasses import dataclass, field
 from itertools import pairwise
 
 from app.risk.alerts import DEFAULT_THRESHOLDS
-from app.risk.check import CheckResult, apart, french_number
+from app.risk.check import CheckResult
 from app.risk.limits import EPSILON
+from app.risk.messages import apart, french_number
 
 MODEL_VERSION = "eval-0.1"
 ATR_CANDLES = 14

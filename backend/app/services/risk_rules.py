@@ -48,7 +48,7 @@ def change_rule(
     """Enregistre la demande : durcir tout de suite, assouplir au minuit suivant.
     La transaction est validee par l'appelant, qui a verrouille le compte (lock_user)."""
     row, state = _read(session, user_id, kind)
-    state = request_change(state, requested, now)
+    state = request_change(state, requested, now, kind)
     if row is None:
         row = RiskRule(user_id=user_id, kind=kind.value, value=0, mode="")
     row.value, row.mode = state.current.value, state.current.mode.value

@@ -16,8 +16,8 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from statistics import median
 
-from app.risk.check import french_number
 from app.risk.limits import EPSILON, Mode, Rule
+from app.risk.messages import french_number
 
 # Taille habituelle : mediane des derniers trades pris avant la position jugee.
 USUAL_TRADES = 20

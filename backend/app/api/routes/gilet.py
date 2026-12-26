@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Query
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 from sqlmodel import col, select
 
 from app.api import examples
@@ -22,9 +22,16 @@ from app.services.pricing import known_prices
 
 router = APIRouter(prefix="/risk", tags=["gilet"])
 
+
+def _as_stored(value: float) -> float:
+    """La base garde 8 decimales : arrondir d'abord, pour controler ce qui sera enregistre.
+    Un stop a 999,999999999 y devient 1 000, le prix d'entree : il ne protege de rien."""
+    return round(value, 8)
+
+
 # Bornes techniques : 8 decimales et 12 chiffres avant la virgule en base.
-Price = Annotated[float, Field(ge=1e-8, le=1e9, allow_inf_nan=False)]
-Quantity = Annotated[float, Field(ge=1e-8, le=1e6, allow_inf_nan=False)]
+Price = Annotated[float, Field(ge=1e-8, le=1e9, allow_inf_nan=False), AfterValidator(_as_stored)]
+Quantity = Annotated[float, Field(ge=1e-8, le=1e6, allow_inf_nan=False), AfterValidator(_as_stored)]
 
 
 class PendingOut(BaseModel):
