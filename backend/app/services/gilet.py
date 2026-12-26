@@ -5,10 +5,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 from fastapi import HTTPException, status
 from pydantic_core import to_jsonable_python
-from sqlmodel import Session
+from sqlmodel import Session, col, select
 
 from app.core.config import get_settings
 from app.core.errors import ApiError, out_of_bounds
@@ -18,6 +19,7 @@ from app.models import Position, RiskCheck
 from app.risk.check import CheckResult, Decision, Order, Side, check_order, daily_loss_share
 from app.risk.limits import LimitKind
 from app.services import loss_block, portfolio
+from app.services.amounts import same_amount
 from app.services.market import active_symbols
 from app.services.pricing import current_prices
 from app.services.risk_rules import current_rules
@@ -141,6 +143,30 @@ def _journal(
     return entry
 
 
+def _same(asked: Any, stored: Any) -> bool:
+    """La meme valeur, a l'arrondi de la base pres pour un montant."""
+    return same_amount(asked, stored) if isinstance(asked, float) else bool(asked == stored)
+
+
+def _already_opened(
+    session: Session, user_id: int, client_order_id: UUID, request: Request
+) -> Position | None:
+    """La position deja ouverte par cette demande : double clic, ou navigateur qui la renvoie
+    apres une coupure reseau. Le journal garde la demande d'origine, meme si le stop de la
+    position a change depuis."""
+    position = portfolio.find_by_client_order(session, user_id, client_order_id)
+    if position is None:
+        return None
+    query = select(RiskCheck).where(
+        RiskCheck.user_id == user_id, RiskCheck.position_id == position.id
+    )
+    first = session.exec(query.order_by(col(RiskCheck.id))).first()
+    if first is None or not all(_same(v, getattr(first, k)) for k, v in request.__dict__.items()):
+        # Rendre la position ferait croire au trader qu'il a ouvert ce qu'il vient de saisir.
+        raise out_of_bounds("client_order_id", "Deja utilise pour une autre position")
+    return position
+
+
 def open_position(
     session: Session,
     user_id: int,
@@ -148,12 +174,17 @@ def open_position(
     acknowledged: bool,
     prices: LatestPrices,
     now: datetime,
+    client_order_id: UUID | None = None,
 ) -> Position:
     """Refait le controle au prix du moment, le note au journal, puis ouvre ou refuse.
 
     Un blocage n'a pas de « passer outre » ; un avertissement demande la confirmation
-    du trader."""
+    du trader. Une demande deja servie (meme `client_order_id`) rend sa position."""
     portfolio.lock_user(session, user_id)
+    if client_order_id is not None:
+        opened = _already_opened(session, user_id, client_order_id, request)
+        if opened is not None:
+            return opened
     verdict = control(session, user_id, request, prices, now)
     entry = _journal(session, user_id, request, verdict, acknowledged, now)
     decision = verdict.result.decision
@@ -163,7 +194,11 @@ def open_position(
         session.commit()  # le refus reste au journal
         raise refusal(verdict.as_json(), REFUSED)
     position = Position(
-        user_id=user_id, **request.__dict__, entry_price=verdict.price.price, opened_at=now
+        user_id=user_id,
+        **request.__dict__,
+        entry_price=verdict.price.price,
+        opened_at=now,
+        client_order_id=client_order_id,
     )
     session.add(position)
     session.flush()

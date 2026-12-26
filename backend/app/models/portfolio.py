@@ -10,8 +10,9 @@ paires suivies (`currency`), les quantites en unites de l'actif de base (0.05 =
 
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
-from sqlalchemy import JSON, CheckConstraint, Column, DateTime, Index, Numeric
+from sqlalchemy import JSON, CheckConstraint, Column, DateTime, Index, Numeric, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 from app.models.base import utcnow
@@ -129,6 +130,8 @@ class Position(SQLModel, table=True):
             name="ck_positions_closed_complete",
         ),
         CheckConstraint("closed_at >= opened_at", name="ck_positions_closed_after_opened"),
+        # Par trader : deux traders peuvent choisir le meme identifiant. Plusieurs NULL passent.
+        UniqueConstraint("user_id", "client_order_id", name="uq_positions_user_client_order"),
         Index("ix_positions_user_status_opened", "user_id", "status", "opened_at"),
     )
 
@@ -147,6 +150,9 @@ class Position(SQLModel, table=True):
     exit_price: float | None = Field(default=None, sa_column=_amount(nullable=True))
     # Le gain ou la perte (pnl) n'est pas stocke : il se calcule avec exit_price.
     close_reason: str | None = Field(default=None, max_length=11)
+    # Choisi par le front (contrat v0.2) : la meme demande envoyee deux fois n'ouvre qu'une
+    # position. NULL si le front n'en a pas donne.
+    client_order_id: UUID | None = None
 
 
 class PositionChange(SQLModel, table=True):
