@@ -143,6 +143,10 @@ modes et valeurs par défaut, risque d'un trade, limites du jour « atteintes »
 garde-fou anti-contournement), pour que le vrai produit se comporte comme la
 maquette que les testeurs ont vue. Les écarts voulus sont signalés.
 
+**Un champ inconnu est refusé** (422, avec son nom dans `details`) dans toutes les demandes
+de cette partie. Ignoré, un `stopPrice` envoyé à la place de `stop_price` ouvrirait une
+position sans stop, sans que personne le voie.
+
 ### 5.1 Le compte simulé
 
 | Route | Rôle |
@@ -335,7 +339,8 @@ validée, ce cas n'existe pas.
 ### 5.3 Le contrôle d'une position : `POST /risk/check`
 
 Le front l'appelle pendant que le trader prépare sa position, pour afficher
-le verdict **avant** le clic. Rien n'est ouvert.
+le verdict **avant** le clic. Rien n'est ouvert. Le corps de l'ouverture (5.4) est accepté
+tel quel : `acknowledge_warnings` et `client_order_id` sont sans effet ici.
 
 ```json
 { "symbol": "BTCUSDC", "side": "long", "quantity": 0.05, "stop_price": 88000, "target_price": 98000 }
@@ -429,7 +434,9 @@ que dans le contrat v0.2 de Sentinel-Lab).
 
 **Une sortie n'est jamais bloquée par le gilet** : fermer une position marche
 même pendant un blocage (maquette #43). Il faut seulement un prix du moment
-(sinon 503 `price_unavailable`). Position déjà fermée : 409.
+(sinon 503 `price_unavailable`). Position déjà fermée : 409. Fermer porte sur toute la
+position, sans corps : pas de fermeture partielle dans cette version, et un champ envoyé
+(`quantity`, par exemple) est refusé (422).
 
 **Changer le stop ou l'objectif** (`PATCH /portfolio/positions/{id}`), sur une position
 ouverte :
@@ -439,9 +446,8 @@ ouverte :
 ```
 
 - Un champ **absent** ne change pas, `null` **retire** le niveau. Il en faut au moins un des
-  deux. Un champ inconnu est refusé (422) : une faute de frappe ferait croire que le stop a
-  changé. N'envoyer que le niveau modifié : un stop renvoyé tel qu'il est affiché (950,12
-  pour 950,126) compte comme un stop éloigné.
+  deux. N'envoyer que le niveau modifié : un stop renvoyé tel qu'il est affiché (950,12 pour
+  950,126) compte comme un stop éloigné.
 - Réponse : **200** et la position, au format ci-dessous. Une valeur déjà en place n'est pas
   un changement : 200 aussi. Position inconnue ou d'un autre trader : 404, déjà fermée : 409.
 - Un niveau **ignoré** depuis l'ouverture (du mauvais côté du prix d'entrée) n'est pas en
@@ -677,7 +683,7 @@ changer ensuite obligerait à convertir les positions et le journal.
 | Paire chez Binance (relevé du 20/12) | Volume sur 24 h | Historique depuis | Accessible aux testeurs européens |
 |---|---|---|---|
 | `BTCUSDC` | 170 M$ | décembre 2018 | oui (USDC est conforme à MiCA) |
-| `BTCEUR` (aujourd'hui) | 3 M$ | janvier 2020 | oui |
+| `BTCEUR` (avant le 20/12) | 3 M$ | janvier 2020 | oui |
 | `BTCUSDT` | 815 M$ | 2017 | **non** : Binance a retiré les paires USDT de son marché au comptant pour l'Espace économique européen fin mars 2025 (MiCA) |
 
 Les arguments :
@@ -694,5 +700,5 @@ Les arguments :
 - Le prix reste celui d'un stablecoin : 1 USDC vaut environ 1 $, pas
   exactement. Le libellé peut dire « USDC » là où la précision compte.
 
-Côté code, c'est une migration des actifs suivis (et une nouvelle collecte de
-l'historique), pas un changement de logique.
+Fait dans #323 : une migration des actifs suivis (et une nouvelle collecte de
+l'historique), sans changement de logique.
