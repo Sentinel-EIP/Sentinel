@@ -7,6 +7,7 @@ from datetime import datetime
 from sqlalchemy import update
 from sqlmodel import Session, col
 
+from app.feed.bus import Price
 from app.feed.latest import LatestPrices
 from app.models import PaperAccount
 from app.risk.check import DayState, blocked_until
@@ -34,12 +35,20 @@ def to_note(
     return {column: end for column, end in ends.items() if end is not None}
 
 
-def note(session: Session, user_id: int, prices: LatestPrices, now: datetime) -> bool:
+def note(
+    session: Session,
+    user_id: int,
+    prices: LatestPrices,
+    now: datetime,
+    seen: Mapping[str, Price] | None = None,
+) -> bool:
     """Note les blocages dont la limite est vraiment touchee. Vrai s'il y en a un nouveau :
     l'appelant valide la transaction.
 
-    Tout est relu sous le verrou du compte : une position fermee pendant la lecture
-    compterait deux fois (latente, puis realisee) et bloquerait a tort jusqu'au bout.
+    Le compte et les positions sont relus sous le verrou : une position fermee pendant la
+    lecture compterait deux fois (latente, puis realisee) et bloquerait a tort jusqu'au bout.
+    `seen` : les prix qui ont montre la perte. Relus ici, ils ont pu remonter, et le blocage
+    deja annonce au trader ne serait pas retenu.
     Une position sans prix du moment ne compte pas : un vieux prix ne doit pas decider
     d'un blocage qui ne se leve plus. Flux coupe, seule la perte realisee reste."""
     session.flush()
@@ -49,8 +58,9 @@ def note(session: Session, user_id: int, prices: LatestPrices, now: datetime) ->
     if account is None:
         return False
     positions = portfolio.open_positions(session, user_id)
-    found_prices = available_prices(session, prices, [p.symbol for p in positions], now)
-    losses = portfolio.sure_losses(positions, found_prices)
+    if seen is None:
+        seen = available_prices(session, prices, [p.symbol for p in positions], now)
+    losses = portfolio.sure_losses(positions, seen)
     day = portfolio.day_state(session, account, losses, now)
     capital = portfolio.capital_at(account, now)
     found = to_note(current_rules(session, user_id, now), day, capital, now)

@@ -2,11 +2,13 @@
 (docs/API.md, 5.2). Appele chaque seconde par le service feed (app/feed/exits.py)."""
 
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 
 from sqlmodel import Session, col, select
 
 from app.core.logging import log
+from app.feed.bus import Price
 from app.feed.latest import LatestPrices
 from app.models import PaperAccount, Position
 from app.risk.limits import day_start, week_start
@@ -21,24 +23,26 @@ def note_reached(session: Session, prices: LatestPrices) -> int:
 
     Tout est lu en quelques requetes pour l'ensemble des traders, sans verrou. Le service
     `loss_block.note` relit ensuite celui qui semble touche, sous son verrou."""
-    reached = _reached(session, prices, datetime.now(UTC))
+    now = datetime.now(UTC)
+    positions = session.exec(select(Position).where(Position.status == "open")).all()
+    seen = available_prices(session, prices, {p.symbol for p in positions}, now)
+    reached = _reached(session, _latent_losses(positions, seen), now)
     session.rollback()  # la lecture est finie : aucune transaction ouverte entre deux verrous
-    return sum(_try_note(session, user_id, prices) for user_id in reached)
+    # Une chute touche beaucoup de traders a la fois, et les noter un par un prend plus d'une
+    # seconde : tous sont juges a l'instant et aux prix de la lecture, pas a ceux d'apres.
+    return sum(_try_note(session, user_id, prices, now, seen) for user_id in reached)
 
 
-def _latent_losses(session: Session, prices: LatestPrices, now: datetime) -> dict[int, float]:
+def _latent_losses(positions: Sequence[Position], seen: Mapping[str, Price]) -> dict[int, float]:
     """Perte latente de chaque trader qui en a une."""
     held: defaultdict[int, list[Position]] = defaultdict(list)
-    for position in session.exec(select(Position).where(Position.status == "open")):
+    for position in positions:
         held[position.user_id].append(position)
-    symbols = {p.symbol for positions in held.values() for p in positions}
-    found = available_prices(session, prices, symbols, now)
-    losses = {uid: portfolio.sure_losses(positions, found) for uid, positions in held.items()}
+    losses = {uid: portfolio.sure_losses(mine, seen) for uid, mine in held.items()}
     return {uid: loss for uid, loss in losses.items() if loss < 0}
 
 
-def _reached(session: Session, prices: LatestPrices, now: datetime) -> list[int]:
-    losses = _latent_losses(session, prices, now)
+def _reached(session: Session, losses: Mapping[int, float], now: datetime) -> list[int]:
     if not losses:
         return []
     rules = states_of(session, losses, now)
@@ -57,9 +61,11 @@ def _reached(session: Session, prices: LatestPrices, now: datetime) -> list[int]
     return reached
 
 
-def _try_note(session: Session, user_id: int, prices: LatestPrices) -> bool:
+def _try_note(
+    session: Session, user_id: int, prices: LatestPrices, now: datetime, seen: Mapping[str, Price]
+) -> bool:
     try:
-        noted = loss_block.note(session, user_id, prices, datetime.now(UTC))
+        noted = loss_block.note(session, user_id, prices, now, seen)
         session.commit()
     except Exception as exc:  # noqa: BLE001 - un trader en echec ne retient pas les autres
         session.rollback()

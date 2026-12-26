@@ -225,7 +225,8 @@ trade gagnant est fermé) : la limite sert à s'arrêter une fois touchée.
 perte de 320 $ à 14 h, remontée à 200 $ à 14 h 10 ; le trader qui revient à 15 h est
 bloqué. Chaque seconde, le serveur vérifie les traders qui ont une position en perte :
 - avec les prix du moment seulement. Flux coupé, seule la perte déjà réalisée peut
-  déclencher un blocage ; un actif sans prix récent ne compte pas, les autres si ;
+  déclencher un blocage ; un actif sans prix récent ne compte pas, les autres si. Un actif
+  retiré du suivi compte à son dernier prix connu (5.4) ;
 - en mode `warn`, rien n'est retenu : l'avertissement suit la perte du moment ;
 - une pointe de moins d'une seconde peut passer inaperçue : les prix arrivent une fois
   par seconde.
@@ -296,7 +297,8 @@ une nouvelle position est refusée.
 
 `reached` : la limite **du jour ou de la semaine** est atteinte, quel que soit son mode. `blocking` : elle
 l'est en mode `block`, plus aucune position ne s'ouvre avant `blocked_until`. Toujours
-`false` pour une limite qui juge chaque position : `/risk/check` le dit.
+`false` pour une limite qui juge chaque position : `/risk/check` le dit. Flux coupé, ces
+champs suivent le dernier prix connu et peuvent changer au retour des prix.
 
 **Le garde-fou anti-contournement (décidé le 20/12) : durcir s'applique tout
 de suite, assouplir s'applique au minuit suivant** (heure de Paris), blocage
