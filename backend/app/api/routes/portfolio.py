@@ -11,13 +11,13 @@ from app.api import examples
 from app.api.deps import CurrentUser, SessionDep, user_id_of
 from app.api.routes.gilet import Level, OrderIn, StrictIn
 from app.feed.bus import Price
-from app.feed.latest import PricesDep
+from app.feed.latest import PriceReaderDep
 from app.models import PaperAccount, Position
 from app.models.base import as_utc
 from app.risk.check import Side, day_loss_pct, week_loss_pct
 from app.risk.limits import paris_date, week_start
 from app.services import gilet, loss_block, portfolio, position_change
-from app.services.pricing import known_prices
+from app.services.pricing import last_known_prices
 from app.services.risk_rules import current_rules
 
 router = APIRouter(prefix="/portfolio", tags=["portfolio"])
@@ -143,34 +143,34 @@ def _position_out(position: Position, prices: Mapping[str, Price]) -> PositionOu
 
 
 def _read_account(
-    session: SessionDep, account: PaperAccount, prices: PricesDep, now: datetime
+    session: SessionDep, account: PaperAccount, price_reader: PriceReaderDep, now: datetime
 ) -> portfolio.AccountState:
     symbols = [p.symbol for p in portfolio.list_open_positions(session, account.user_id)]
-    known = known_prices(session, prices, symbols)
-    return portfolio.account_state(session, account, known, now)
+    prices = last_known_prices(session, price_reader, symbols)
+    return portfolio.account_state(session, account, prices, now)
 
 
 @router.get("/account", response_model=AccountOut)
-def account(user: CurrentUser, session: SessionDep, prices: PricesDep) -> AccountOut:
+def account(user: CurrentUser, session: SessionDep, price_reader: PriceReaderDep) -> AccountOut:
     """Le compte simule. 404 tant que le trader n'a pas declare son capital."""
     now, uid = datetime.now(UTC), user_id_of(user)
     found = portfolio.get_account(session, uid)
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Capital non declare")
-    state = _read_account(session, found, prices, now)
+    state = _read_account(session, found, price_reader, now)
     # Une perte affichee au-dela d'une limite est une perte constatee : elle bloque.
     if loss_block.blocks_to_record(
         current_rules(session, uid, now), state.periods, state.capital, now
     ):
-        loss_block.record_blocks(session, uid, prices, now)
+        loss_block.record_blocks(session, uid, price_reader, now)
         session.commit()
-        state = _read_account(session, found, prices, now)
+        state = _read_account(session, found, price_reader, now)
     return _account_out(state, now)
 
 
 @router.put("/account", response_model=AccountOut)
 def declare_capital(
-    body: AccountIn, user: CurrentUser, session: SessionDep, prices: PricesDep
+    body: AccountIn, user: CurrentUser, session: SessionDep, price_reader: PriceReaderDep
 ) -> AccountOut:
     """Declare ou change le capital, base de calcul des limites. Refuse (409) tant
     qu'une position est ouverte. Une hausse attend minuit, sauf avant la toute premiere position :
@@ -185,24 +185,26 @@ def declare_capital(
     found = portfolio.change_capital(session, uid, body.capital, now)
     # Une baisse fait monter la perte en % : la limite qu'elle fait toucher est retenue, que le
     # trader regarde ses limites ou non avant de remonter son capital.
-    loss_block.record_blocks(session, uid, prices, now)
+    loss_block.record_blocks(session, uid, price_reader, now)
     session.commit()
     session.refresh(found)
-    return _account_out(_read_account(session, found, prices, now), now)
+    return _account_out(_read_account(session, found, price_reader, now), now)
 
 
 @router.get("/positions", response_model=list[PositionOut])
 def positions(
     user: CurrentUser,
     session: SessionDep,
-    prices: PricesDep,
+    price_reader: PriceReaderDep,
     status: Literal["open", "closed"] | None = None,
     limit: int = Query(50, ge=1, le=500),
 ) -> list[PositionOut]:
     """Ses positions, les plus recentes d'abord, avec le gain latent des ouvertes."""
     found = portfolio.list_positions(session, user_id_of(user), status, limit)
-    known = known_prices(session, prices, [p.symbol for p in found if p.status == "open"])
-    return [_position_out(p, known) for p in found]
+    prices = last_known_prices(
+        session, price_reader, [p.symbol for p in found if p.status == "open"]
+    )
+    return [_position_out(p, prices) for p in found]
 
 
 @router.post("/positions", response_model=PositionOut, status_code=status.HTTP_201_CREATED)
@@ -210,7 +212,7 @@ def open_position(
     body: Annotated[OrderIn, Body(openapi_examples=examples.POSITIONS)],
     user: CurrentUser,
     session: SessionDep,
-    prices: PricesDep,
+    price_reader: PriceReaderDep,
 ) -> PositionOut:
     """Ouvre une position simulee au prix du moment, si le gilet l'accepte.
 
@@ -222,11 +224,11 @@ def open_position(
         user_id_of(user),
         body.to_request(),
         body.acknowledge_warnings,
-        prices,
+        price_reader,
         datetime.now(UTC),
         body.client_order_id,
     )
-    return _position_out(position, prices.known([position.symbol]))
+    return _position_out(position, price_reader.last_known([position.symbol]))
 
 
 @router.patch("/positions/{position_id}", response_model=PositionOut)
@@ -235,7 +237,7 @@ def change_levels(
     body: Annotated[LevelsIn, Body(openapi_examples=examples.LEVELS)],
     user: CurrentUser,
     session: SessionDep,
-    prices: PricesDep,
+    price_reader: PriceReaderDep,
 ) -> PositionOut:
     """Change le stop ou l'objectif d'une position ouverte. Un champ absent ne change pas, `null`
     retire le niveau : `{"target_price": null}`.
@@ -248,10 +250,10 @@ def change_levels(
         position_id,
         body.sent(),
         body.acknowledge_warnings,
-        prices,
+        price_reader,
         datetime.now(UTC),
     )
-    return _position_out(position, known_prices(session, prices, [position.symbol]))
+    return _position_out(position, last_known_prices(session, price_reader, [position.symbol]))
 
 
 @router.post("/positions/{position_id}/close", response_model=PositionOut)
@@ -259,11 +261,11 @@ def close_position(
     position_id: PositionId,
     user: CurrentUser,
     session: SessionDep,
-    prices: PricesDep,
+    price_reader: PriceReaderDep,
     body: Annotated[CloseIn | None, Body(openapi_examples=examples.CLOSE)] = None,
 ) -> PositionOut:
     """Ferme toute la position au prix du moment. Marche toujours, meme pendant un blocage."""
     position = gilet.close_position(
-        session, user_id_of(user), position_id, prices, datetime.now(UTC)
+        session, user_id_of(user), position_id, price_reader, datetime.now(UTC)
     )
     return _position_out(position, {})

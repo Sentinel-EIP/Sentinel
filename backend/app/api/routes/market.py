@@ -18,11 +18,11 @@ from app.models import Asset, Candle
 from app.models.base import as_utc
 from app.risk.alerts import DEFAULT_THRESHOLDS, late_candles
 from app.services.market import (
-    TIMEFRAMES,
+    CANDLE_DURATIONS,
     Symbol,
     Timeframe,
     active_symbols,
-    last_ts,
+    last_candle_ts,
     read_candles,
 )
 
@@ -70,7 +70,7 @@ class CandleOut(BaseModel):
 def timeframe_info(
     symbol: str, timeframe: str, first: datetime, last: datetime, count: int, now: datetime
 ) -> SymbolInfo:
-    first, last, step = as_utc(first), as_utc(last), TIMEFRAMES[timeframe]
+    first, last, step = as_utc(first), as_utc(last), CANDLE_DURATIONS[timeframe]
     expected = round((last - first) / step) + 1
     return SymbolInfo(
         symbol=symbol,
@@ -161,7 +161,7 @@ def candles(
     liste vide reste possible si `end` precede la premiere bougie.
     """
     rows = read_candles(session, symbol, timeframe, limit, end)
-    if not rows and last_ts(session, symbol, timeframe) is None:
+    if not rows and last_candle_ts(session, symbol, timeframe) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Aucune bougie {timeframe} pour {symbol}")
     return [
         CandleOut(

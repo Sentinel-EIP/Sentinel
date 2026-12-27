@@ -28,8 +28,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.config import get_settings
-from app.volatility import MIN_RETURNS, MODEL_VERSION
-from app.volatility import volatility_cone as compute_cone
+from app.volatility import MIN_RETURNS, MODEL_VERSION, compute_cone
 
 
 def check_model_cache(*paths: str) -> None:
@@ -134,7 +133,7 @@ def volatility_cone(req: VolatilityConeRequest) -> VolatilityConeResponse:
             f"de {req.interval_hours:g} h)"
         )
     explanation = (
-        f"Volatilite realisee sur {cone.sample_size} rendements : {cone.volatility:.2%} "
+        f"Volatilite realisee sur {cone.sample_size} rendements : {cone.volatility_per_candle:.2%} "
         f"par bougie de {req.interval_hours:g} h. Avec {req.confidence:.0%} de confiance, "
         f"le prix reste entre {cone.lower:,.2f} et {cone.upper:,.2f} dans "
         f"{horizon}. {reliability}"
@@ -147,7 +146,7 @@ def volatility_cone(req: VolatilityConeRequest) -> VolatilityConeResponse:
         reference_price=cone.reference_price,
         lower=cone.lower,
         upper=cone.upper,
-        volatility=cone.volatility,
+        volatility=cone.volatility_per_candle,
         reliability=cone.reliability,
         backtest_size=cone.backtest_size,
         sample_size=cone.sample_size,

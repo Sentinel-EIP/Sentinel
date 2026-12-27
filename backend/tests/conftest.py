@@ -144,7 +144,7 @@ def admin_headers(client: TestClient, engine: Engine) -> dict[str, str]:
 @pytest.fixture
 def feed(client: TestClient, engine: Engine) -> Generator[Feed, None, None]:
     """Flux de prix factice, en marche : BTCUSDC a 1 000 et ETHUSDC a 100, suivis en base."""
-    from app.feed.latest import LatestPrices, get_latest_prices
+    from app.feed.latest import PriceReader, get_price_reader
     from app.models import Asset
 
     with Session(engine) as s:
@@ -152,8 +152,8 @@ def feed(client: TestClient, engine: Engine) -> Generator[Feed, None, None]:
             s.add(Asset(symbol=symbol, base=symbol[:3], quote="USDC", name=symbol))
         s.commit()
     redis = fakeredis.FakeRedis()
-    client.app.dependency_overrides[get_latest_prices] = (  # type: ignore[attr-defined]
-        lambda: LatestPrices(redis)
+    client.app.dependency_overrides[get_price_reader] = (  # type: ignore[attr-defined]
+        lambda: PriceReader(redis)
     )
     fake = Feed(redis)
     fake.price(BTC, 1_000)

@@ -28,7 +28,7 @@ class Cone:
     reference_price: float
     lower: float
     upper: float
-    volatility: float  # par bougie
+    volatility_per_candle: float  # par bougie
     reliability: float | None
     backtest_size: int
     sample_size: int
@@ -38,7 +38,7 @@ def z_score(confidence: float) -> float:
     return NormalDist().inv_cdf((1 + confidence) / 2)
 
 
-def volatility_cone(closes: list[float], horizon_steps: int, confidence: float) -> Cone:
+def compute_cone(closes: list[float], horizon_steps: int, confidence: float) -> Cone:
     prices = np.asarray(closes, dtype=float)
     if horizon_steps < 1:
         raise ValueError("horizon_steps doit etre >= 1")
@@ -67,7 +67,7 @@ def volatility_cone(closes: list[float], horizon_steps: int, confidence: float) 
         reference_price=reference,
         lower=reference * math.exp(-width),
         upper=reference * math.exp(width),
-        volatility=sigma,
+        volatility_per_candle=sigma,
         reliability=reliability,
         backtest_size=total,
         sample_size=len(returns),

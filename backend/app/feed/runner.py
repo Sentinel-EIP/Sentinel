@@ -5,13 +5,13 @@ Trois taches tournent ensemble :
 - consume : tient la connexion au fournisseur ouverte (reprise apres 1 s, puis
   attente doublee a chaque echec, 60 s au plus) et garde le dernier prix de
   chaque symbole ;
-- publish : chaque seconde, publie les prix qui ont change. Au plus un prix par
+- publish_loop : chaque seconde, publie les prix qui ont change. Au plus un prix par
   seconde et par symbole quel que soit le rythme du fournisseur, et jamais de
   dernier prix perdu ;
 - watch_symbols : relit les actifs suivis chaque minute ; si la liste change,
   tout repart avec la nouvelle.
 
-A cote, deux surveillances (exits.py) : l'une ferme les positions simulees dont le
+A cote, deux surveillances (position_watch.py) : l'une ferme les positions simulees dont le
 stop ou l'objectif est atteint, l'autre retient les limites de perte touchees. Separees :
 un echec de la seconde ne retarde pas un stop.
 """
@@ -31,8 +31,8 @@ from app.core.sentry import init_sentry
 from app.db.session import engine
 from app.feed import bus
 from app.feed.bus import Price
-from app.feed.exits import close_now, note_now, watch_exits
-from app.feed.latest import get_latest_prices
+from app.feed.latest import get_price_reader
+from app.feed.position_watch import run_auto_close, run_every_second, run_loss_watch
 from app.feed.providers import PriceProvider, get_provider
 from app.services.market import active_symbols
 
@@ -49,7 +49,7 @@ LoadSymbols = Callable[[], Awaitable[list[str]]]
 class State:
     connected: bool = False
     # Dernier prix recu de chaque symbole depuis la derniere publication.
-    latest: dict[str, Price] = field(default_factory=dict)
+    unpublished: dict[str, Price] = field(default_factory=dict)
 
 
 class SymbolsChangedError(Exception):
@@ -65,7 +65,7 @@ async def consume(provider: PriceProvider, symbols: Sequence[str], state: State)
                 state.connected = True
                 log.info("feed.connected", source=provider.name, symbols=len(symbols))
                 async for price in prices:
-                    state.latest[price.symbol] = price
+                    state.unpublished[price.symbol] = price
                     delay = RETRY_MIN
         except Exception as exc:  # noqa: BLE001 - reseau ou fournisseur : on reprend
             error = type(exc).__name__
@@ -76,12 +76,12 @@ async def consume(provider: PriceProvider, symbols: Sequence[str], state: State)
         delay = min(delay * 2, RETRY_MAX)
 
 
-async def publish(redis: Redis, state: State, source: str) -> None:
+async def publish_loop(redis: Redis, state: State, source: str) -> None:
     task = asyncio.current_task()
     assert task is not None  # noqa: S101 - affine le type pour mypy, jamais faux
     while True:
         await asyncio.sleep(PUBLISH_EVERY)
-        prices, state.latest = list(state.latest.values()), {}
+        prices, state.unpublished = list(state.unpublished.values()), {}
         try:
             await bus.publish(redis, prices, state.connected, source)
         except Exception as exc:  # noqa: BLE001 - Redis indisponible : seconde perdue
@@ -119,7 +119,7 @@ async def run(provider: PriceProvider, redis: Redis, load: LoadSymbols) -> None:
         state = State()
         try:
             async with asyncio.TaskGroup() as tasks:
-                tasks.create_task(publish(redis, state, provider.name))
+                tasks.create_task(publish_loop(redis, state, provider.name))
                 tasks.create_task(watch_symbols(load, symbols))
                 if symbols:
                     tasks.create_task(consume(provider, symbols, state))
@@ -148,11 +148,11 @@ async def serve() -> None:
 
     log.info("feed.startup", source=provider.name)
     try:
-        with contextmanager(get_latest_prices)() as prices:
+        with contextmanager(get_price_reader)() as price_reader:
             await asyncio.gather(
                 run(provider, redis, load),
-                watch_exits(lambda: asyncio.to_thread(close_now, prices)),
-                watch_exits(lambda: asyncio.to_thread(note_now, prices), "losses"),
+                run_every_second(lambda: asyncio.to_thread(run_auto_close, price_reader)),
+                run_every_second(lambda: asyncio.to_thread(run_loss_watch, price_reader), "losses"),
             )
     except asyncio.CancelledError:
         log.info("feed.stopped", source=provider.name)

@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
-from app.feed.latest import LatestPrices, get_latest_prices
+from app.feed.latest import PriceReader, get_price_reader
 from app.main import app
 from app.models import PaperAccount
 from app.services import loss_watch, portfolio
@@ -21,7 +21,7 @@ POSITIONS = "/portfolio/positions"
 SMALL = SAFE | {"quantity": 0.1, "stop_price": 600}
 
 
-class ThenUp(LatestPrices):
+class ThenUp(PriceReader):
     """Le BTC vaut 690 a la premiere lecture, et deja 1 000 a la suivante."""
 
     def __init__(self, feed: Feed) -> None:
@@ -29,8 +29,8 @@ class ThenUp(LatestPrices):
         self.feed = feed
         feed.price(BTC, 690)
 
-    def recent(self, symbols: Iterable[str], *args: Any) -> Any:
-        found = super().recent(symbols, *args)
+    def available(self, symbols: Iterable[str], *args: Any) -> Any:
+        found = super().available(symbols, *args)
         self.feed.price(BTC, 1_000)
         return found
 
@@ -46,8 +46,8 @@ def test_un_blocage_annonce_tient(
     trader: TestClient, engine: Engine, feed: Feed, path: str
 ) -> None:
     seed(engine, stop_price=500)  # -310 a 690
-    prices = ThenUp(feed)
-    app.dependency_overrides[get_latest_prices] = lambda: prices
+    price_reader = ThenUp(feed)
+    app.dependency_overrides[get_price_reader] = lambda: price_reader
     answer = trader.post(path, json=SMALL).json()
     verdict = answer if path == "/risk/check" else answer["error"]["details"]
     assert verdict["decision"] == "block"
@@ -59,8 +59,8 @@ def test_un_blocage_annonce_en_retirant_son_stop_tient(
     trader: TestClient, engine: Engine, feed: Feed
 ) -> None:
     pid = seed(engine, stop_price=500)
-    prices = ThenUp(feed)
-    app.dependency_overrides[get_latest_prices] = lambda: prices
+    price_reader = ThenUp(feed)
+    app.dependency_overrides[get_price_reader] = lambda: price_reader
     assert error_code(change(trader, pid, stop_price=None)) == (409, "risk_blocked")
     assert retained(engine) == [True]
 

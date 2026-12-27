@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 
 from app.core.errors import ApiError
-from app.feed.latest import LatestPrices
+from app.feed.latest import PriceReader
 from app.risk.check import PeriodState, PositionPlan, Side, check_new_position, reward_risk_ratio
 from app.risk.limits import DEFAULT_RULES, Mode, Rule, RuleState, day_start, request_change
 from tests.gilet_outils import BTC, SAFE, Feed, error_code, seed, yesterday
@@ -75,11 +75,11 @@ def test_un_stop_ou_un_objectif_au_prix_ne_donne_pas_de_rapport(stop: float, tar
 def test_un_prix_de_60_secondes_sert_encore_pas_au_dela() -> None:
     redis = fakeredis.FakeRedis()
     Feed(redis).price(BTC, 1_000)
-    prices = LatestPrices(redis)
-    ts = prices.known([BTC])[BTC].ts
-    assert prices.fresh([BTC], ts + timedelta(seconds=60))[BTC].price == 1_000
+    price_reader = PriceReader(redis)
+    ts = price_reader.last_known([BTC])[BTC].ts
+    assert price_reader.require_current([BTC], ts + timedelta(seconds=60))[BTC].price == 1_000
     with pytest.raises(ApiError):
-        prices.fresh([BTC], ts + timedelta(seconds=60, milliseconds=1))
+        price_reader.require_current([BTC], ts + timedelta(seconds=60, milliseconds=1))
 
 
 def test_une_position_fermee_garde_son_prix_de_sortie(trader: TestClient, engine: Engine) -> None:

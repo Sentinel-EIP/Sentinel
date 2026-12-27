@@ -1,5 +1,5 @@
 """Retient une limite de perte touchee, meme si personne n'ouvre Sentinel a ce moment-la
-(docs/API.md, 5.2). Appele chaque seconde par le service feed (app/feed/exits.py)."""
+(docs/API.md, 5.2). Appele chaque seconde par le service feed (app/feed/position_watch.py)."""
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
@@ -9,7 +9,7 @@ from sqlmodel import Session, col, select
 
 from app.core.logging import log
 from app.feed.bus import Price
-from app.feed.latest import LatestPrices
+from app.feed.latest import PriceReader
 from app.models import PaperAccount, Position
 from app.risk.limits import day_start, week_start
 from app.services import loss_block, portfolio
@@ -17,7 +17,7 @@ from app.services.pricing import available_prices
 from app.services.risk_rules import rule_states_by_user
 
 
-def record_reached_limits(session: Session, prices: LatestPrices) -> int:
+def record_reached_limits(session: Session, price_reader: PriceReader) -> int:
     """Un passage : note les blocages des traders dont la perte vient d'atteindre une limite,
     et rend leur nombre. L'echec d'un trader n'empeche pas les autres.
 
@@ -25,12 +25,14 @@ def record_reached_limits(session: Session, prices: LatestPrices) -> int:
     `loss_block.record_blocks` relit ensuite celui qui semble touche, sous son verrou."""
     now = datetime.now(UTC)
     positions = session.exec(select(Position).where(Position.status == "open")).all()
-    observed_prices = available_prices(session, prices, {p.symbol for p in positions}, now)
+    observed_prices = available_prices(session, price_reader, {p.symbol for p in positions}, now)
     reached = _users_at_limit(session, _unrealized_losses_by_user(positions, observed_prices), now)
     session.rollback()  # la lecture est finie : aucune transaction ouverte entre deux verrous
     # Une chute touche beaucoup de traders a la fois, et les noter un par un prend plus d'une
     # seconde : tous sont juges a l'instant et aux prix de la lecture, pas a ceux d'apres.
-    return sum(_try_record(session, user_id, prices, now, observed_prices) for user_id in reached)
+    return sum(
+        _try_record(session, user_id, price_reader, now, observed_prices) for user_id in reached
+    )
 
 
 def _unrealized_losses_by_user(
@@ -68,12 +70,12 @@ def _users_at_limit(session: Session, losses: Mapping[int, float], now: datetime
 def _try_record(
     session: Session,
     user_id: int,
-    prices: LatestPrices,
+    price_reader: PriceReader,
     now: datetime,
     observed_prices: Mapping[str, Price],
 ) -> bool:
     try:
-        recorded = loss_block.record_blocks(session, user_id, prices, now, observed_prices)
+        recorded = loss_block.record_blocks(session, user_id, price_reader, now, observed_prices)
         session.commit()
     except Exception as exc:  # noqa: BLE001 - un trader en echec ne retient pas les autres
         session.rollback()

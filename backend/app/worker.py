@@ -102,14 +102,14 @@ def _collect_all(session: "Session", client: httpx.Client, now: datetime) -> dic
     -1 ; une reponse de STOP_PASS_STATUS (IP bannie, pays refuse, limite
     d'appels persistante) arrete le passage : les symboles restants attendent le
     suivant."""
-    from app.services.market import STOP_PASS_STATUS, active_symbols, collect
+    from app.services.market import STOP_PASS_STATUS, active_symbols, collect_symbol
 
     written: dict[str, int] = {}
     for symbol in active_symbols(session):
         for timeframe in settings.market_timeframes:
             key = f"{symbol}:{timeframe}"
             try:
-                written[key] = collect(
+                written[key] = collect_symbol(
                     session, client, symbol, timeframe, now, settings.MARKET_BACKFILL_DAYS
                 )
             except SoftTimeLimitExceeded:

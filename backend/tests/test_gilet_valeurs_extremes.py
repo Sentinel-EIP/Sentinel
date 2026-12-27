@@ -49,7 +49,7 @@ def test_identifiant_de_position_hors_de_la_base(trader: TestClient, position_id
     ],
 )
 def test_un_prix_illisible_vaut_un_prix_absent(trader: TestClient, feed: Feed, stored: str) -> None:
-    feed.redis.set(bus.last_key(BTC), stored)
+    feed.redis.set(bus.last_price_key(BTC), stored)
     assert error_code(trader.post("/risk/check", json=SAFE)) == (503, "price_unavailable")
 
 

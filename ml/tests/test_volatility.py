@@ -19,30 +19,30 @@ def random_walk(n: int, sigma: float = 0.01, seed: int = 7) -> list[float]:
 
 def test_cone_symetrique_en_log() -> None:
     closes = random_walk(500)
-    cone = volatility.volatility_cone(closes, horizon_steps=4, confidence=0.8)
+    cone = volatility.compute_cone(closes, horizon_steps=4, confidence=0.8)
     assert cone.reference_price == pytest.approx(closes[-1])
     assert math.log(cone.upper / cone.reference_price) == pytest.approx(
         -math.log(cone.lower / cone.reference_price)
     )
-    assert cone.volatility == pytest.approx(0.01, rel=0.15)
+    assert cone.volatility_per_candle == pytest.approx(0.01, rel=0.15)
 
 
 def test_fiabilite_proche_du_niveau_de_confiance() -> None:
     """Sur une marche aleatoire gaussienne, le cone a 80 % contient ~80 % des cas."""
-    cone = volatility.volatility_cone(random_walk(1500), horizon_steps=1, confidence=0.8)
+    cone = volatility.compute_cone(random_walk(1500), horizon_steps=1, confidence=0.8)
     assert cone.reliability == pytest.approx(0.8, abs=0.05)
     assert cone.backtest_size > 1000
 
 
 def test_historique_trop_court_pour_la_fiabilite() -> None:
-    cone = volatility.volatility_cone(random_walk(40), horizon_steps=4, confidence=0.8)
+    cone = volatility.compute_cone(random_walk(40), horizon_steps=4, confidence=0.8)
     assert cone.reliability is None
 
 
 def test_plus_de_confiance_cone_plus_large() -> None:
     closes = random_walk(200)
-    narrow = volatility.volatility_cone(closes, 4, 0.5)
-    wide = volatility.volatility_cone(closes, 4, 0.95)
+    narrow = volatility.compute_cone(closes, 4, 0.5)
+    wide = volatility.compute_cone(closes, 4, 0.95)
     assert wide.upper > narrow.upper
     assert wide.lower < narrow.lower
 
@@ -57,7 +57,7 @@ def test_plus_de_confiance_cone_plus_large() -> None:
 )
 def test_entrees_invalides(closes: list[float], steps: int, message: str) -> None:
     with pytest.raises(ValueError, match=message):
-        volatility.volatility_cone(closes, steps, 0.8)
+        volatility.compute_cone(closes, steps, 0.8)
 
 
 def test_route() -> None:

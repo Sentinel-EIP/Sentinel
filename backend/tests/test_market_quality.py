@@ -54,11 +54,11 @@ def candle(
     ],
 )
 def test_bougie_invalide(bad: Candle, reason: str) -> None:
-    assert market.check_candle(bad) == reason
+    assert market.rejection_reason(bad) == reason
 
 
 def test_bougie_valide() -> None:
-    assert market.check_candle(candle()) is None
+    assert market.rejection_reason(candle()) is None
 
 
 def test_nettoyage_garde_les_valides_et_un_vrai_krach() -> None:
@@ -68,7 +68,7 @@ def test_nettoyage_garde_les_valides_et_un_vrai_krach() -> None:
         candle(v=-1, hour=2),  # volume negatif
         candle(hour=3),
     ]
-    kept = market.clean_candles(rows)
+    kept = market.keep_valid_candles(rows)
     assert [as_utc(c.ts).hour for c in kept] == [0, 1, 3]
 
 
@@ -83,7 +83,7 @@ def test_collecte_rejette_une_bougie_fausse(session: Session) -> None:
         return httpx.Response(200, json=rows)
 
     client = httpx.Client(base_url="https://b.test", transport=httpx.MockTransport(handler))
-    written = market.collect(session, client, "BTCEUR", "1h", NOW, backfill_days=1)
+    written = market.collect_symbol(session, client, "BTCEUR", "1h", NOW, backfill_days=1)
     assert written == 1
 
 
@@ -93,7 +93,7 @@ def test_collecte_rejette_une_bougie_fausse(session: Session) -> None:
 def test_trous_detectes_et_recollectes(session: Session) -> None:
     calls: list[dict[str, Any]] = []
     client = fake_binance(calls)
-    market.collect(session, client, "BTCEUR", "1h", NOW, backfill_days=1)
+    market.collect_symbol(session, client, "BTCEUR", "1h", NOW, backfill_days=1)
     assert count(session) == 24
     # Coupure : 3 bougies manquent au milieu, 1 autre plus loin.
     missing = [T0 + timedelta(hours=h) for h in (3, 4, 5, 9)]
@@ -104,7 +104,7 @@ def test_trous_detectes_et_recollectes(session: Session) -> None:
     assert gaps == [(missing[0], missing[2]), (missing[3], missing[3])]
 
     calls.clear()
-    written = market.collect(session, client, "BTCEUR", "1h", NOW, backfill_days=1)
+    written = market.collect_symbol(session, client, "BTCEUR", "1h", NOW, backfill_days=1)
     assert written == 4
     assert count(session) == 24
     assert market.find_gaps(session, "BTCEUR", "1h", since) == []
@@ -119,12 +119,12 @@ def test_trous_detectes_et_recollectes(session: Session) -> None:
 def test_trous_bornes_par_passage(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(market, "MAX_GAPS", 1)
     client = fake_binance([])
-    market.collect(session, client, "BTCEUR", "1h", NOW, backfill_days=1)
+    market.collect_symbol(session, client, "BTCEUR", "1h", NOW, backfill_days=1)
     missing = [T0 + timedelta(hours=h) for h in (2, 6)]
     session.exec(delete(Candle).where(Candle.ts.in_(missing)))  # type: ignore[attr-defined]
     session.commit()
-    assert market.collect(session, client, "BTCEUR", "1h", NOW, backfill_days=1) == 1
-    assert market.collect(session, client, "BTCEUR", "1h", NOW, backfill_days=1) == 1
+    assert market.collect_symbol(session, client, "BTCEUR", "1h", NOW, backfill_days=1) == 1
+    assert market.collect_symbol(session, client, "BTCEUR", "1h", NOW, backfill_days=1) == 1
 
 
 def test_trou_recent_recolle_malgre_un_trou_ancien_permanent(
@@ -134,7 +134,7 @@ def test_trou_recent_recolle_malgre_un_trou_ancien_permanent(
     # d'abord. Un trou ancien que Binance ne comble jamais (maintenance) ne doit
     # pas empecher de recoller un trou recent, celui que l'analyse lit.
     monkeypatch.setattr(market, "MAX_GAPS", 1)
-    market.collect(session, fake_binance([]), "BTCEUR", "1h", NOW, backfill_days=1)
+    market.collect_symbol(session, fake_binance([]), "BTCEUR", "1h", NOW, backfill_days=1)
     ancien, recent = T0 + timedelta(hours=2), T0 + timedelta(hours=9)
     session.exec(delete(Candle).where(Candle.ts.in_([ancien, recent])))  # type: ignore[attr-defined]
     session.commit()
@@ -147,7 +147,7 @@ def test_trou_recent_recolle_malgre_un_trou_ancien_permanent(
 
     client = httpx.Client(base_url="https://b.test", transport=httpx.MockTransport(handler))
     since = NOW - timedelta(days=1)
-    assert market.collect(session, client, "BTCEUR", "1h", NOW, backfill_days=1) == 1
+    assert market.collect_symbol(session, client, "BTCEUR", "1h", NOW, backfill_days=1) == 1
     assert market.find_gaps(session, "BTCEUR", "1h", since) == [(ancien, ancien)]
 
 
@@ -223,8 +223,8 @@ def test_symbole_inconnu_non_relance(no_sleep: list[float]) -> None:
 def test_collecte_reprend_au_passage_suivant(session: Session) -> None:
     down, _ = flaky([httpx.Response(503)] * 3)
     with pytest.raises(httpx.HTTPStatusError):
-        market.collect(session, down, "BTCEUR", "1h", NOW, backfill_days=1)
-    assert market.collect(session, fake_binance([]), "BTCEUR", "1h", NOW, 1) == 24
+        market.collect_symbol(session, down, "BTCEUR", "1h", NOW, backfill_days=1)
+    assert market.collect_symbol(session, fake_binance([]), "BTCEUR", "1h", NOW, 1) == 24
 
 
 # --------------------------------------------------------------- actifs

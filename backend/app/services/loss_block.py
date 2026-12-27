@@ -8,7 +8,7 @@ from sqlalchemy import update
 from sqlmodel import Session, col
 
 from app.feed.bus import Price
-from app.feed.latest import LatestPrices
+from app.feed.latest import PriceReader
 from app.models import PaperAccount
 from app.risk.check import PeriodState, blocked_until
 from app.risk.limits import LimitKind, Rule
@@ -38,7 +38,7 @@ def blocks_to_record(
 def record_blocks(
     session: Session,
     user_id: int,
-    prices: LatestPrices,
+    price_reader: PriceReader,
     now: datetime,
     observed_prices: Mapping[str, Price] | None = None,
 ) -> bool:
@@ -59,7 +59,9 @@ def record_blocks(
         return False
     positions = portfolio.list_open_positions(session, user_id)
     if observed_prices is None:
-        observed_prices = available_prices(session, prices, [p.symbol for p in positions], now)
+        observed_prices = available_prices(
+            session, price_reader, [p.symbol for p in positions], now
+        )
     losses = portfolio.priced_unrealized_losses(positions, observed_prices)
     periods = portfolio.period_state(session, account, losses, now)
     capital = portfolio.capital_at(account, now)

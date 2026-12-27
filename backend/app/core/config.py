@@ -116,13 +116,13 @@ class Settings(BaseSettings):
     def _known_timeframes(cls, value: str) -> str:
         """Une unite inconnue est refusee au demarrage, pas a chaque collecte."""
         # Import differe : app.services.market importe lui-meme la configuration.
-        from app.services.market import TIMEFRAMES
+        from app.services.market import CANDLE_DURATIONS
 
-        unknown = [t for t in _split(value) if t not in TIMEFRAMES]
+        unknown = [t for t in _split(value) if t not in CANDLE_DURATIONS]
         if unknown:
             raise ValueError(
                 f"unites de temps inconnues : {', '.join(unknown)}"
-                f" (connues : {', '.join(TIMEFRAMES)})"
+                f" (connues : {', '.join(CANDLE_DURATIONS)})"
             )
         return value
 

@@ -10,7 +10,7 @@ from app.risk.alerts import DEFAULT_THRESHOLDS, late_candles
 from app.risk.evaluation import Evaluation, Market, average_true_range, evaluate
 from app.risk.metrics import realized_volatility
 from app.services.gilet import PositionRequest, Verdict
-from app.services.market import TIMEFRAMES, Timeframe, read_candles
+from app.services.market import CANDLE_DURATIONS, Timeframe, read_candles
 
 TIMEFRAME: Timeframe = "1h"
 # Comme le cone de volatilite (routes/analysis.py) : meme historique, meme minimum, et
@@ -25,7 +25,7 @@ def read_market(session: Session, symbol: str, now: datetime) -> Market | None:
     candles = read_candles(session, symbol, TIMEFRAME, HISTORY)
     if len(candles) < MIN_CANDLES:
         return None
-    step = TIMEFRAMES[TIMEFRAME]
+    step = CANDLE_DURATIONS[TIMEFRAME]
     if late_candles(as_utc(candles[-1].ts), step, now) > DEFAULT_THRESHOLDS.stale_after_candles:
         return None
     atr = average_true_range([(c.high, c.low, c.close) for c in candles])

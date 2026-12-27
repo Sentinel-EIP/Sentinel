@@ -81,7 +81,7 @@ def test_sans_session(client: TestClient, redis: object) -> None:
 
 
 def test_abonnements_et_prix(client: TestClient, alice: None, redis: fakeredis.FakeRedis) -> None:
-    redis.set(bus.last_key("ETHEUR"), json.dumps(price("ETHEUR", 2000)))
+    redis.set(bus.last_price_key("ETHEUR"), json.dumps(price("ETHEUR", 2000)))
     with client.websocket_connect("/ws/prices", headers=APP_ORIGIN) as ws:
         assert ws.receive_json() == {"type": "status", "feed": "live"}
 
