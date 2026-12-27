@@ -150,7 +150,7 @@ describe("LiveFeed", () => {
 });
 
 describe("useLivePrices", () => {
-  beforeEach(() => useLivePrices.setState({ prices: {}, feed: "offline" }));
+  beforeEach(() => useLivePrices.setState({ prices: {}, feedStatus: "offline" }));
 
   function Price({ symbol }: { symbol: string }) {
     const p = useLivePrice(symbol);
@@ -171,12 +171,12 @@ describe("useLivePrices", () => {
       last().push({ type: "price", ...price("BTCEUR", 90000, "2026-12-03T18:00:01Z") }); // plus ancien
     });
     expect(screen.getAllByText("BTCEUR 91000")).toHaveLength(2);
-    expect(useLivePrices.getState().feed).toBe("live");
+    expect(useLivePrices.getState().feedStatus).toBe("live");
 
     view.unmount(); // plus aucun abonne : desabonnement puis fermeture
     expect(last().sent.at(-1)).toEqual({ type: "unsubscribe", symbols: ["BTCEUR"] });
     expect(last().readyState).toBe(FakeSocket.CLOSED);
-    expect(useLivePrices.getState().feed).toBe("offline");
+    expect(useLivePrices.getState().feedStatus).toBe("offline");
   });
 
   it("compte les abonnes par symbole", () => {
