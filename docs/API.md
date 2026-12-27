@@ -66,7 +66,7 @@ français, mais ne sert pas à la logique.
 | 401 | `unauthorized` | pas de session, session terminée, identifiants faux |
 | 403 | `forbidden` | origine refusée, route admin sans être admin |
 | 404 | `not_found` | ressource inconnue, **ou qui appartient à un autre utilisateur** |
-| 409 | `conflict` | e-mail déjà utilisé, historique trop court pour une analyse, capital pas encore déclaré, capital changé avec une position ouverte, position déjà fermée |
+| 409 | `conflict` | e-mail déjà utilisé, historique trop court pour une analyse, capital pas encore déclaré, capital changé avec une position ouverte, position déjà fermée, stop déjà touché |
 | 422 | `validation_error` | paramètres invalides, avec `details` : `[{ "loc": [...], "message": "...", "type": "..." }]` |
 | 429 | — | trop de tentatives sur `/auth/*` ou sur le changement de mot de passe (10 par minute et par adresse IP, avec une marge de 10 d’un coup), réponse du proxy |
 | 409 | `risk_blocked`, `risk_warning` | refus du gilet, avec le contrôle complet dans `details` (partie 5.4) |
@@ -177,7 +177,7 @@ maquette que les testeurs ont vue. Les écarts voulus sont signalés.
 - `equity` = capital + gains réalisés + gains latents (affichage seulement).
 - `at_stake` : le « montant en jeu » de la maquette (#58) : la perte si tous
   les stops des positions ouvertes étaient touchés, au prix du moment. Sans
-  stop, ou une fois le stop dépassé, toute la position compte.
+  stop, avec un stop ignoré (5.4), ou une fois le stop dépassé, toute la position compte.
 - Les gains latents affichés utilisent le **dernier prix connu**, même si le flux
   est coupé (`status` de `/ws/prices` le dit), sinon la dernière clôture d'une heure.
   Ni l'un ni l'autre pour une position ouverte : 503 `price_unavailable`, jamais un gain
@@ -387,6 +387,7 @@ le verdict **avant** le clic. Rien n'est ouvert.
 |---|---|
 | `POST /portfolio/positions` | ouvrir : le corps de `/risk/check`, plus `"acknowledge_warnings": true` si le trader a vu les avertissements |
 | `GET /portfolio/positions?status=open\|closed&limit` | ses positions, les plus récentes d'abord, avec le gain latent des ouvertes |
+| `PATCH /portfolio/positions/{id}` | changer ou retirer le stop ou l'objectif d'une position ouverte |
 | `POST /portfolio/positions/{id}/close` | fermer au prix du moment |
 
 À l'ouverture, le serveur refait le contrôle (le prix a pu bouger) :
@@ -405,10 +406,57 @@ le verdict **avant** le clic. Rien n'est ouvert.
 même pendant un blocage (maquette #43). Il faut seulement un prix du moment
 (sinon 503 `price_unavailable`). Position déjà fermée : 409.
 
+**Changer le stop ou l'objectif** (`PATCH /portfolio/positions/{id}`), sur une position
+ouverte :
+
+```json
+{ "stop_price": 1100, "target_price": null }
+```
+
+- Un champ **absent** ne change pas, `null` **retire** le niveau. Il en faut au moins un des
+  deux. Un champ inconnu est refusé (422) : une faute de frappe ferait croire que le stop a
+  changé. N'envoyer que le niveau modifié : un stop renvoyé tel qu'il est affiché (950,12
+  pour 950,126) compte comme un stop éloigné.
+- Réponse : **200** et la position, au format ci-dessous. Une valeur déjà en place n'est pas
+  un changement : 200 aussi. Position inconnue ou d'un autre trader : 404, déjà fermée : 409.
+- Un niveau **ignoré** depuis l'ouverture (du mauvais côté du prix d'entrée) n'est pas en
+  place, même si la position l'affiche : le renvoyer tel quel le met vraiment en place.
+- Un nouveau niveau se compare au **prix du moment**, pas au prix d'entrée. S'il est déjà
+  atteint : 422, car la position se fermerait aussitôt. Un stop peut donc passer au-dessus du
+  prix d'entrée d'un achat, pour protéger un gain. Il faut un prix du moment (sinon 503),
+  sauf pour retirer un objectif. Éloigner ou retirer un stop demande aussi celui des autres
+  positions ouvertes, comme une ouverture.
+- **Resserrer ou ajouter un stop, et tout changement d'objectif, sont toujours permis**, même
+  pendant un blocage et même si le risque reste au-dessus de la limite.
+- **Éloigner ou retirer un stop repasse par le gilet**, car la position peut alors perdre plus :
+  risque par trade, stop obligatoire, perte du jour et de la semaine. Ni le nombre de trades
+  ni l'exposition : ce n'est pas un nouveau trade. Refus : les mêmes **409** qu'à l'ouverture,
+  `risk_blocked`, ou `risk_warning` à confirmer avec `"acknowledge_warnings": true`. Rien ne
+  change alors, objectif compris.
+- **Un stop déjà touché ne s'éloigne plus et ne se retire plus** : 409 `conflict`. La position
+  se ferme dans la seconde ; si son actif est retiré du suivi, c'est au trader de la fermer.
+- Dans les `details` de ce refus, le risque se calcule depuis le prix d'entrée, donné dans
+  `entry_price` : 0 si le stop protège encore un gain, toute la position s'il est retiré.
+  `price_ts` est l'heure du prix du moment.
+- Chaque changement garde l'ancienne et la nouvelle valeur (table `position_changes`,
+  `PositionModified` du contrat v0.2). Aucune route ne les lit dans cette version, et le
+  journal (5.5) ne garde que les ouvertures.
+
+Exemple : achat d'une unité à 1 000 avec un stop à 950, donc 50 en jeu. Le capital est de
+10 000, la limite de 1 % par trade (100), en mode avertir. Le prix est monté à 1 200.
+
+| Nouveau stop | Réponse |
+|---|---|
+| 1 100 | 200 : resserré, il protège un gain de 100 |
+| 920 | 200 : éloigné, mais les 80 en jeu restent sous la limite |
+| 850 | 409 `risk_warning` : 150 en jeu, soit 1,5 % |
+| `null` | 409 `risk_warning` : toute la position est en jeu, soit 10 % |
+| 1 250 | 422 : au-dessus du prix, la position se fermerait aussitôt |
+
 **Actif retiré du suivi** (paire arrêtée par la plateforme, changement de devise) : il
 n'aura plus de prix en direct. Ses positions se ferment au dernier prix connu, sinon à la
-dernière clôture d'une heure, et ce prix sert aussi au calcul de la perte du jour. On ne
-peut plus en ouvrir (404).
+dernière clôture d'une heure, et ce prix sert aussi au calcul de la perte du jour et à un
+changement de stop. On ne peut plus en ouvrir (404).
 
 ```json
 {
@@ -431,8 +479,6 @@ peut plus en ouvrir (404).
   noms, sauf `id` ici et `position_id` là-bas. Pour une position **ouverte**, le contrat
   veut `pnl` à `null` (l'API y met le gain latent). Il demande aussi `currency`, que
   l'API donne une seule fois, dans `/portfolio/account`.
-- Stop et objectif sont fixés à l'ouverture : aucune route ne les change dans cette
-  version. La table `position_changes` est prête pour la suite.
 - `status` absent : toutes les positions. `limit` : 50 par défaut, de 1 à 500.
 - Ordres au marché seulement : pas d'ordre limite dans cette version (la
   maquette ouvre d'ailleurs un ordre limite tout de suite, à l'entrée saisie).
@@ -444,7 +490,10 @@ peut plus en ouvrir (404).
   - La perte compte dans la perte du jour et peut déclencher le blocage (5.2).
   - Prix en direct coupé ou actif retiré du suivi : rien ne se ferme tout seul. Au retour des
     prix, la position se ferme au prix du moment si le niveau est encore dépassé.
-  - Un stop ou un objectif du mauvais côté du prix d'entrée est ignoré.
+  - Un stop ou un objectif placé **à l'ouverture** du mauvais côté du prix d'entrée est ignoré :
+    il serait atteint aussitôt. Changé depuis, il a été comparé au prix du moment : il ferme la
+    position, même au-delà du prix d'entrée. Un achat à 1 000 dont le stop est remonté à 1 100
+    sort donc en gain, avec `close_reason` = `stop_loss`.
   - Une position peut donc se fermer sans action du trader : le front relit
     `/portfolio/positions` régulièrement, et une fermeture à la main peut répondre 409
     (« Position déjà fermée »).

@@ -4,45 +4,33 @@ Appele chaque seconde par le service feed (app/feed/exits.py), pour tous les tra
 
 from datetime import UTC, datetime
 
-from sqlmodel import Session, col, or_, select
+from sqlmodel import Session, col, or_
 
 from app.core.logging import log
 from app.feed.latest import LatestPrices
 from app.models import Position
-from app.risk.check import Order, Side
-from app.risk.exit import ExitReason, exit_reason
 from app.services import portfolio
 from app.services.gilet import settle
-
-
-def _reason(position: Position, price: float) -> ExitReason | None:
-    order = Order(
-        Side(position.side),
-        position.quantity,
-        position.entry_price,
-        position.stop_price,
-        position.target_price,
-    )
-    return exit_reason(order, price)
+from app.services.levels import held_positions
 
 
 def close_reached(session: Session, prices: LatestPrices) -> int:
     """Un passage : ferme ce qui doit l'etre et rend le nombre de positions fermees.
     L'echec d'une position n'empeche pas les autres : elle est reprise au passage suivant."""
-    query = select(Position).where(
+    waiting = held_positions(
+        session,
         Position.status == "open",
         Position.mode == "simulation",  # en reel, c'est le courtier qui ferme
         or_(col(Position.stop_price).is_not(None), col(Position.target_price).is_not(None)),
     )
     # Les prix sont lus apres les positions : jamais un prix d'avant l'ouverture. Sans prix du
     # moment (flux coupe, actif retire), rien ne se ferme.
-    waiting = session.exec(query.order_by(col(Position.id))).all()
-    recent = prices.recent((p.symbol for p in waiting), datetime.now(UTC))
-    reached = [
-        (p.user_id, p.id, recent[p.symbol].price)
-        for p in waiting
-        if p.id is not None and p.symbol in recent and _reason(p, recent[p.symbol].price)
-    ]
+    recent = prices.recent((held.position.symbol for held in waiting), datetime.now(UTC))
+    reached = []
+    for held in waiting:
+        p, price = held.position, recent.get(held.position.symbol)
+        if p.id is not None and price is not None and held.exit_reason(price.price):
+            reached.append((p.user_id, p.id, price.price))
     session.rollback()  # la lecture est finie : aucune transaction ouverte entre deux verrous
     return sum(_try_close(session, *position, prices) for position in reached)
 
@@ -61,13 +49,19 @@ def _try_close(
 def _close(
     session: Session, user_id: int, position_id: int, price: float, prices: LatestPrices
 ) -> bool:
-    """Tout est relu sous le verrou du trader : il a pu fermer lui-meme entre-temps."""
+    """Tout est relu sous le verrou du trader : il a pu fermer lui-meme entre-temps, ou
+    changer son stop."""
     portfolio.lock_user(session, user_id)
-    position = portfolio.find_position(session, user_id, position_id)
-    reason = _reason(position, price) if position and position.status == "open" else None
-    if position is None or reason is None:
+    found = held_positions(
+        session,
+        Position.id == position_id,
+        Position.user_id == user_id,
+        Position.status == "open",
+    )
+    reason = found[0].exit_reason(price) if found else None
+    if reason is None:
         session.rollback()
         return False
-    settle(session, position, price, reason.value, prices, datetime.now(UTC))
+    settle(session, found[0].position, price, reason.value, prices, datetime.now(UTC))
     log.info("position.auto_closed", id=position_id, reason=reason.value)
     return True

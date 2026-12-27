@@ -26,6 +26,11 @@ from app.services.risk_rules import current_rules
 # journal d'une position demesuree echouait en 500.
 MAX_AMOUNT = 1e12
 
+REFUSED = {
+    Decision.BLOCK: "Position bloquee par vos limites",
+    Decision.WARN: "Position au-dela de vos limites",
+}
+
 
 @dataclass(frozen=True)
 class Request:
@@ -48,18 +53,30 @@ class Verdict:
     daily_loss_share: float  # part de la limite de perte du jour consommee, 1 = atteinte
 
     def as_json(self) -> dict[str, Any]:
-        """Le controle, au format du contrat : reponse de /risk/check et `details` d'un refus."""
-        r = self.result
-        return {
-            "decision": r.decision,
-            "entry_price": self.price.price,
-            "price_ts": self.price.ts,
-            "amount_at_risk": r.amount_at_risk,
-            "risk_pct": r.risk_pct,
-            "reward_risk_ratio": r.reward_risk_ratio,
-            "stop_issue": r.stop_issue,
-            "violations": [v.__dict__ for v in r.violations],
-        }
+        return check_json(self.result, self.price.price, self.price.ts)
+
+
+def check_json(result: CheckResult, entry_price: float, price_ts: datetime) -> dict[str, Any]:
+    """Le controle, au format du contrat : reponse de /risk/check et `details` d'un refus."""
+    return {
+        "decision": result.decision,
+        "entry_price": entry_price,
+        "price_ts": price_ts,
+        "amount_at_risk": result.amount_at_risk,
+        "risk_pct": result.risk_pct,
+        "reward_risk_ratio": result.reward_risk_ratio,
+        "stop_issue": result.stop_issue,
+        "violations": [v.__dict__ for v in result.violations],
+    }
+
+
+def refusal(check: dict[str, Any], messages: Mapping[Decision, str]) -> ApiError:
+    """Le 409 du gilet : `risk_blocked`, ou `risk_warning` que le trader peut confirmer."""
+    decision = check["decision"]
+    code = "risk_blocked" if decision is Decision.BLOCK else "risk_warning"
+    # Memes dates que /risk/check (« Z », pas « +00:00 »).
+    details = to_jsonable_python(check)
+    return ApiError(status.HTTP_409_CONFLICT, code, messages[decision], details)
 
 
 def control(
@@ -144,14 +161,7 @@ def open_position(
         if verdict.loss_to_note:
             loss_block.note(session, user_id, prices, now, verdict.prices)
         session.commit()  # le refus reste au journal
-        blocked = decision is Decision.BLOCK
-        raise ApiError(
-            status.HTTP_409_CONFLICT,
-            "risk_blocked" if blocked else "risk_warning",
-            "Position bloquee par vos limites" if blocked else "Position au-dela de vos limites",
-            # Memes dates que /risk/check (« Z », pas « +00:00 »).
-            to_jsonable_python(verdict.as_json()),
-        )
+        raise refusal(verdict.as_json(), REFUSED)
     position = Position(
         user_id=user_id, **request.__dict__, entry_price=verdict.price.price, opened_at=now
     )
@@ -169,11 +179,7 @@ def close_position(
     """Ferme au prix du moment, ou au dernier prix connu si l'actif n'est plus suivi.
     Aucun controle du gilet : une sortie n'est jamais bloquee."""
     portfolio.lock_user(session, user_id)
-    position = portfolio.find_position(session, user_id, position_id)
-    if position is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Position inconnue")
-    if position.status != "open":
-        raise HTTPException(status.HTTP_409_CONFLICT, "Position deja fermee")
+    position = portfolio.still_open(session, user_id, position_id)
     found = current_prices(session, prices, [position.symbol], now)
     settle(session, position, found[position.symbol].price, "manual", prices, now)
     session.refresh(position)
