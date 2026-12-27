@@ -76,7 +76,7 @@ def test_une_chute_qui_touche_plusieurs_traders_les_retient_tous(
             declare(trader)
         seed(engine, email, stop_price=500)
     with Session(engine) as s:
-        assert loss_watch.note_reached(s, ThenUp(feed)) == 3
+        assert loss_watch.record_reached_limits(s, ThenUp(feed)) == 3
     assert retained(engine) == [True, True, True]
 
 
@@ -88,14 +88,14 @@ def test_controler_pendant_une_fermeture_n_annonce_pas_un_faux_blocage(
     realisee, elle ferait 3,2 %."""
     pid = seed(engine, entry_price=1_160, stop_price=500)
     other = TestClient(app, cookies=trader.cookies, headers=trader.headers)
-    day_state = portfolio.day_state
+    period_state = portfolio.period_state
 
     def after_a_close(*args: Any) -> Any:
         monkeypatch.undo()  # une seule fois : fermer passe aussi par ici
         assert other.post(f"{POSITIONS}/{pid}/close").status_code == 200
-        return day_state(*args)
+        return period_state(*args)
 
-    monkeypatch.setattr(portfolio, "day_state", after_a_close)
+    monkeypatch.setattr(portfolio, "period_state", after_a_close)
     assert trader.post("/risk/check", json=SAFE).json()["decision"] == "ok"
     assert trader.get(POSITIONS).json()[0]["status"] == "closed"
     assert retained(engine) == [False]

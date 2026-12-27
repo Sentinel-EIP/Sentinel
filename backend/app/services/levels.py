@@ -10,13 +10,13 @@ from sqlalchemy import ColumnElement, Exists, exists
 from sqlmodel import Session, col, select
 
 from app.models import Position, PositionChange
-from app.risk.check import Order, Side
+from app.risk.check import PositionPlan, Side
 from app.risk.exit import ExitReason, active_stop, active_target, exit_reason
 from app.services.amounts import same_amount
 
 
 @dataclass(frozen=True)
-class Held:
+class PositionLevels:
     """Une position, et lesquels de ses niveaux ont ete changes depuis l'ouverture."""
 
     position: Position
@@ -24,16 +24,16 @@ class Held:
     target_moved: bool
 
     @property
-    def order(self) -> Order:
+    def plan(self) -> PositionPlan:
         p = self.position
-        return Order(Side(p.side), p.quantity, p.entry_price, p.stop_price, p.target_price)
+        return PositionPlan(Side(p.side), p.quantity, p.entry_price, p.stop_price, p.target_price)
 
     @property
     def active(self) -> dict[str, float | None]:
         """Les niveaux qui fermeront vraiment la position : None pour un niveau ignore."""
         return {
-            "stop_price": active_stop(self.order, self.stop_moved),
-            "target_price": active_target(self.order, self.target_moved),
+            "stop_price": active_stop(self.plan, self.stop_moved),
+            "target_price": active_target(self.plan, self.target_moved),
         }
 
     def in_place(self, field: str, level: float | None) -> bool:
@@ -44,7 +44,7 @@ class Held:
         )
 
     def exit_reason(self, price: float) -> ExitReason | None:
-        return exit_reason(self.order, price, self.stop_moved, self.target_moved)
+        return exit_reason(self.plan, price, self.stop_moved, self.target_moved)
 
 
 def _moved(old: Any, new: Any) -> Exists:
@@ -59,11 +59,13 @@ def _moved(old: Any, new: Any) -> Exists:
     )
 
 
-def held_positions(session: Session, *where: ColumnElement[bool] | bool) -> list[Held]:
+def read_position_levels(
+    session: Session, *where: ColumnElement[bool] | bool
+) -> list[PositionLevels]:
     query = select(
         Position,
         _moved(PositionChange.old_stop_price, PositionChange.new_stop_price),
         _moved(PositionChange.old_target_price, PositionChange.new_target_price),
     )
     found = session.exec(query.where(*where).order_by(col(Position.id)))
-    return [Held(position, stop, target) for position, stop, target in found]
+    return [PositionLevels(position, stop, target) for position, stop, target in found]

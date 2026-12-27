@@ -85,7 +85,7 @@
 /backend/app/execution/              @paulverpilleux @jeremyarmijo
 /backend/app/broker/                 @paulverpilleux @jeremyarmijo
 /backend/app/risk/                   @paulverpilleux @jeremyarmijo
-/backend/app/api/routes/risk.py      @paulverpilleux @jeremyarmijo
+/backend/app/api/routes/market_risk.py @paulverpilleux @jeremyarmijo
 /backend/app/api/routes/auth.py      @paulverpilleux @jeremyarmijo
 /backend/app/api/routes/admin.py     @paulverpilleux @jeremyarmijo
 /backend/app/api/deps.py             @paulverpilleux @jeremyarmijo
@@ -95,7 +95,7 @@
 /backend/app/core/origin.py          @paulverpilleux @jeremyarmijo
 /backend/app/services/accounts.py    @paulverpilleux @jeremyarmijo
 /backend/app/cli.py                  @paulverpilleux @jeremyarmijo
-/backend/tests/test_risk.py          @paulverpilleux @jeremyarmijo
+/backend/tests/test_market_risk.py   @paulverpilleux @jeremyarmijo
 /backend/tests/test_auth.py          @paulverpilleux @jeremyarmijo
 /backend/tests/test_admin.py         @paulverpilleux @jeremyarmijo
 

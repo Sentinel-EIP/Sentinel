@@ -12,7 +12,7 @@ from app.services.behavior import behavior_alerts
 router = APIRouter(prefix="/risk", tags=["gilet"])
 
 
-class AlertOut(BaseModel):
+class BehaviorAlertOut(BaseModel):
     kind: BehaviorKind
     severity: Severity
     at: datetime
@@ -22,7 +22,7 @@ class AlertOut(BaseModel):
 
 
 class BehaviorOut(BaseModel):
-    alerts: list[AlertOut]
+    alerts: list[BehaviorAlertOut]
 
 
 @router.get("/behavior", response_model=BehaviorOut)
@@ -30,4 +30,6 @@ def behavior(user: CurrentUser, session: SessionDep) -> BehaviorOut:
     """Surtrading, trading de revanche et positions trop grosses des 7 derniers jours,
     l'alerte la plus recente d'abord."""
     alerts = behavior_alerts(session, user_id_of(user), datetime.now(UTC))
-    return BehaviorOut(alerts=[AlertOut.model_validate(a, from_attributes=True) for a in alerts])
+    return BehaviorOut(
+        alerts=[BehaviorAlertOut.model_validate(a, from_attributes=True) for a in alerts]
+    )

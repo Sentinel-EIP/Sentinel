@@ -12,10 +12,10 @@ from sqlmodel import col, select
 
 from app.api import examples
 from app.api.deps import CurrentUser, SessionDep, user_id_of
-from app.core.errors import out_of_bounds
+from app.core.errors import invalid_field
 from app.feed.latest import PricesDep
 from app.models import RiskCheck
-from app.risk.check import DayState, Decision, Side, StopIssue, blocked_until, limit_reached
+from app.risk.check import Decision, PeriodState, Side, StopIssue, blocked_until, limit_reached
 from app.risk.limits import BOUNDS, PERIOD_KINDS, LimitKind, Mode, Rule, RuleState
 from app.services import evaluation, gilet, loss_block, portfolio, risk_rules
 from app.services.market import Symbol
@@ -31,7 +31,7 @@ def _as_stored(value: float) -> float:
 
 
 # Bornes techniques : 8 decimales et 12 chiffres avant la virgule en base.
-Price = Annotated[float, Field(ge=1e-8, le=1e9, allow_inf_nan=False), AfterValidator(_as_stored)]
+Level = Annotated[float, Field(ge=1e-8, le=1e9, allow_inf_nan=False), AfterValidator(_as_stored)]
 Quantity = Annotated[float, Field(ge=1e-8, le=1e6, allow_inf_nan=False), AfterValidator(_as_stored)]
 
 
@@ -69,8 +69,8 @@ class OrderIn(StrictIn):
     symbol: Symbol
     side: Side
     quantity: Quantity = Field(description="En unites de l'actif : 0.05 = 0,05 BTC, pas des lots")
-    stop_price: Price | None = None
-    target_price: Price | None = None
+    stop_price: Level | None = None
+    target_price: Level | None = None
     acknowledge_warnings: bool = Field(
         False,
         description="Le trader a vu les avertissements et confirme. Sans effet dans /risk/check",
@@ -81,8 +81,8 @@ class OrderIn(StrictIn):
         "position deja ouverte au lieu d'en ouvrir une seconde. Sans effet dans /risk/check",
     )
 
-    def to_request(self) -> gilet.Request:
-        return gilet.Request(
+    def to_request(self) -> gilet.PositionRequest:
+        return gilet.PositionRequest(
             self.symbol, self.side, self.quantity, self.stop_price, self.target_price
         )
 
@@ -141,16 +141,16 @@ class JournalOut(BaseModel):
 
 
 def _rule_out(
-    kind: LimitKind, state: RuleState, day: DayState, capital: float, now: datetime
+    kind: LimitKind, state: RuleState, periods: PeriodState, capital: float, now: datetime
 ) -> RuleOut:
     rule, pending = state.current, state.pending
-    counts = kind in PERIOD_KINDS
-    until = blocked_until(kind, rule, day, capital, now) if counts else None
+    is_period_limit = kind in PERIOD_KINDS
+    until = blocked_until(kind, rule, periods, capital, now) if is_period_limit else None
     return RuleOut(
         kind=kind,
         value=rule.value,
         mode=rule.mode,
-        reached=counts and limit_reached(kind, rule, day, capital),
+        reached=is_period_limit and limit_reached(kind, rule, periods, capital),
         blocking=until is not None,
         blocked_until=until,
         pending=PendingOut(**pending.rule.__dict__, effective_at=pending.effective_at)
@@ -159,33 +159,33 @@ def _rule_out(
     )
 
 
-def _today(
+def _read_periods_and_capital(
     session: SessionDep, user_id: int, prices: PricesDep, now: datetime
-) -> tuple[DayState, float]:
-    """La journee et le capital. Sans capital declare, aucune position n'existe."""
+) -> tuple[PeriodState, float]:
+    """La journee, la semaine et le capital. Sans capital declare, aucune position n'existe."""
     account = portfolio.get_account(session, user_id)
     if account is None:
-        return DayState(trades=0, realized_pnl=0, unrealized_pnl=0), 1.0
-    positions = portfolio.open_positions(session, user_id)
+        return PeriodState(day_trade_count=0, day_realized_pnl=0, unrealized_losses=0), 1.0
+    positions = portfolio.list_open_positions(session, user_id)
     known = known_prices(session, prices, [p.symbol for p in positions])
     losses = portfolio.unrealized_losses(positions, known)
-    day = portfolio.day_state(session, account, losses, now)
-    return day, portfolio.capital_at(account, now)
+    periods = portfolio.period_state(session, account, losses, now)
+    return periods, portfolio.capital_at(account, now)
 
 
 @router.get("/rules", response_model=list[RuleOut])
 def rules(user: CurrentUser, session: SessionDep, prices: PricesDep) -> list[RuleOut]:
     """Les limites en vigueur, leur etat du jour et les changements en attente."""
     now, uid = datetime.now(UTC), user_id_of(user)
-    day, capital = _today(session, uid, prices, now)
+    periods, capital = _read_periods_and_capital(session, uid, prices, now)
     states = risk_rules.rule_states(session, uid, now)
     current = {kind: state.current for kind, state in states.items()}
-    if loss_block.to_note(current, day, capital, now):
-        loss_block.note(session, uid, prices, now)
+    if loss_block.blocks_to_record(current, periods, capital, now):
+        loss_block.record_blocks(session, uid, prices, now)
         session.commit()
         # Relu meme si rien n'est note : une position a pu se fermer pendant la lecture.
-        day, capital = _today(session, uid, prices, now)
-    return [_rule_out(kind, state, day, capital, now) for kind, state in states.items()]
+        periods, capital = _read_periods_and_capital(session, uid, prices, now)
+    return [_rule_out(kind, state, periods, capital, now) for kind, state in states.items()]
 
 
 @router.put("/rules/{kind}", response_model=RuleOut)
@@ -202,17 +202,19 @@ def change_rule(
     bounds = BOUNDS[kind]
     if not bounds.accepts(body.value):
         message = f"Entre {bounds.minimum:g} et {bounds.maximum:g}, par pas de {bounds.step:g}"
-        raise out_of_bounds("value", message)
+        raise invalid_field("value", message)
     now, uid = datetime.now(UTC), user_id_of(user)
     portfolio.lock_user(session, uid)
     # Avant d'enregistrer : une erreur ici ne laisse pas un changement a moitie annonce.
-    day, capital = _today(session, uid, prices, now)
+    periods, capital = _read_periods_and_capital(session, uid, prices, now)
     rule = Rule(bounds.snap(body.value), body.mode)
     state = risk_rules.change_rule(session, uid, kind, rule, now)
-    if kind in loss_block.COLUMNS and loss_block.note(session, uid, prices, now):
-        day, capital = _today(session, uid, prices, now)
+    if kind in loss_block.BLOCKED_UNTIL_COLUMNS and loss_block.record_blocks(
+        session, uid, prices, now
+    ):
+        periods, capital = _read_periods_and_capital(session, uid, prices, now)
     session.commit()
-    return _rule_out(kind, state, day, capital, now)
+    return _rule_out(kind, state, periods, capital, now)
 
 
 @router.post("/check", response_model=EvaluatedCheckOut)
@@ -225,12 +227,12 @@ def check(
     """Le verdict du gilet et l'evaluation de la position, pendant que le trader la
     prepare. N'ouvre rien et n'ecrit rien au journal."""
     now, uid, request = datetime.now(UTC), user_id_of(user), body.to_request()
-    verdict = gilet.control(session, uid, request, prices, now)
-    if verdict.loss_to_note:
-        loss_block.note(session, uid, prices, now, verdict.prices)
+    verdict = gilet.check_request(session, uid, request, prices, now)
+    if verdict.must_record_loss_block:
+        loss_block.record_blocks(session, uid, prices, now, verdict.prices)
         # Refait sous le verrou, que le blocage soit retenu ou non : une position fermee
         # pendant la premiere lecture y comptait deux fois, latente puis realisee.
-        verdict = gilet.control(session, uid, request, prices, now)
+        verdict = gilet.check_request(session, uid, request, prices, now)
         session.commit()
     evaluated = evaluation.evaluate_request(session, request, verdict, now)
     return evaluated.__dict__ | verdict.as_json()

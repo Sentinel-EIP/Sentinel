@@ -26,7 +26,7 @@ def one_pass(engine: Engine, feed: Feed) -> Pass:
 
     def run() -> int:
         with Session(engine) as s:
-            return auto_close.close_reached(s, LatestPrices(feed.redis))
+            return auto_close.close_triggered_positions(s, LatestPrices(feed.redis))
 
     return run
 
@@ -151,14 +151,14 @@ def test_un_echec_ne_retient_pas_les_autres(
 ) -> None:
     first, second = seed(engine), seed(engine)
     feed.price(BTC, 900)
-    settle = auto_close.settle
+    record_close = auto_close.record_close
 
     def failing(session: Session, position: Position, *args: Any) -> None:
         if position.id == first:
             raise RuntimeError("panne")
-        settle(session, position, *args)
+        record_close(session, position, *args)
 
-    monkeypatch.setattr(auto_close, "settle", failing)
+    monkeypatch.setattr(auto_close, "record_close", failing)
     assert one_pass() == 1
     assert [read(engine, i).status for i in (first, second)] == ["open", "closed"]
     monkeypatch.undo()

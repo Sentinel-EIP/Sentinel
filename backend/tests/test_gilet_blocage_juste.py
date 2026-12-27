@@ -10,7 +10,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 from app.models import PaperAccount, Position
-from app.risk.check import DayState, Order, Side, check_order
+from app.risk.check import PeriodState, PositionPlan, Side, check_new_position
 from app.risk.limits import DEFAULT_RULES
 from app.services import portfolio
 from tests.gilet_outils import BTC, SAFE, Feed, seed, yesterday
@@ -100,7 +100,7 @@ def test_une_fermeture_pendant_la_lecture_ne_compte_pas_double(
     # du jour : -200 latent + -200 realise feraient 4 %, au-dessus de la limite.
     feed.price(BTC, 800)
     pid = seed(engine)
-    read = portfolio.open_positions
+    read = portfolio.list_open_positions
     calls: list[int] = []
 
     def closes_after_the_first_read(session: Session, user_id: int) -> Any:
@@ -115,7 +115,7 @@ def test_une_fermeture_pendant_la_lecture_ne_compte_pas_double(
         calls.append(1)
         return found
 
-    monkeypatch.setattr(portfolio, "open_positions", closes_after_the_first_read)
+    monkeypatch.setattr(portfolio, "list_open_positions", closes_after_the_first_read)
     if page == "les limites":
         assert rule(trader)["blocking"] is False
     else:
@@ -150,8 +150,10 @@ def test_une_hausse_de_capital_echue_compte_avant_de_bloquer(
 def test_le_message_previent_quand_minuit_ne_suffira_pas(
     realized: float, latent: float, tomorrow: bool
 ) -> None:
-    day = DayState(trades=1, realized_pnl=realized, unrealized_pnl=latent)
+    periods = PeriodState(day_trade_count=1, day_realized_pnl=realized, unrealized_losses=latent)
     now = yesterday()
-    order = Order(Side.LONG, 1, 1_000, stop_price=950)
-    messages = [v.message for v in check_order(order, DEFAULT_RULES, day, 10_000, now).violations]
+    plan = PositionPlan(Side.LONG, 1, 1_000, stop_price=950)
+    messages = [
+        v.message for v in check_new_position(plan, DEFAULT_RULES, periods, 10_000, now).violations
+    ]
     assert any("demain aussi, si vous les gardez" in m for m in messages) is tomorrow

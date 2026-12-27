@@ -9,7 +9,7 @@ from app.models.base import as_utc
 from app.risk.alerts import DEFAULT_THRESHOLDS, late_candles
 from app.risk.evaluation import Evaluation, Market, average_true_range, evaluate
 from app.risk.metrics import realized_volatility
-from app.services.gilet import Request, Verdict
+from app.services.gilet import PositionRequest, Verdict
 from app.services.market import TIMEFRAMES, Timeframe, read_candles
 
 TIMEFRAME: Timeframe = "1h"
@@ -36,13 +36,13 @@ def read_market(session: Session, symbol: str, now: datetime) -> Market | None:
 
 
 def evaluate_request(
-    session: Session, request: Request, verdict: Verdict, now: datetime
+    session: Session, request: PositionRequest, verdict: Verdict, now: datetime
 ) -> Evaluation:
     stop = request.stop_price
     return evaluate(
         verdict.result,
         None if stop is None else abs(verdict.price.price - stop),
         verdict.risk_limit_pct,
-        verdict.daily_loss_share,
+        verdict.daily_loss_limit_used,
         read_market(session, request.symbol, now),
     )

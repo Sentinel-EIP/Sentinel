@@ -10,7 +10,7 @@ from sqlalchemy import Engine
 
 from app.core.errors import ApiError
 from app.feed.latest import LatestPrices
-from app.risk.check import DayState, Order, Side, check_order, reward_risk_ratio
+from app.risk.check import PeriodState, PositionPlan, Side, check_new_position, reward_risk_ratio
 from app.risk.limits import DEFAULT_RULES, Mode, Rule, RuleState, day_start, request_change
 from tests.gilet_outils import BTC, SAFE, Feed, error_code, seed, yesterday
 
@@ -41,9 +41,9 @@ def test_baisser_une_limite_en_mode_avertir_la_laisse_en_avertir() -> None:
 
 
 def test_message_de_la_perte_du_jour() -> None:
-    order = Order(Side.LONG, 1, 1_000, stop_price=950)
-    day = DayState(trades=1, realized_pnl=-350, unrealized_pnl=0)
-    [violation] = check_order(order, DEFAULT_RULES, day, 10_000, NOW).violations
+    plan = PositionPlan(Side.LONG, 1, 1_000, stop_price=950)
+    periods = PeriodState(day_trade_count=1, day_realized_pnl=-350, unrealized_losses=0)
+    [violation] = check_new_position(plan, DEFAULT_RULES, periods, 10_000, NOW).violations
     assert violation.message == (
         "Votre perte du jour atteint 3,5 % de votre capital, votre limite est 3 %."
     )
@@ -51,9 +51,9 @@ def test_message_de_la_perte_du_jour() -> None:
 
 def test_le_message_ne_dit_jamais_1_pour_une_limite_de_1() -> None:
     # 100,4 en jeu sur 10 000 : 1,004 %.
-    order = Order(Side.LONG, 1, 1_000, stop_price=899.6)
-    day = DayState(trades=0, realized_pnl=0, unrealized_pnl=0)
-    [violation] = check_order(order, DEFAULT_RULES, day, 10_000, NOW).violations
+    plan = PositionPlan(Side.LONG, 1, 1_000, stop_price=899.6)
+    periods = PeriodState(day_trade_count=0, day_realized_pnl=0, unrealized_losses=0)
+    [violation] = check_new_position(plan, DEFAULT_RULES, periods, 10_000, NOW).violations
     assert violation.message == (
         "Cette position risque 1,004 % de votre capital, votre limite est 1 %."
     )
@@ -69,7 +69,7 @@ def test_un_seuil_presque_exact_est_ramene_au_pas(trader: TestClient) -> None:
     ("stop", "target"), [(1_000, 1_100), (950, 1_000)], ids=["stop au prix", "objectif au prix"]
 )
 def test_un_stop_ou_un_objectif_au_prix_ne_donne_pas_de_rapport(stop: float, target: float) -> None:
-    assert reward_risk_ratio(Order(Side.LONG, 1, 1_000, stop, target)) is None
+    assert reward_risk_ratio(PositionPlan(Side.LONG, 1, 1_000, stop, target)) is None
 
 
 def test_un_prix_de_60_secondes_sert_encore_pas_au_dela() -> None:

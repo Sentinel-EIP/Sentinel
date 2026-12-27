@@ -9,14 +9,13 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.api import examples
 from app.api.deps import CurrentUser, SessionDep, user_id_of
-from app.api.routes.gilet import OrderIn, StrictIn
-from app.api.routes.gilet import Price as Level
+from app.api.routes.gilet import Level, OrderIn, StrictIn
 from app.feed.bus import Price
 from app.feed.latest import PricesDep
 from app.models import PaperAccount, Position
 from app.models.base import as_utc
 from app.risk.check import Side, day_loss_pct, week_loss_pct
-from app.risk.limits import trading_day, week_start
+from app.risk.limits import paris_date, week_start
 from app.services import gilet, loss_block, portfolio, position_change
 from app.services.pricing import known_prices
 from app.services.risk_rules import current_rules
@@ -115,13 +114,13 @@ def _account_out(state: portfolio.AccountState, now: datetime) -> AccountOut:
         realized_pnl=state.realized,
         unrealized_pnl=state.unrealized,
         today=TodayOut(
-            date=trading_day(now),
-            trades=state.day.trades,
-            loss_pct=day_loss_pct(state.day, capital),
+            date=paris_date(now),
+            trades=state.periods.day_trade_count,
+            loss_pct=day_loss_pct(state.periods, capital),
             open_positions=state.open_count,
         ),
         week=WeekOut(
-            start=trading_day(week_start(now)), loss_pct=week_loss_pct(state.day, capital)
+            start=paris_date(week_start(now)), loss_pct=week_loss_pct(state.periods, capital)
         ),
         pending=_pending(state.account, now),
         at_stake=state.at_stake,
@@ -146,7 +145,7 @@ def _position_out(position: Position, prices: Mapping[str, Price]) -> PositionOu
 def _read_account(
     session: SessionDep, account: PaperAccount, prices: PricesDep, now: datetime
 ) -> portfolio.AccountState:
-    symbols = [p.symbol for p in portfolio.open_positions(session, account.user_id)]
+    symbols = [p.symbol for p in portfolio.list_open_positions(session, account.user_id)]
     known = known_prices(session, prices, symbols)
     return portfolio.account_state(session, account, known, now)
 
@@ -160,8 +159,10 @@ def account(user: CurrentUser, session: SessionDep, prices: PricesDep) -> Accoun
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Capital non declare")
     state = _read_account(session, found, prices, now)
     # Une perte affichee au-dela d'une limite est une perte constatee : elle bloque.
-    if loss_block.to_note(current_rules(session, uid, now), state.day, state.capital, now):
-        loss_block.note(session, uid, prices, now)
+    if loss_block.blocks_to_record(
+        current_rules(session, uid, now), state.periods, state.capital, now
+    ):
+        loss_block.record_blocks(session, uid, prices, now)
         session.commit()
         state = _read_account(session, found, prices, now)
     return _account_out(state, now)
@@ -176,7 +177,7 @@ def declare_capital(
     `pending` dit alors quand."""
     uid = user_id_of(user)
     portfolio.lock_user(session, uid)
-    if portfolio.open_positions(session, uid):
+    if portfolio.list_open_positions(session, uid):
         raise HTTPException(
             status.HTTP_409_CONFLICT, "Fermez vos positions avant de changer de capital"
         )
@@ -184,7 +185,7 @@ def declare_capital(
     found = portfolio.change_capital(session, uid, body.capital, now)
     # Une baisse fait monter la perte en % : la limite qu'elle fait toucher est retenue, que le
     # trader regarde ses limites ou non avant de remonter son capital.
-    loss_block.note(session, uid, prices, now)
+    loss_block.record_blocks(session, uid, prices, now)
     session.commit()
     session.refresh(found)
     return _account_out(_read_account(session, found, prices, now), now)

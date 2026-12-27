@@ -15,8 +15,8 @@ from app.api.routes import (
     health,
     live,
     market,
+    market_risk,
     portfolio,
-    risk,
     users,
 )
 from app.core.config import Settings, get_settings
@@ -89,7 +89,7 @@ app.include_router(users.router)
 app.include_router(admin.router)
 app.include_router(market.router)
 app.include_router(analysis.router)
-app.include_router(risk.router)
+app.include_router(market_risk.router)
 app.include_router(gilet.router)
 app.include_router(behavior.router)
 app.include_router(portfolio.router)

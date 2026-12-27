@@ -29,7 +29,7 @@ def one_pass(engine: Engine, feed: Feed) -> Pass:
 
     def run() -> int:
         with Session(engine) as s:
-            return loss_watch.note_reached(s, LatestPrices(feed.redis))
+            return loss_watch.record_reached_limits(s, LatestPrices(feed.redis))
 
     return run
 
@@ -198,7 +198,7 @@ def test_une_hausse_de_capital_echue_compte(
     seed(engine)
     feed.price(BTC, 600)  # 400 : 4 % de 10 000, mais 0,4 % de 100 000
     # Vu des la premiere lecture : pas un verrou par seconde pour rien.
-    monkeypatch.setattr(loss_block, "note", lambda *_: pytest.fail("verrou inutile"))
+    monkeypatch.setattr(loss_block, "record_blocks", lambda *_: pytest.fail("verrou inutile"))
     assert one_pass() == 0
 
 
@@ -224,7 +224,7 @@ def test_une_position_qui_se_ferme_pendant_le_passage_ne_compte_pas_double(
     en cours puis realisee, elle ferait 4 % et bloquerait a tort."""
     pid = seed(engine)
     feed.price(BTC, 800)
-    read = loss_watch._latent_losses
+    read = loss_watch._unrealized_losses_by_user
 
     def then_close(*args: Any) -> dict[int, float]:
         found = read(*args)
@@ -237,7 +237,7 @@ def test_une_position_qui_se_ferme_pendant_le_passage_ne_compte_pas_double(
             other.commit()
         return found
 
-    monkeypatch.setattr(loss_watch, "_latent_losses", then_close)
+    monkeypatch.setattr(loss_watch, "_unrealized_losses_by_user", then_close)
     assert one_pass() == 0
     assert account(engine).loss_blocked_until is None
 
@@ -297,14 +297,14 @@ def test_chacun_sa_perte(three: list[str], engine: Engine, one_pass: Pass) -> No
 def test_un_echec_ne_retient_pas_les_autres(
     three: list[str], engine: Engine, one_pass: Pass, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    note, first = loss_block.note, account(engine).user_id
+    note, first = loss_block.record_blocks, account(engine).user_id
 
     def failing(session: Session, uid: int, *args: Any) -> bool:
         if uid == first:
             raise RuntimeError("panne")
         return note(session, uid, *args)
 
-    monkeypatch.setattr(loss_block, "note", failing)
+    monkeypatch.setattr(loss_block, "record_blocks", failing)
     assert one_pass() == 1
     assert blocked(engine, three) == [False, False, True]
     monkeypatch.undo()

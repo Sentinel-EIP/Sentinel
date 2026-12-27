@@ -20,7 +20,7 @@ from app.risk.limits import EPSILON, Mode, Rule
 from app.risk.messages import french_number
 
 # Taille habituelle : mediane des derniers trades pris avant la position jugee.
-USUAL_TRADES = 20
+USUAL_SIZE_TRADE_COUNT = 20
 # En dessous, la mediane ne veut rien dire : aucune alerte de taille.
 MIN_TRADES = 5
 
@@ -37,7 +37,7 @@ class Severity(StrEnum):
 
 
 @dataclass(frozen=True)
-class Thresholds:
+class BehaviorThresholds:
     """Reglables par variables d'environnement (app.core.config)."""
 
     revenge_size_ratio: float = 2.0
@@ -47,13 +47,13 @@ class Thresholds:
 
 @dataclass(frozen=True)
 class Trade:
-    id: int
+    position_id: int
     opened_at: datetime
     size: float  # quantite x prix d'entree
 
 
 @dataclass(frozen=True)
-class Loss:
+class LosingTrade:
     """Une position fermee en perte."""
 
     position_id: int
@@ -61,7 +61,7 @@ class Loss:
 
 
 @dataclass(frozen=True)
-class Alert:
+class BehaviorAlert:
     kind: BehaviorKind
     severity: Severity
     at: datetime
@@ -74,37 +74,39 @@ def usual_size(previous: Sequence[Trade]) -> float | None:
     """La taille habituelle, ou None s'il y a trop peu de trades pour la connaitre."""
     if len(previous) < MIN_TRADES:
         return None
-    return median(t.size for t in previous[-USUAL_TRADES:])
+    return median(t.size for t in previous[-USUAL_SIZE_TRADE_COUNT:])
 
 
-def _last_loss(trade: Trade, losses: Sequence[Loss], window: timedelta) -> Loss | None:
+def _last_loss(
+    trade: Trade, losses: Sequence[LosingTrade], window: timedelta
+) -> LosingTrade | None:
     """La perte la plus recente, si la position a ete prise dans le delai (compris)."""
     recent = [loss for loss in losses if timedelta(0) <= trade.opened_at - loss.closed_at <= window]
     return max(recent, key=lambda loss: (loss.closed_at, loss.position_id), default=None)
 
 
 def _size_alert(
-    trade: Trade, usual: float, losses: Sequence[Loss], limits: Thresholds
-) -> Alert | None:
+    trade: Trade, usual: float, losses: Sequence[LosingTrade], thresholds: BehaviorThresholds
+) -> BehaviorAlert | None:
     ratio = trade.size / usual
     times = f"{french_number(ratio)} fois votre taille habituelle"
-    loss = _last_loss(trade, losses, limits.revenge_window)
-    if loss is not None and ratio >= limits.revenge_size_ratio - EPSILON:
+    loss = _last_loss(trade, losses, thresholds.revenge_window)
+    if loss is not None and ratio >= thresholds.revenge_size_ratio - EPSILON:
         minutes = (trade.opened_at - loss.closed_at).total_seconds() / 60
-        return Alert(
+        return BehaviorAlert(
             BehaviorKind.REVENGE_TRADING,
             Severity.WARNING,
             trade.opened_at,
-            (loss.position_id, trade.id),
+            (loss.position_id, trade.position_id),
             {"size_ratio": round(ratio, 2), "minutes_after_loss": round(minutes, 1)},
             f"Position de {times}, {_delay(minutes)} apres une perte.",
         )
-    if ratio >= limits.oversized_size_ratio - EPSILON:
-        return Alert(
+    if ratio >= thresholds.oversized_size_ratio - EPSILON:
+        return BehaviorAlert(
             BehaviorKind.OVERSIZED_POSITION,
             Severity.WARNING,
             trade.opened_at,
-            (trade.id,),
+            (trade.position_id,),
             {"size_ratio": round(ratio, 2)},
             f"Position de {times}.",
         )
@@ -119,8 +121,11 @@ def _delay(minutes: float) -> str:
 
 
 def size_alerts(
-    trades: Sequence[Trade], losses: Sequence[Loss], since: datetime, limits: Thresholds
-) -> list[Alert]:
+    trades: Sequence[Trade],
+    losses: Sequence[LosingTrade],
+    since: datetime,
+    thresholds: BehaviorThresholds,
+) -> list[BehaviorAlert]:
     """Revanche et positions trop grosses, pour les trades pris depuis `since`.
 
     `trades` va du plus ancien au plus recent, et contient aussi les trades
@@ -129,25 +134,25 @@ def size_alerts(
     found = []
     for i, trade in enumerate(trades):
         usual = usual_size(trades[:i]) if trade.opened_at >= since else None
-        alert = _size_alert(trade, usual, losses, limits) if usual else None
+        alert = _size_alert(trade, usual, losses, thresholds) if usual else None
         if alert:
             found.append(alert)
     return found
 
 
-def overtrading_alert(today: Sequence[Trade], limit: Rule) -> Alert | None:
-    """Le trader a atteint sa limite de trades du jour (8 sur 8). `today` : les trades
+def overtrading_alert(trades_today: Sequence[Trade], rule: Rule) -> BehaviorAlert | None:
+    """Le trader a atteint sa limite de trades du jour (8 sur 8). `trades_today` : les trades
     pris aujourd'hui, du plus ancien au plus recent.
 
     Rouge si la limite est en mode bloquer, avertissement sinon : comme le gilet."""
-    if not today or len(today) < limit.value:
+    if not trades_today or len(trades_today) < rule.value:
         return None
-    reached_by = today[int(limit.value) - 1]
-    return Alert(
+    reached_by = trades_today[int(rule.value) - 1]
+    return BehaviorAlert(
         BehaviorKind.OVERTRADING,
-        Severity.CRITICAL if limit.mode is Mode.BLOCK else Severity.WARNING,
+        Severity.CRITICAL if rule.mode is Mode.BLOCK else Severity.WARNING,
         reached_by.opened_at,
-        tuple(t.id for t in today),
-        {"trades": len(today), "limit": limit.value},
-        f"{len(today)} trades aujourd'hui, votre limite est {french_number(limit.value)}.",
+        tuple(t.position_id for t in trades_today),
+        {"trades": len(trades_today), "limit": rule.value},
+        f"{len(trades_today)} trades aujourd'hui, votre limite est {french_number(rule.value)}.",
     )

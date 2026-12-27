@@ -16,7 +16,7 @@ from typing import Literal
 
 from app.risk.metrics import drawdowns, realized_volatility
 
-Level = Literal["warning", "critical", "stale"]
+AlertLevel = Literal["warning", "critical", "stale"]
 
 
 @dataclass(frozen=True)
@@ -34,7 +34,7 @@ DEFAULT_THRESHOLDS = Thresholds()
 @dataclass(frozen=True)
 class Alert:
     symbol: str
-    level: Level
+    level: AlertLevel
     code: str
     message: str
     value: float
@@ -77,7 +77,7 @@ def summarize(
         current_drawdown=current_dd,
         sample_size=len(closes),
     )
-    summary.alerts.extend(evaluate(summary, step, now, thresholds))
+    summary.alerts.extend(market_alerts(summary, step, now, thresholds))
     return summary
 
 
@@ -95,7 +95,7 @@ def _graded(
     return None
 
 
-def no_data(symbol: str, timeframe: str) -> Alert:
+def no_data_alert(symbol: str, timeframe: str) -> Alert:
     """Actif suivi sans aucune bougie : collecte en echec ou symbole mal saisi.
     value et threshold valent 0 (bougies disponibles, aucun seuil)."""
     return Alert(
@@ -112,7 +112,7 @@ def late_candles(last: datetime, step: timedelta, now: datetime) -> float:
     return (now - last - step) / step
 
 
-def evaluate(
+def market_alerts(
     summary: RiskSummary, step: timedelta, now: datetime, thresholds: Thresholds
 ) -> list[Alert]:
     alerts: list[Alert] = []
@@ -128,7 +128,7 @@ def evaluate(
                 thresholds.stale_after_candles,
             )
         )
-    drawdown = _graded(
+    drawdown_alert = _graded(
         summary.symbol,
         "drawdown",
         "Drawdown courant",
@@ -136,10 +136,10 @@ def evaluate(
         thresholds.drawdown_warning,
         thresholds.drawdown_critical,
     )
-    if drawdown:
-        alerts.append(drawdown)
+    if drawdown_alert:
+        alerts.append(drawdown_alert)
     if summary.volatility is not None:
-        volatility = _graded(
+        volatility_alert = _graded(
             summary.symbol,
             "volatility",
             "Volatilite annualisee",
@@ -147,6 +147,6 @@ def evaluate(
             thresholds.volatility_warning,
             thresholds.volatility_critical,
         )
-        if volatility:
-            alerts.append(volatility)
+        if volatility_alert:
+            alerts.append(volatility_alert)
     return alerts

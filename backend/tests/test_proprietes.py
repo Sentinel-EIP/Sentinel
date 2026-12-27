@@ -1,5 +1,5 @@
 """Tests par proprietes (hypothesis) : des centaines de series generees, une regle
-qui doit toujours tenir. Completent les exemples choisis a la main de test_risk
+qui doit toujours tenir. Completent les exemples choisis a la main de test_market_risk
 et test_market_quality (serie constante, prix tres grands, un seul prix...)."""
 
 from datetime import UTC, datetime

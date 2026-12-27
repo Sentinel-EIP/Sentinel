@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from sqlalchemy import Engine
 
-from app.risk.check import CheckResult, check_order
+from app.risk.check import CheckResult, check_new_position
 from app.services import gilet
 from tests.conftest import TEST_DATABASE_URL
 from tests.gilet_outils import SAFE, seed
@@ -43,9 +43,9 @@ def slow_check(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def slow(*args: Any) -> CheckResult:
         sleep(0.1)
-        return check_order(*args)
+        return check_new_position(*args)
 
-    monkeypatch.setattr(gilet, "check_order", slow)
+    monkeypatch.setattr(gilet, "check_new_position", slow)
 
 
 def test_une_seule_place_un_seul_trade(

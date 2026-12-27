@@ -9,10 +9,10 @@ from app.core.config import get_settings
 from app.models import Position
 from app.models.base import as_utc
 from app.risk.behavior import (
-    USUAL_TRADES,
-    Alert,
-    Loss,
-    Thresholds,
+    USUAL_SIZE_TRADE_COUNT,
+    BehaviorAlert,
+    BehaviorThresholds,
+    LosingTrade,
     Trade,
     overtrading_alert,
     size_alerts,
@@ -25,9 +25,9 @@ from app.services.risk_rules import rule_states
 PERIOD = timedelta(days=7)
 
 
-def thresholds() -> Thresholds:
+def behavior_thresholds() -> BehaviorThresholds:
     settings = get_settings()
-    return Thresholds(
+    return BehaviorThresholds(
         revenge_size_ratio=settings.REVENGE_SIZE_RATIO,
         revenge_window=timedelta(minutes=settings.REVENGE_WINDOW_MINUTES),
         oversized_size_ratio=settings.OVERSIZED_SIZE_RATIO,
@@ -35,11 +35,13 @@ def thresholds() -> Thresholds:
 
 
 def _trades(session: Session, user_id: int, since: datetime) -> list[Trade]:
-    """Les positions prises depuis `since` et les USUAL_TRADES d'avant, dans l'ordre."""
+    """Les positions prises depuis `since` et les USUAL_SIZE_TRADE_COUNT d'avant, dans l'ordre."""
     newest_first = (col(Position.opened_at).desc(), col(Position.id).desc())
     query = select(Position).where(Position.user_id == user_id).order_by(*newest_first)
     recent = session.exec(query.where(col(Position.opened_at) >= since)).all()
-    before = session.exec(query.where(col(Position.opened_at) < since).limit(USUAL_TRADES)).all()
+    before = session.exec(
+        query.where(col(Position.opened_at) < since).limit(USUAL_SIZE_TRADE_COUNT)
+    ).all()
     return [
         Trade(p.id, as_utc(p.opened_at), p.quantity * p.entry_price)
         for p in reversed([*recent, *before])
@@ -47,13 +49,13 @@ def _trades(session: Session, user_id: int, since: datetime) -> list[Trade]:
     ]
 
 
-def _losses(session: Session, user_id: int, since: datetime) -> list[Loss]:
+def _losses(session: Session, user_id: int, since: datetime) -> list[LosingTrade]:
     """Les positions fermees en perte depuis `since`, quelle que soit leur ouverture."""
     query = select(Position).where(
         Position.user_id == user_id, Position.status == "closed", col(Position.closed_at) >= since
     )
     return [
-        Loss(p.id, as_utc(p.closed_at))
+        LosingTrade(p.id, as_utc(p.closed_at))
         for p in session.exec(query)
         if p.id is not None
         and p.closed_at is not None
@@ -62,15 +64,15 @@ def _losses(session: Session, user_id: int, since: datetime) -> list[Loss]:
     ]
 
 
-def behavior_alerts(session: Session, user_id: int, now: datetime) -> list[Alert]:
+def behavior_alerts(session: Session, user_id: int, now: datetime) -> list[BehaviorAlert]:
     """Les alertes du trader sur 7 jours, la plus recente d'abord."""
-    limits, since = thresholds(), now - PERIOD
+    thresholds, since = behavior_thresholds(), now - PERIOD
     trades = _trades(session, user_id, since)
-    losses = _losses(session, user_id, since - limits.revenge_window)
-    alerts = size_alerts(trades, losses, since, limits)
-    today = [t for t in trades if t.opened_at >= day_start(now)]
+    losses = _losses(session, user_id, since - thresholds.revenge_window)
+    alerts = size_alerts(trades, losses, since, thresholds)
+    trades_today = [t for t in trades if t.opened_at >= day_start(now)]
     daily_limit = rule_states(session, user_id, now)[LimitKind.DAILY_TRADES].current
-    overtrading = overtrading_alert(today, daily_limit)
+    overtrading = overtrading_alert(trades_today, daily_limit)
     if overtrading:
         alerts.append(overtrading)
     return sorted(alerts, key=lambda a: (a.at, a.position_ids), reverse=True)
