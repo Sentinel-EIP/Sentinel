@@ -18,7 +18,7 @@ const field = {
 
 // Lien d'invitation : /inscription#<jeton>. Le jeton est dans le fragment (#),
 // que le navigateur n'envoie jamais au serveur.
-function invitationToken(): string | null {
+function readInvitationToken(): string | null {
   return window.location.pathname === "/inscription" && window.location.hash.length > 1
     ? window.location.hash.slice(1)
     : null;
@@ -26,8 +26,8 @@ function invitationToken(): string | null {
 
 export default function LoginForm() {
   const { login, register } = useAuth();
-  const [token, setToken] = useState(invitationToken);
-  const mode = token ? "register" : "login";
+  const [invitationToken, setInvitationToken] = useState(readInvitationToken);
+  const mode = invitationToken ? "register" : "login";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -37,7 +37,7 @@ export default function LoginForm() {
   // ne se recharge pas, il faut relire le jeton.
   useEffect(() => {
     const reread = () => {
-      setToken(invitationToken());
+      setInvitationToken(readInvitationToken());
       setError(null);
     };
     window.addEventListener("hashchange", reread);
@@ -46,9 +46,9 @@ export default function LoginForm() {
 
   // Compte deja cree avec ce lien (reponse perdue, lien rouvert) : sans ce bouton, il
   // faudrait modifier l'adresse a la main pour se connecter.
-  function haveAccount() {
+  function switchToLogin() {
     window.history.replaceState(null, "", "/");
-    setToken(null);
+    setInvitationToken(null);
     setPassword("");
     setError(null);
   }
@@ -58,15 +58,15 @@ export default function LoginForm() {
     setBusy(true);
     setError(null);
     try {
-      if (token) {
-        await register(token, password);
+      if (invitationToken) {
+        await register(invitationToken, password);
         window.history.replaceState(null, "", "/");
       } else {
         await login(email, password);
       }
     } catch (err) {
       // Reponse a un lien remplace entre-temps : elle ne dit rien du nouveau.
-      if (token === invitationToken()) setError(err instanceof ApiError ? err.message : "Erreur inattendue");
+      if (invitationToken === readInvitationToken()) setError(err instanceof ApiError ? err.message : "Erreur inattendue");
     } finally {
       setBusy(false);
     }
@@ -137,7 +137,7 @@ export default function LoginForm() {
       {mode === "register" && (
         <button
           type="button"
-          onClick={haveAccount}
+          onClick={switchToLogin}
           style={{
             width: "100%",
             minHeight: "var(--touch-target-min)",

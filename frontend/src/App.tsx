@@ -7,17 +7,17 @@ import SessionNotice from "./components/SessionNotice";
 import { useAuth } from "./store/useAuth";
 
 export default function App() {
-  const { user, restore } = useAuth();
+  const { user, verifySession } = useAuth();
 
   useEffect(() => {
-    void restore();
+    void verifySession();
     // Retour sur l'onglet : la session a pu se terminer, ou changer de compte dans un autre.
     const check = () => {
-      if (document.visibilityState === "visible") void restore();
+      if (document.visibilityState === "visible") void verifySession();
     };
     document.addEventListener("visibilitychange", check);
     return () => document.removeEventListener("visibilitychange", check);
-  }, [restore]);
+  }, [verifySession]);
 
   return (
     <div style={{ minHeight: "100vh", fontFamily: "var(--font-ui)" }}>

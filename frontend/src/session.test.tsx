@@ -22,7 +22,7 @@ function type(label: string, value: string) {
 
 describe("session", () => {
   beforeEach(() => {
-    useAuth.setState({ user: null, unverified: false });
+    useAuth.setState({ user: null, sessionUnverified: false });
     window.history.replaceState(null, "", "/");
   });
 
@@ -148,7 +148,7 @@ describe("session", () => {
 
     routes["GET /users/me"] = offline;
     await back();
-    expect(useAuth.getState().unverified).toBe(true);
+    expect(useAuth.getState().sessionUnverified).toBe(true);
     expect(screen.getByText("alice@example.com")).toBeTruthy();
 
     // Bob s'est connecte dans un autre onglet : le cookie est maintenant le sien.
@@ -163,9 +163,9 @@ describe("session", () => {
   });
 
   it("session refusee par le flux de prix : la connexion, sans message de panne", () => {
-    useAuth.setState({ user: alice, unverified: true });
-    useAuth.getState().sessionEnded();
-    expect(useAuth.getState()).toMatchObject({ user: null, unverified: false });
+    useAuth.setState({ user: alice, sessionUnverified: true });
+    useAuth.getState().markSessionEnded();
+    expect(useAuth.getState()).toMatchObject({ user: null, sessionUnverified: false });
   });
 
   it("l'API revient, mot de passe faux : plus de message de panne", async () => {

@@ -13,61 +13,61 @@ interface User {
 interface AuthState {
   user: User | null;
   // La session n'a pas pu etre verifiee (API injoignable) : ni connecte, ni deconnecte.
-  unverified: boolean;
-  restore: () => Promise<void>;
+  sessionUnverified: boolean;
+  verifySession: () => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
   register: (invitationToken: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   // Le serveur a dit que la session est terminee (flux de prix ferme en 4401).
-  sessionEnded: () => void;
+  markSessionEnded: () => void;
 }
 
 // Une verification de session lente ne doit pas effacer une connexion faite entre-temps :
 // chaque connexion ou deconnexion perime les verifications deja parties.
-let changes = 0;
+let userChanges = 0;
 
 export const useAuth = create<AuthState>((set, get) => {
-  const connect = (user: User | null) => {
-    changes += 1;
-    set({ user, unverified: false });
+  const changeUser = (user: User | null) => {
+    userChanges += 1;
+    set({ user, sessionUnverified: false });
   };
   return {
     user: null,
-    unverified: false,
-    restore: async () => {
-      const started = changes;
+    sessionUnverified: false,
+    verifySession: async () => {
+      const changesAtStart = userChanges;
       try {
         const user = await apiFetch<User>("/users/me");
-        if (started === changes) set({ user, unverified: false });
+        if (changesAtStart === userChanges) set({ user, sessionUnverified: false });
       } catch (error) {
-        if (started !== changes) return;
+        if (changesAtStart !== userChanges) return;
         // Seule une 401 dit que la session est terminee. Coupure, panne ou trop de
         // requetes : on garde l'utilisateur affiche.
         if (error instanceof ApiError && error.status === 401) {
-          set({ user: null, unverified: false });
+          set({ user: null, sessionUnverified: false });
         } else {
-          set({ unverified: true });
+          set({ sessionUnverified: true });
         }
       }
     },
     login: async (email, password) => {
       try {
-        connect(await apiFetch<User>("/auth/login", { method: "POST", body: { email, password } }));
+        changeUser(await apiFetch<User>("/auth/login", { method: "POST", body: { email, password } }));
       } catch (error) {
         // L'API repond de nouveau : « Sentinel ne repond pas » serait devenu faux.
-        if (get().unverified && error instanceof ApiError && error.status === 401) void get().restore();
+        if (get().sessionUnverified && error instanceof ApiError && error.status === 401) void get().verifySession();
         throw error;
       }
     },
     register: async (token, password) => {
-      connect(await apiFetch<User>("/auth/register", { method: "POST", body: { token, password } }));
+      changeUser(await apiFetch<User>("/auth/register", { method: "POST", body: { token, password } }));
     },
     // Leve une ApiError si l'API n'a pas ferme la session : le cookie est httpOnly,
     // le navigateur ne peut pas l'effacer seul. Afficher « deconnecte » serait faux.
     logout: async () => {
       await apiFetch("/auth/logout", { method: "POST" });
-      connect(null);
+      changeUser(null);
     },
-    sessionEnded: () => connect(null),
+    markSessionEnded: () => changeUser(null),
   };
 });

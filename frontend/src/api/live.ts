@@ -25,8 +25,8 @@ export interface LiveHandlers {
 }
 
 export const CLOSE_UNAUTHORIZED = 4401;
-const RETRY_MIN = 1000;
-const RETRY_MAX = 30000;
+const RETRY_MIN_MS = 1000;
+const RETRY_MAX_MS = 30000;
 
 // Dev : API sur http://localhost:8000 -> ws://localhost:8000/ws/prices.
 // Prod : API sur /api (meme origine) -> wss://<site>/ws/prices (hors /api).
@@ -44,8 +44,8 @@ type Message =
 export class LiveFeed {
   private socket: WebSocket | null = null;
   private readonly symbols = new Set<string>();
-  private delay = RETRY_MIN;
-  private retry: ReturnType<typeof setTimeout> | null = null;
+  private retryDelayMs = RETRY_MIN_MS;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private stopped = true;
 
   constructor(
@@ -61,8 +61,8 @@ export class LiveFeed {
 
   stop(): void {
     this.stopped = true;
-    if (this.retry !== null) clearTimeout(this.retry);
-    this.retry = null;
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     this.socket?.close(1000);
     this.socket = null;
   }
@@ -89,7 +89,7 @@ export class LiveFeed {
       if (this.symbols.size) this.send({ type: "subscribe", symbols: [...this.symbols] });
     };
     socket.onmessage = (event: MessageEvent<string>) => {
-      this.delay = RETRY_MIN; // connexion reellement etablie
+      this.retryDelayMs = RETRY_MIN_MS; // connexion reellement etablie
       let message: Message;
       try {
         message = JSON.parse(event.data);
@@ -115,11 +115,11 @@ export class LiveFeed {
         return;
       }
       this.handlers.onStatus("offline");
-      this.retry = setTimeout(() => {
-        this.retry = null;
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
         this.connect();
-      }, this.delay);
-      this.delay = Math.min(this.delay * 2, RETRY_MAX);
+      }, this.retryDelayMs);
+      this.retryDelayMs = Math.min(this.retryDelayMs * 2, RETRY_MAX_MS);
     };
   }
 }
