@@ -14,13 +14,13 @@ from sqlmodel import Session, select
 from app.models import PaperAccount, Position, RiskCheck, RiskRule
 from app.services import gilet
 from tests.conftest import TEST_DATABASE_URL, register
-from tests.gilet_outils import SAFE, declare, error_code, seed
+from tests.gilet_outils import SAFE_ORDER_BODY, declare_capital, error_code, seed_position
 
 
 @pytest.fixture
 def alice_position(trader: TestClient) -> int:
     trader.put("/risk/rules/max_daily_trades", json={"value": 2, "mode": "block"})
-    position_id: int = trader.post("/portfolio/positions", json=SAFE).json()["id"]
+    position_id: int = trader.post("/portfolio/positions", json=SAFE_ORDER_BODY).json()["id"]
     return position_id
 
 
@@ -52,7 +52,7 @@ def test_bob_ne_ferme_pas_la_position_d_alice(
 
 
 def test_ce_que_bob_ecrit_ne_touche_pas_alice(bob: TestClient, engine: Engine) -> None:
-    declare(bob, 500)  # la position ouverte d'Alice ne l'en empeche pas
+    declare_capital(bob, 500)  # la position ouverte d'Alice ne l'en empeche pas
     bob.put("/risk/rules/max_daily_trades", json={"value": 1, "mode": "block"})
     with Session(engine) as s:
         assert sorted(s.exec(select(PaperAccount.capital))) == [500, 10_000]
@@ -60,11 +60,11 @@ def test_ce_que_bob_ecrit_ne_touche_pas_alice(bob: TestClient, engine: Engine) -
 
 
 def test_les_trades_d_alice_ne_comptent_pas_pour_bob(bob: TestClient, engine: Engine) -> None:
-    declare(bob)
+    declare_capital(bob)
     for _ in range(8):
-        seed(engine, "alice@example.com", exit_price=500)
+        seed_position(engine, "alice@example.com", exit_price=500)
     assert bob.get("/portfolio/account").json()["today"]["trades"] == 0
-    assert bob.post("/portfolio/positions", json=SAFE).status_code == 201
+    assert bob.post("/portfolio/positions", json=SAFE_ORDER_BODY).status_code == 201
 
 
 @pytest.mark.skipif(not TEST_DATABASE_URL, reason="verrou de ligne : PostgreSQL seulement")
@@ -82,13 +82,13 @@ def test_deux_ouvertures_simultanees_ne_depassent_pas_la_limite(
 
     monkeypatch.setattr(gilet, "_journal", slow_journal)
     for _ in range(7):
-        seed(engine, exit_price=1_000)
+        seed_position(engine, exit_price=1_000)
     start = Barrier(5)
     codes: list[int] = []
 
     def click() -> None:
         start.wait()
-        codes.append(trader.post("/portfolio/positions", json=SAFE).status_code)
+        codes.append(trader.post("/portfolio/positions", json=SAFE_ORDER_BODY).status_code)
 
     threads = [Thread(target=click) for _ in range(5)]
     for t in threads:

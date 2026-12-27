@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 
-from tests.gilet_outils import BTC, error_code, seed
+from tests.gilet_outils import BTC, error_code, seed_position
 
 # Sans stop, toute la position est a risque : l'ouvrir demande une confirmation.
 ORDER = {
@@ -58,7 +58,7 @@ def test_le_controle_accepte_le_corps_de_l_ouverture(trader: TestClient) -> None
 
 
 def test_fermer_une_partie_de_la_position_est_refuse(trader: TestClient, engine: Engine) -> None:
-    close = f"/portfolio/positions/{seed(engine)}/close"
+    close = f"/portfolio/positions/{seed_position(engine)}/close"
     assert error_code(trader.post(close, json={"quantity": 0.1})) == (422, "validation_error")
     assert trader.get("/portfolio/positions").json()[0]["status"] == "open"
     assert trader.post(close, json={}).status_code == 200

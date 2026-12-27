@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.risk.limits import BOUNDS, LimitKind
-from tests.gilet_outils import BTC, Feed, error_code
+from tests.gilet_outils import BTC, FakeFeed, error_code
 
 GILET = ("/risk", "/portfolio")
 
@@ -51,17 +51,17 @@ def test_le_capital_en_exemple_est_celui_des_autres_exemples(trader: TestClient)
 
 @pytest.mark.parametrize("price", [20_000, 49_800, 100_000])
 def test_le_premier_exemple_ouvre_une_position(
-    trader: TestClient, feed: Feed, price: float
+    trader: TestClient, feed: FakeFeed, price: float
 ) -> None:
-    feed.price(BTC, price)
+    feed.set_price(BTC, price)
     first = next(iter(examples_of("post /risk/check").values()))
     assert trader.post("/risk/check", json=first).json()["decision"] == "ok"
     first = next(iter(examples_of("post /portfolio/positions").values()))
     assert trader.post("/portfolio/positions", json=first).status_code == 201
 
 
-def test_les_autres_exemples_font_ce_qu_ils_annoncent(trader: TestClient, feed: Feed) -> None:
-    feed.price(BTC, 49_800)
+def test_les_autres_exemples_font_ce_qu_ils_annoncent(trader: TestClient, feed: FakeFeed) -> None:
+    feed.set_price(BTC, 49_800)
     checks = examples_of("post /risk/check")
     decisions = {
         name: trader.post("/risk/check", json=body).json()["decision"]

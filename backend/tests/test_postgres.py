@@ -54,7 +54,7 @@ def test_suppression_d_un_compte(engine: Engine) -> None:
 
 
 def test_fin_avec_decalage_horaire(
-    client: TestClient, engine: Engine, auth_headers: dict[str, str]
+    client: TestClient, engine: Engine, logged_in_as_alice: dict[str, str]
 ) -> None:
     start = datetime(2026, 10, 1, tzinfo=UTC)
     with Session(engine) as s:
@@ -78,7 +78,7 @@ def test_fin_avec_decalage_horaire(
     r = client.get(
         "/market/candles",
         params={"symbol": "BTCEUR", "end": "2026-10-01T12:00:00+02:00"},
-        headers=auth_headers,
+        headers=logged_in_as_alice,
     )
     assert r.status_code == 200
     assert r.json()[-1]["ts"] == "2026-10-01T10:00:00Z"

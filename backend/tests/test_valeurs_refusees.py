@@ -26,25 +26,29 @@ TOO_BIG = 2**31  # premier entier refuse par une colonne INTEGER
     ],
 )
 def test_identifiant_hors_de_la_base(
-    client: TestClient, admin_headers: dict[str, str], method: str, path: str, row_id: int
+    client: TestClient, logged_in_as_admin: dict[str, str], method: str, path: str, row_id: int
 ) -> None:
     r = client.request(method, path.format(row_id))
     assert (r.status_code, r.json()["error"]["code"]) == (422, "validation_error")
 
 
 def test_le_plus_grand_identifiant_possible_est_seulement_inconnu(
-    client: TestClient, admin_headers: dict[str, str]
+    client: TestClient, logged_in_as_admin: dict[str, str]
 ) -> None:
     assert client.delete(f"/admin/users/{TOO_BIG - 1}").status_code == 404
 
 
-def test_connexion_avec_un_octet_nul(client: TestClient, auth_headers: dict[str, str]) -> None:
+def test_connexion_avec_un_octet_nul(
+    client: TestClient, logged_in_as_alice: dict[str, str]
+) -> None:
     # 401 et non 422 : un email qui n'est celui de personne, comme les autres.
     r = client.post("/auth/login", json={"email": "alice\x00@example.com", "password": "x"})
     assert r.status_code == 401
 
 
-def test_octet_nul_refuse_dans_un_email(client: TestClient, admin_headers: dict[str, str]) -> None:
+def test_octet_nul_refuse_dans_un_email(
+    client: TestClient, logged_in_as_admin: dict[str, str]
+) -> None:
     body = {"email": "bob\x00@example.com"}
     assert client.post("/auth/password/forgot", json=body).status_code == 422
     assert client.post("/admin/invitations", json=body).status_code == 422
@@ -61,7 +65,7 @@ def test_octet_nul_refuse_dans_un_email(client: TestClient, admin_headers: dict[
     ],
 )
 def test_adresse_impossible_refusee_avant_la_base(
-    client: TestClient, admin_headers: dict[str, str], address: str
+    client: TestClient, logged_in_as_admin: dict[str, str], address: str
 ) -> None:
     r = client.post("/admin/invitations", json={"email": address})
     assert (r.status_code, r.json()["error"]["code"]) == (422, "validation_error")
@@ -73,7 +77,7 @@ def test_adresse_impossible_refusee_avant_la_base(
     "address", ["prenom.nom+beta@sous.domaine.fr", "\u00e9l\u00e9onore@example.com", "O'Neil@x.io"]
 )
 def test_les_adresses_ordinaires_passent(
-    client: TestClient, admin_headers: dict[str, str], address: str
+    client: TestClient, logged_in_as_admin: dict[str, str], address: str
 ) -> None:
     r = client.post("/admin/invitations", json={"email": address})
     assert (r.status_code, r.json()["email"]) == (201, address.lower())
@@ -92,7 +96,7 @@ def test_une_adresse_que_l_email_ne_sait_pas_ecrire_ne_fait_pas_tomber_l_envoi(
     assert email.send("a\nb@x.fr", "Sujet", "Texte") is False
 
 
-def test_type_d_analyse_illisible(client: TestClient, auth_headers: dict[str, str]) -> None:
+def test_type_d_analyse_illisible(client: TestClient, logged_in_as_alice: dict[str, str]) -> None:
     assert client.get("/analysis/results", params={"kind": "\x00"}).status_code == 422
     for kind in ("volatility_cone", "Var_95"):
         assert client.get("/analysis/results", params={"kind": kind}).status_code == 200

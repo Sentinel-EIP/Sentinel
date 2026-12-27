@@ -25,7 +25,7 @@ def last_closed_hour() -> datetime:
     return datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - HOUR
 
 
-def seed(engine: Engine, n: int, end: datetime | None = None) -> None:
+def seed_candles(engine: Engine, n: int, end: datetime | None = None) -> None:
     """n bougies 1h, la derniere ouverte a `end` (par defaut : a jour)."""
     start = (end or last_closed_hour()) - HOUR * (n - 1)
     with Session(engine) as s:
@@ -95,13 +95,13 @@ BODY = {"symbol": "BTCEUR", "timeframe": "1h", "horizon_hours": 4, "confidence":
 def test_analyse_stockee_et_journalisee(
     client: TestClient,
     engine: Engine,
-    auth_headers: dict[str, str],
+    logged_in_as_alice: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     end = last_closed_hour()
-    seed(engine, 600, end)
+    seed_candles(engine, 600, end)
     seen = fake_ml(monkeypatch, ml_cone)
-    r = client.post("/analysis/volatility", json=BODY, headers=auth_headers)
+    r = client.post("/analysis/volatility", json=BODY, headers=logged_in_as_alice)
     assert r.status_code == 201, r.text
     result = r.json()
     assert result["kind"] == "volatility_cone"
@@ -112,37 +112,39 @@ def test_analyse_stockee_et_journalisee(
     assert len(seen[0]["closes"]) == 500
     assert seen[0]["interval_hours"] == 1
 
-    history = client.get("/analysis/results?symbol=BTCEUR", headers=auth_headers).json()
+    history = client.get("/analysis/results?symbol=BTCEUR", headers=logged_in_as_alice).json()
     assert [h["id"] for h in history] == [result["id"]]
-    assert client.get("/analysis/results?kind=autre", headers=auth_headers).json() == []
-    activity = client.get("/users/me/activity", headers=auth_headers).json()
+    assert client.get("/analysis/results?kind=autre", headers=logged_in_as_alice).json() == []
+    activity = client.get("/users/me/activity", headers=logged_in_as_alice).json()
     assert activity[0]["action"] == "volatility_analysis"
 
 
 def test_resultats_limites_a_l_utilisateur_connecte(
     client: TestClient,
     engine: Engine,
-    auth_headers: dict[str, str],
+    logged_in_as_alice: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    seed(engine, 600)
+    seed_candles(engine, 600)
     fake_ml(monkeypatch, ml_cone)
-    mine = client.post("/analysis/volatility", json=BODY, headers=auth_headers).json()
+    mine = client.post("/analysis/volatility", json=BODY, headers=logged_in_as_alice).json()
 
     bob = TestClient(client.app)  # autre navigateur, autre cookie de session
     register(bob, engine, "bob@example.com")
 
     # Bob ne voit pas l'analyse d'alice, alice la voit.
     assert bob.get("/analysis/results").json() == []
-    alice_ids = [h["id"] for h in client.get("/analysis/results", headers=auth_headers).json()]
+    alice_ids = [
+        h["id"] for h in client.get("/analysis/results", headers=logged_in_as_alice).json()
+    ]
     assert alice_ids == [mine["id"]]
 
 
 def test_historique_insuffisant(
-    client: TestClient, engine: Engine, auth_headers: dict[str, str]
+    client: TestClient, engine: Engine, logged_in_as_alice: dict[str, str]
 ) -> None:
-    seed(engine, 10)
-    r = client.post("/analysis/volatility", json=BODY, headers=auth_headers)
+    seed_candles(engine, 10)
+    r = client.post("/analysis/volatility", json=BODY, headers=logged_in_as_alice)
     assert r.status_code == 409
     assert "10 bougies" in r.json()["error"]["message"]
 
@@ -150,28 +152,28 @@ def test_historique_insuffisant(
 def test_donnees_perimees(
     client: TestClient,
     engine: Engine,
-    auth_headers: dict[str, str],
+    logged_in_as_alice: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Collecte arretee depuis 2 jours : pas de cone « pour les 4 prochaines
     heures » calcule sur un vieux prix, ni enregistre."""
-    seed(engine, 100, last_closed_hour() - timedelta(days=2))
+    seed_candles(engine, 100, last_closed_hour() - timedelta(days=2))
     seen = fake_ml(monkeypatch, ml_cone)
-    r = client.post("/analysis/volatility", json=BODY, headers=auth_headers)
+    r = client.post("/analysis/volatility", json=BODY, headers=logged_in_as_alice)
     assert r.status_code == 409
     assert "Donnees perimees" in r.json()["error"]["message"]
     assert seen == []
-    assert client.get("/analysis/results", headers=auth_headers).json() == []
+    assert client.get("/analysis/results", headers=logged_in_as_alice).json() == []
 
 
 def test_connexion_rendue_pendant_l_appel_ml(
     client: TestClient,
     engine: Engine,
-    auth_headers: dict[str, str],
+    logged_in_as_alice: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """La connexion a la base retourne au pool avant l'appel ML (jusqu'a 10 s)."""
-    seed(engine, 100)
+    seed_candles(engine, 100)
     events: list[str] = []
     listen(engine, "checkin", lambda *_: events.append("connexion rendue"))
     listen(engine, "checkout", lambda *_: events.append("connexion prise"))
@@ -181,14 +183,14 @@ def test_connexion_rendue_pendant_l_appel_ml(
         return ml_cone(request)
 
     fake_ml(monkeypatch, cone)
-    r = client.post("/analysis/volatility", json=BODY, headers=auth_headers)
+    r = client.post("/analysis/volatility", json=BODY, headers=logged_in_as_alice)
     assert r.status_code == 201, r.text
     before_ml = events[: events.index("appel ml")]
     assert before_ml[-1] == "connexion rendue"
 
 
-def test_symbole_jamais_collecte(client: TestClient, auth_headers: dict[str, str]) -> None:
-    r = client.post("/analysis/volatility", json=BODY, headers=auth_headers)
+def test_symbole_jamais_collecte(client: TestClient, logged_in_as_alice: dict[str, str]) -> None:
+    r = client.post("/analysis/volatility", json=BODY, headers=logged_in_as_alice)
     assert r.status_code == 404
     assert r.json()["error"]["code"] == "not_found"
 
@@ -203,14 +205,14 @@ def test_symbole_jamais_collecte(client: TestClient, auth_headers: dict[str, str
 def test_erreurs_du_service_ml(
     client: TestClient,
     engine: Engine,
-    auth_headers: dict[str, str],
+    logged_in_as_alice: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
     handler: Callable[[httpx.Request], httpx.Response],
     code: int,
 ) -> None:
-    seed(engine, 100)
+    seed_candles(engine, 100)
     fake_ml(monkeypatch, handler)
-    r = client.post("/analysis/volatility", json=BODY, headers=auth_headers)
+    r = client.post("/analysis/volatility", json=BODY, headers=logged_in_as_alice)
     assert r.status_code == code
 
 
@@ -237,7 +239,7 @@ def test_erreurs_du_service_ml(
 def test_reponses_inattendues_du_service_ml(
     client: TestClient,
     engine: Engine,
-    auth_headers: dict[str, str],
+    logged_in_as_alice: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
     ml_status: int,
     ml_body: bytes,
@@ -247,9 +249,9 @@ def test_reponses_inattendues_du_service_ml(
     # Regle : seul un refus explicite du ML (400, 422) devient une 422 pour
     # l'utilisateur ; toute autre reponse inattendue est une indisponibilite
     # (503), jamais une 500, et ne montre aucun detail interne du service ML.
-    seed(engine, 100)
+    seed_candles(engine, 100)
     fake_ml(monkeypatch, lambda _: httpx.Response(ml_status, content=ml_body))
-    r = client.post("/analysis/volatility", json=BODY, headers=auth_headers)
+    r = client.post("/analysis/volatility", json=BODY, headers=logged_in_as_alice)
     assert r.status_code == code
     assert r.json()["error"]["message"] == message
 
@@ -257,16 +259,16 @@ def test_reponses_inattendues_du_service_ml(
 def test_service_ml_injoignable(
     client: TestClient,
     engine: Engine,
-    auth_headers: dict[str, str],
+    logged_in_as_alice: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    seed(engine, 100)
+    seed_candles(engine, 100)
 
     def down(_: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refuse")
 
     fake_ml(monkeypatch, down)
-    r = client.post("/analysis/volatility", json=BODY, headers=auth_headers)
+    r = client.post("/analysis/volatility", json=BODY, headers=logged_in_as_alice)
     assert r.status_code == 503
     assert r.json()["error"]["message"] == "Service d'analyse indisponible"
 

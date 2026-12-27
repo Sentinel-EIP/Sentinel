@@ -76,7 +76,7 @@ def test_session_exigee_websocket(client: TestClient, path: str) -> None:
 
 @pytest.mark.parametrize(("method", "path"), ADMIN)
 def test_admin_exige(
-    client: TestClient, auth_headers: dict[str, str], method: str, path: str
+    client: TestClient, logged_in_as_alice: dict[str, str], method: str, path: str
 ) -> None:
-    r = client.request(method, concrete(path), headers=auth_headers)
+    r = client.request(method, concrete(path), headers=logged_in_as_alice)
     assert r.status_code == 403

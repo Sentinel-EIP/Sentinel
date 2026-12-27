@@ -11,7 +11,7 @@ from sqlalchemy import Engine
 from app.risk.check import Decision, PeriodState, PositionPlan, Side, check_new_position
 from app.risk.limits import BOUNDS, DEFAULT_RULES, LimitKind, Mode, Rule
 from tests.conftest import register
-from tests.gilet_outils import BTC, ETH, Feed, declare, error_code, seed
+from tests.gilet_outils import BTC, ETH, FakeFeed, declare_capital, error_code, seed_position
 
 KIND, POSITIONS = "max_total_exposure_pct", "/portfolio/positions"
 NOW = datetime(2026, 12, 25, 18, 0, tzinfo=UTC)
@@ -107,17 +107,19 @@ def test_fermer_une_position_rend_la_place(trader: TestClient) -> None:
 
 
 def test_les_positions_ouvertes_comptent_au_prix_du_moment(
-    trader: TestClient, engine: Engine, feed: Feed
+    trader: TestClient, engine: Engine, feed: FakeFeed
 ) -> None:
     # Achetees 5 000, elles en valent 9 000 : il reste 1 000, pas 5 000.
-    seed(engine, quantity=50, symbol=ETH, entry_price=100, stop_price=95)
-    feed.price(ETH, 180)
+    seed_position(engine, quantity=50, symbol=ETH, entry_price=100, stop_price=95)
+    feed.set_price(ETH, 180)
     assert (kinds(trader, order(1)), kinds(trader, order(1.1))) == ([], [KIND])
 
 
-def test_une_hausse_du_prix_ne_ferme_ni_ne_bloque_la_sortie(trader: TestClient, feed: Feed) -> None:
+def test_une_hausse_du_prix_ne_ferme_ni_ne_bloque_la_sortie(
+    trader: TestClient, feed: FakeFeed
+) -> None:
     pid = trader.post(POSITIONS, json=order(10)).json()["id"]
-    feed.price(BTC, 1_500)  # 150 % du capital
+    feed.set_price(BTC, 1_500)  # 150 % du capital
     assert [p["status"] for p in trader.get(POSITIONS).json()] == ["open"]
     assert trader.post(f"{POSITIONS}/{pid}/close").status_code == 200
 
@@ -137,5 +139,5 @@ def test_baisser_la_limite_est_immediat(trader: TestClient) -> None:
 def test_les_positions_d_alice_ne_comptent_pas_pour_bob(trader: TestClient, engine: Engine) -> None:
     trader.post(POSITIONS, json=order(10))
     register(trader, engine, "bob@example.com")
-    declare(trader)
+    declare_capital(trader)
     assert kinds(trader, order(10)) == []

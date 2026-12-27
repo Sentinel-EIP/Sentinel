@@ -14,10 +14,10 @@ from app.models import Candle
 from app.models.base import as_utc
 from app.services.evaluation import read_market
 from app.services.market import read_candles, upsert_candles
-from tests.gilet_outils import BTC, ETH, SAFE, Feed, seed
+from tests.gilet_outils import BTC, ETH, SAFE_ORDER_BODY, FakeFeed, seed_position
 
 HOUR = timedelta(hours=1)
-ORDER = SAFE | {"target_price": 1_100}
+ORDER = SAFE_ORDER_BODY | {"target_price": 1_100}
 
 
 def candles(
@@ -159,11 +159,11 @@ def test_perte_du_jour_proche_de_la_limite(
     trader: TestClient, engine: Engine, loss: float, near: bool
 ) -> None:
     # Limite de 3 % de 10 000, soit 300 : proche a partir de 240.
-    seed(engine, entry_price=1_000, exit_price=1_000 - loss)
+    seed_position(engine, entry_price=1_000, exit_price=1_000 - loss)
     assert ("near_daily_loss_limit" in codes(check(trader))[1]) is near
 
 
-def test_l_evaluation_ne_bloque_rien(trader: TestClient, engine: Engine, feed: Feed) -> None:
+def test_l_evaluation_ne_bloque_rien(trader: TestClient, engine: Engine, feed: FakeFeed) -> None:
     # Un mauvais score n'est pas un refus : seul le gilet decide.
     candles(engine)
     body = check(trader, stop_price=999, target_price=1_000.5)

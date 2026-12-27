@@ -14,23 +14,23 @@ from app.risk.limits import day_start
 
 BTC, ETH = "BTCUSDC", "ETHUSDC"
 # 1 unite a 1 000, stop a 950 : 50 en jeu, 0,5 % d'un capital de 10 000.
-SAFE: dict[str, Any] = {"symbol": BTC, "side": "long", "quantity": 1, "stop_price": 950}
+SAFE_ORDER_BODY: dict[str, Any] = {"symbol": BTC, "side": "long", "quantity": 1, "stop_price": 950}
 
 
-class Feed:
+class FakeFeed:
     """Ce que le service feed ecrit dans Redis."""
 
     def __init__(self, redis: fakeredis.FakeRedis) -> None:
         self.redis = redis
-        self.up()
+        self.go_online()
 
-    def up(self) -> None:
+    def go_online(self) -> None:
         self.redis.set(bus.FEED_KEY, "binance")
 
-    def down(self) -> None:
+    def go_offline(self) -> None:
         self.redis.delete(bus.FEED_KEY)
 
-    def price(self, symbol: str, value: float, age: float = 0) -> None:
+    def set_price(self, symbol: str, value: float, age: float = 0) -> None:
         ts = datetime.now(UTC) - timedelta(seconds=age)
         price = bus.Price(symbol=symbol, price=value, ts=ts, source="binance")
         self.redis.set(bus.last_price_key(symbol), price.model_dump_json())
@@ -41,7 +41,7 @@ def yesterday() -> datetime:
     return day_start(datetime.now(UTC)) - timedelta(seconds=1)
 
 
-def seed(engine: Engine, email: str = "alice@example.com", **changes: object) -> int:
+def seed_position(engine: Engine, email: str = "alice@example.com", **changes: object) -> int:
     """Une position deja prise, ecrite directement en base. Ouverte maintenant par defaut."""
     now = datetime.now(UTC)
     with Session(engine) as s:
@@ -68,5 +68,5 @@ def error_code(response: Any) -> tuple[int, str]:
     return response.status_code, response.json()["error"]["code"]
 
 
-def declare(client: TestClient, capital: float = 10_000) -> None:
+def declare_capital(client: TestClient, capital: float = 10_000) -> None:
     assert client.put("/portfolio/account", json={"capital": capital}).status_code == 200

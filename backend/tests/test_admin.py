@@ -20,8 +20,10 @@ def test_reserve_aux_admins(client: TestClient, engine: Engine) -> None:
     assert client.post("/admin/invitations", json={"email": "x@example.com"}).status_code == 403
 
 
-def test_inviter_et_s_inscrire(client: TestClient, admin_headers: dict[str, str]) -> None:
-    r = client.post("/admin/invitations", json={"email": "Bob@Example.com"}, headers=admin_headers)
+def test_inviter_et_s_inscrire(client: TestClient, logged_in_as_admin: dict[str, str]) -> None:
+    r = client.post(
+        "/admin/invitations", json={"email": "Bob@Example.com"}, headers=logged_in_as_admin
+    )
     assert r.status_code == 201
     body = r.json()
     # Sans SMTP, l'email ne part pas : le lien est toujours renvoye.
@@ -43,12 +45,12 @@ def test_inviter_et_s_inscrire(client: TestClient, admin_headers: dict[str, str]
     assert "link" not in listed["bob@example.com"]
 
 
-def test_inviter_un_compte_existant(client: TestClient, admin_headers: dict[str, str]) -> None:
+def test_inviter_un_compte_existant(client: TestClient, logged_in_as_admin: dict[str, str]) -> None:
     r = client.post("/admin/invitations", json={"email": "admin@example.com"})
     assert r.status_code == 409
 
 
-def test_revoquer(client: TestClient, admin_headers: dict[str, str]) -> None:
+def test_revoquer(client: TestClient, logged_in_as_admin: dict[str, str]) -> None:
     created = client.post("/admin/invitations", json={"email": "bob@example.com"}).json()
     assert client.delete(f"/admin/invitations/{created['id']}").status_code == 204
     assert client.get("/admin/invitations").json()[0]["status"] == "revoked"
@@ -60,7 +62,7 @@ def test_revoquer(client: TestClient, admin_headers: dict[str, str]) -> None:
 
 
 def test_revoquer_une_invitation_utilisee(
-    client: TestClient, admin_headers: dict[str, str]
+    client: TestClient, logged_in_as_admin: dict[str, str]
 ) -> None:
     created = client.post("/admin/invitations", json={"email": "bob@example.com"}).json()
     token = created["link"].split("#")[1]
@@ -69,7 +71,7 @@ def test_revoquer_une_invitation_utilisee(
 
 
 def test_comptes_et_lien_de_reinitialisation(
-    client: TestClient, admin_headers: dict[str, str]
+    client: TestClient, logged_in_as_admin: dict[str, str]
 ) -> None:
     users = client.get("/admin/users").json()
     assert [(u["email"], u["is_admin"]) for u in users] == [("admin@example.com", True)]
@@ -87,7 +89,7 @@ def test_comptes_et_lien_de_reinitialisation(
 
 
 def test_lien_de_reinitialisation_visible_du_titulaire(
-    client: TestClient, engine: Engine, admin_headers: dict[str, str]
+    client: TestClient, engine: Engine, logged_in_as_admin: dict[str, str]
 ) -> None:
     # Regle : quand un admin cree un lien qui permet de changer le mot de passe
     # d'un compte, le titulaire le voit dans son propre journal, avec l'admin.
@@ -114,7 +116,7 @@ def actions(engine: Engine) -> list[tuple[str, int | None]]:
 
 
 def test_desactiver_et_reactiver(
-    client: TestClient, engine: Engine, admin_headers: dict[str, str]
+    client: TestClient, engine: Engine, logged_in_as_admin: dict[str, str]
 ) -> None:
     bob, bob_id = bob_connecte(client, engine)
     login = {"email": "bob@example.com", "password": PASSWORD}
@@ -135,7 +137,7 @@ def test_desactiver_et_reactiver(
     assert ("user_reactivated", admin_id) in actions(engine)
 
 
-def test_pas_sur_son_propre_compte(client: TestClient, admin_headers: dict[str, str]) -> None:
+def test_pas_sur_son_propre_compte(client: TestClient, logged_in_as_admin: dict[str, str]) -> None:
     me = client.get("/users/me").json()["id"]
     for r in (
         client.post(f"/admin/users/{me}/deactivate"),
@@ -163,7 +165,7 @@ def test_reserve_aux_admins_sur_les_comptes(client: TestClient, engine: Engine) 
 
 
 def test_supprimer_un_compte(
-    client: TestClient, engine: Engine, admin_headers: dict[str, str]
+    client: TestClient, engine: Engine, logged_in_as_admin: dict[str, str]
 ) -> None:
     bob, bob_id = bob_connecte(client, engine)
     assert client.post(f"/admin/users/{bob_id}/password-reset").status_code == 200
@@ -185,7 +187,7 @@ def test_supprimer_un_compte(
 
 
 def test_suivi_des_testeurs(
-    client: TestClient, engine: Engine, admin_headers: dict[str, str]
+    client: TestClient, engine: Engine, logged_in_as_admin: dict[str, str]
 ) -> None:
     _, bob_id = bob_connecte(client, engine)
     now = datetime.now(UTC)
