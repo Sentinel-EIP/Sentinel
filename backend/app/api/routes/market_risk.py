@@ -9,7 +9,7 @@ from app.api.deps import CurrentUser, SessionDep
 from app.core.config import get_settings
 from app.models.base import as_utc
 from app.risk.alerts import AlertLevel, RiskSummary, no_data_alert, summarize
-from app.services.market import TIMEFRAMES, Symbol, Timeframe, active_symbols, read_candles
+from app.services.market import CANDLE_DURATIONS, Symbol, Timeframe, active_symbols, read_candles
 
 router = APIRouter(tags=["risk"])
 
@@ -44,7 +44,7 @@ def _summary(session: SessionDep, symbol: str, timeframe: str, window: int) -> R
         timeframe,
         [c.close for c in candles],
         as_utc(candles[-1].ts),
-        TIMEFRAMES[timeframe],
+        CANDLE_DURATIONS[timeframe],
         datetime.now(UTC),
     )
 

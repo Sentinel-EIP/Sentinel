@@ -4,7 +4,7 @@
   depuis la seconde precedente. Chaque connexion de l'API recoit tout et ne
   garde que les symboles demandes par son client : un seul abonnement Redis,
   fixe, et quelques messages par seconde pour quelques dizaines de symboles ;
-- cle last_key(symbole) : le dernier prix de chaque symbole, envoye tout de
+- cle last_price_key(symbole) : le dernier prix de chaque symbole, envoye tout de
   suite au client qui s'abonne (sinon il attendrait le prochain changement) ;
 - cle FEED_KEY : presente tant que le flux du fournisseur est connecte. Le feed
   la rafraichit chaque seconde et l'efface a la coupure ; s'il s'arrete net,
@@ -20,7 +20,7 @@ PRICES_CHANNEL = "prices"
 FEED_KEY = "prices:feed"
 FEED_TTL = 15  # secondes
 # Une journee : la cle d'un actif retire du suivi finit par disparaitre.
-LAST_TTL = 24 * 3600
+LAST_PRICE_TTL = 24 * 3600
 
 
 class Price(BaseModel):
@@ -38,7 +38,7 @@ class Price(BaseModel):
 _PRICES = TypeAdapter(list[Price])
 
 
-def last_key(symbol: str) -> str:
+def last_price_key(symbol: str) -> str:
     return f"prices:last:{symbol}"
 
 
@@ -53,7 +53,7 @@ async def publish(redis: Redis, prices: Sequence[Price], live: bool, source: str
         if prices:
             pipe.publish(PRICES_CHANNEL, _PRICES.dump_json(list(prices)))
             for price in prices:
-                pipe.set(last_key(price.symbol), price.model_dump_json(), ex=LAST_TTL)
+                pipe.set(last_price_key(price.symbol), price.model_dump_json(), ex=LAST_PRICE_TTL)
         if live:
             pipe.set(FEED_KEY, source, ex=FEED_TTL)
         else:
@@ -63,7 +63,7 @@ async def publish(redis: Redis, prices: Sequence[Price], live: bool, source: str
 
 async def last_prices(redis: Redis, symbols: Iterable[str]) -> list[Price]:
     """Dernier prix connu de chaque symbole qui en a un."""
-    keys = [last_key(s) for s in symbols]
+    keys = [last_price_key(s) for s in symbols]
     if not keys:
         return []
     return [Price.model_validate_json(raw) for raw in await redis.mget(keys) if raw is not None]

@@ -33,7 +33,7 @@ class Feed:
     def price(self, symbol: str, value: float, age: float = 0) -> None:
         ts = datetime.now(UTC) - timedelta(seconds=age)
         price = bus.Price(symbol=symbol, price=value, ts=ts, source="binance")
-        self.redis.set(bus.last_key(symbol), price.model_dump_json())
+        self.redis.set(bus.last_price_key(symbol), price.model_dump_json())
 
 
 def yesterday() -> datetime:

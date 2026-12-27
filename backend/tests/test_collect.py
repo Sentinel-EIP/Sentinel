@@ -66,13 +66,13 @@ def count(session: Session) -> int:
 def test_premier_passage_puis_reprise(session: Session) -> None:
     calls: list[dict[str, Any]] = []
     client = fake_binance(calls)
-    written = market.collect(session, client, "BTCEUR", "1h", NOW, backfill_days=2)
+    written = market.collect_symbol(session, client, "BTCEUR", "1h", NOW, backfill_days=2)
     # 2 jours d'historique, sans la bougie en cours (12:00-13:00 non close).
     assert written == 48
-    assert market.last_ts(session, "BTCEUR", "1h") == datetime(2026, 10, 4, 11, tzinfo=UTC)
+    assert market.last_candle_ts(session, "BTCEUR", "1h") == datetime(2026, 10, 4, 11, tzinfo=UTC)
 
     # Reprise : demande a partir de la bougie suivante, rien de nouveau a ecrire.
-    assert market.collect(session, client, "BTCEUR", "1h", NOW, backfill_days=2) == 0
+    assert market.collect_symbol(session, client, "BTCEUR", "1h", NOW, backfill_days=2) == 0
     assert int(calls[-1]["startTime"]) == market.to_ms(datetime(2026, 10, 4, 12, tzinfo=UTC))
     candle = session.exec(select(Candle)).first()
     assert candle is not None
@@ -96,7 +96,7 @@ def test_upsert_idempotent(session: Session) -> None:
 def test_pagination(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(market, "PAGE_SIZE", 10)
     calls: list[dict[str, Any]] = []
-    written = market.collect(
+    written = market.collect_symbol(
         session, fake_binance(calls, page_size=10), "BTCEUR", "1h", NOW, backfill_days=1
     )
     assert written == 24
@@ -105,11 +105,11 @@ def test_pagination(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_timeframe_inconnu(session: Session) -> None:
     with pytest.raises(ValueError, match="timeframe inconnu"):
-        market.collect(session, fake_binance([]), "BTCEUR", "3h", NOW, 1)
+        market.collect_symbol(session, fake_binance([]), "BTCEUR", "3h", NOW, 1)
 
 
 def test_lecture_ordre_chronologique(session: Session) -> None:
-    market.collect(session, fake_binance([]), "BTCEUR", "1h", NOW, backfill_days=1)
+    market.collect_symbol(session, fake_binance([]), "BTCEUR", "1h", NOW, backfill_days=1)
     last = market.read_candles(session, "BTCEUR", "1h", limit=5)
     assert [as_utc(c.ts).hour for c in last] == [7, 8, 9, 10, 11]
     before = market.read_candles(
@@ -166,7 +166,7 @@ def test_tache_interrompue_au_dela_de_la_limite_souple(
         seen.append(symbol)
         raise SoftTimeLimitExceeded()
 
-    monkeypatch.setattr(market, "collect", too_long)
+    monkeypatch.setattr(market, "collect_symbol", too_long)
     with pytest.raises(SoftTimeLimitExceeded):
         worker.collect_candles.run()
     assert seen == ["BTCEUR"]
@@ -183,9 +183,9 @@ def test_collecte_bornee_dans_le_temps() -> None:
 
 
 def test_reglages_marche() -> None:
-    assert market.TIMEFRAMES["1d"] == timedelta(days=1)
+    assert market.CANDLE_DURATIONS["1d"] == timedelta(days=1)
     # Une seule liste d'unites de temps : celle des routes est celle de la collecte.
-    assert set(get_args(market.Timeframe)) == set(market.TIMEFRAMES)
+    assert set(get_args(market.Timeframe)) == set(market.CANDLE_DURATIONS)
     assert worker.settings.market_timeframes == [
         t.strip() for t in worker.settings.MARKET_TIMEFRAMES.split(",")
     ]

@@ -13,13 +13,13 @@ from sqlmodel import col, select
 from app.api import examples
 from app.api.deps import CurrentUser, SessionDep, user_id_of
 from app.core.errors import invalid_field
-from app.feed.latest import PricesDep
+from app.feed.latest import PriceReaderDep
 from app.models import RiskCheck
 from app.risk.check import Decision, PeriodState, Side, StopIssue, blocked_until, limit_reached
 from app.risk.limits import BOUNDS, PERIOD_KINDS, LimitKind, Mode, Rule, RuleState
 from app.services import evaluation, gilet, loss_block, portfolio, risk_rules
 from app.services.market import Symbol
-from app.services.pricing import known_prices
+from app.services.pricing import last_known_prices
 
 router = APIRouter(prefix="/risk", tags=["gilet"])
 
@@ -160,31 +160,31 @@ def _rule_out(
 
 
 def _read_periods_and_capital(
-    session: SessionDep, user_id: int, prices: PricesDep, now: datetime
+    session: SessionDep, user_id: int, price_reader: PriceReaderDep, now: datetime
 ) -> tuple[PeriodState, float]:
     """La journee, la semaine et le capital. Sans capital declare, aucune position n'existe."""
     account = portfolio.get_account(session, user_id)
     if account is None:
         return PeriodState(day_trade_count=0, day_realized_pnl=0, unrealized_losses=0), 1.0
     positions = portfolio.list_open_positions(session, user_id)
-    known = known_prices(session, prices, [p.symbol for p in positions])
-    losses = portfolio.unrealized_losses(positions, known)
+    prices = last_known_prices(session, price_reader, [p.symbol for p in positions])
+    losses = portfolio.unrealized_losses(positions, prices)
     periods = portfolio.period_state(session, account, losses, now)
     return periods, portfolio.capital_at(account, now)
 
 
 @router.get("/rules", response_model=list[RuleOut])
-def rules(user: CurrentUser, session: SessionDep, prices: PricesDep) -> list[RuleOut]:
+def rules(user: CurrentUser, session: SessionDep, price_reader: PriceReaderDep) -> list[RuleOut]:
     """Les limites en vigueur, leur etat du jour et les changements en attente."""
     now, uid = datetime.now(UTC), user_id_of(user)
-    periods, capital = _read_periods_and_capital(session, uid, prices, now)
+    periods, capital = _read_periods_and_capital(session, uid, price_reader, now)
     states = risk_rules.rule_states(session, uid, now)
     current = {kind: state.current for kind, state in states.items()}
     if loss_block.blocks_to_record(current, periods, capital, now):
-        loss_block.record_blocks(session, uid, prices, now)
+        loss_block.record_blocks(session, uid, price_reader, now)
         session.commit()
         # Relu meme si rien n'est note : une position a pu se fermer pendant la lecture.
-        periods, capital = _read_periods_and_capital(session, uid, prices, now)
+        periods, capital = _read_periods_and_capital(session, uid, price_reader, now)
     return [_rule_out(kind, state, periods, capital, now) for kind, state in states.items()]
 
 
@@ -194,7 +194,7 @@ def change_rule(
     body: Annotated[RuleIn, Body(openapi_examples=examples.RULES)],
     user: CurrentUser,
     session: SessionDep,
-    prices: PricesDep,
+    price_reader: PriceReaderDep,
 ) -> RuleOut:
     """Regle une limite. Durcir s'applique tout de suite, assouplir au minuit suivant
     (heure de Paris), ou au lundi suivant pour la perte de la semaine : `pending` dit
@@ -206,13 +206,13 @@ def change_rule(
     now, uid = datetime.now(UTC), user_id_of(user)
     portfolio.lock_user(session, uid)
     # Avant d'enregistrer : une erreur ici ne laisse pas un changement a moitie annonce.
-    periods, capital = _read_periods_and_capital(session, uid, prices, now)
+    periods, capital = _read_periods_and_capital(session, uid, price_reader, now)
     rule = Rule(bounds.snap(body.value), body.mode)
     state = risk_rules.change_rule(session, uid, kind, rule, now)
     if kind in loss_block.BLOCKED_UNTIL_COLUMNS and loss_block.record_blocks(
-        session, uid, prices, now
+        session, uid, price_reader, now
     ):
-        periods, capital = _read_periods_and_capital(session, uid, prices, now)
+        periods, capital = _read_periods_and_capital(session, uid, price_reader, now)
     session.commit()
     return _rule_out(kind, state, periods, capital, now)
 
@@ -222,17 +222,17 @@ def check(
     body: Annotated[OrderIn, Body(openapi_examples=examples.ORDERS)],
     user: CurrentUser,
     session: SessionDep,
-    prices: PricesDep,
+    price_reader: PriceReaderDep,
 ) -> Any:
     """Le verdict du gilet et l'evaluation de la position, pendant que le trader la
     prepare. N'ouvre rien et n'ecrit rien au journal."""
     now, uid, request = datetime.now(UTC), user_id_of(user), body.to_request()
-    verdict = gilet.check_request(session, uid, request, prices, now)
+    verdict = gilet.check_request(session, uid, request, price_reader, now)
     if verdict.must_record_loss_block:
-        loss_block.record_blocks(session, uid, prices, now, verdict.prices)
+        loss_block.record_blocks(session, uid, price_reader, now, verdict.prices)
         # Refait sous le verrou, que le blocage soit retenu ou non : une position fermee
         # pendant la premiere lecture y comptait deux fois, latente puis realisee.
-        verdict = gilet.check_request(session, uid, request, prices, now)
+        verdict = gilet.check_request(session, uid, request, price_reader, now)
         session.commit()
     evaluated = evaluation.evaluate_request(session, request, verdict, now)
     return evaluated.__dict__ | verdict.as_json()

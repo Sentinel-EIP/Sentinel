@@ -11,8 +11,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, event
 from sqlmodel import Session, select
 
-from app.feed import exits
-from app.feed.latest import LatestPrices
+from app.feed import position_watch
+from app.feed.latest import PriceReader
 from app.models import Asset, PaperAccount, Position, RiskRule, User
 from app.risk.limits import LimitKind, next_midnight, period_end, week_start
 from app.services import loss_block, loss_watch
@@ -29,7 +29,7 @@ def one_pass(engine: Engine, feed: Feed) -> Pass:
 
     def run() -> int:
         with Session(engine) as s:
-            return loss_watch.record_reached_limits(s, LatestPrices(feed.redis))
+            return loss_watch.record_reached_limits(s, PriceReader(feed.redis))
 
     return run
 
@@ -335,11 +335,11 @@ def test_plusieurs_passages_en_meme_temps_notent_une_fois(three: list[str], one_
         assert sum(pool.map(lambda _: one_pass(), range(4))) == 2
 
 
-def test_note_now_utilise_la_base_du_service(
+def test_run_loss_watch_utilise_la_base_du_service(
     trader: TestClient, engine: Engine, feed: Feed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seed(engine)
     feed.price(BTC, 680)
-    monkeypatch.setattr(exits, "engine", engine)
-    exits.note_now(LatestPrices(feed.redis))
+    monkeypatch.setattr(position_watch, "engine", engine)
+    position_watch.run_loss_watch(PriceReader(feed.redis))
     assert account(engine).loss_blocked_until is not None

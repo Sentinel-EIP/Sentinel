@@ -163,9 +163,9 @@ async def test_consume_reprend_apres_une_coupure(fast: None) -> None:
     provider = FakeProvider([OSError("reseau"), [price("BTCEUR", 1), price("BTCEUR", 2)]])
     state = runner.State()
     task = asyncio.create_task(runner.consume(provider, ["BTCEUR"], state))
-    await wait_for(lambda: "BTCEUR" in state.latest)
+    await wait_for(lambda: "BTCEUR" in state.unpublished)
     assert state.connected
-    assert state.latest["BTCEUR"].price == 2.0  # seul le dernier prix compte
+    assert state.unpublished["BTCEUR"].price == 2.0  # seul le dernier prix compte
     assert len(provider.calls) == 2
     await stop(task)
     assert not state.connected
@@ -173,9 +173,9 @@ async def test_consume_reprend_apres_une_coupure(fast: None) -> None:
 
 async def test_publish_une_fois_par_periode(fast: None) -> None:
     redis = fakeredis.FakeAsyncRedis()
-    state = runner.State(connected=True, latest={"BTCEUR": price("BTCEUR", 3)})
-    task = asyncio.create_task(runner.publish(redis, state, "binance"))
-    await wait_for(lambda: not state.latest)  # pris par la publication
+    state = runner.State(connected=True, unpublished={"BTCEUR": price("BTCEUR", 3)})
+    task = asyncio.create_task(runner.publish_loop(redis, state, "binance"))
+    await wait_for(lambda: not state.unpublished)  # pris par la publication
     await asyncio.sleep(0.05)
     assert [p.price for p in await bus.last_prices(redis, ["BTCEUR"])] == [3.0]
     assert await bus.feed_live(redis)
@@ -187,9 +187,9 @@ async def test_publish_survit_a_redis_indisponible(fast: None) -> None:
     server = fakeredis.FakeServer()
     server.connected = False  # toute commande echoue (ConnectionError)
     redis = fakeredis.FakeAsyncRedis(server=server)
-    state = runner.State(latest={"BTCEUR": price()})
-    task = asyncio.create_task(runner.publish(redis, state, "binance"))
-    await wait_for(lambda: not state.latest)
+    state = runner.State(unpublished={"BTCEUR": price()})
+    task = asyncio.create_task(runner.publish_loop(redis, state, "binance"))
+    await wait_for(lambda: not state.unpublished)
     await asyncio.sleep(0.05)
     assert not task.done()  # l'erreur est journalisee, la boucle continue
     await stop(task)
@@ -210,7 +210,7 @@ async def test_publish_s_arrete_meme_si_redis_avale_l_annulation(
             raise ConnectionError("connexion fermee") from None
 
     monkeypatch.setattr(bus, "publish", swallowing_publish)
-    task = asyncio.create_task(runner.publish(fakeredis.FakeAsyncRedis(), runner.State(), "x"))
+    task = asyncio.create_task(runner.publish_loop(fakeredis.FakeAsyncRedis(), runner.State(), "x"))
     await writing.wait()
     await stop(task)
 

@@ -14,7 +14,7 @@ from sqlmodel import Session, col, select
 from app.core.config import get_settings
 from app.core.errors import ApiError, invalid_field
 from app.feed.bus import Price
-from app.feed.latest import LatestPrices
+from app.feed.latest import PriceReader
 from app.models import Position, RiskCheck
 from app.risk.check import (
     CheckResult,
@@ -28,7 +28,7 @@ from app.risk.limits import LimitKind
 from app.services import loss_block, portfolio
 from app.services.amounts import same_amount
 from app.services.market import active_symbols
-from app.services.pricing import current_prices
+from app.services.pricing import require_current_prices
 from app.services.risk_rules import current_rules
 
 # Montant maximal qu'une colonne Numeric(20, 8) peut garder : sans cette borne, le
@@ -90,7 +90,11 @@ def refusal(check: dict[str, Any], messages: Mapping[Decision, str]) -> ApiError
 
 
 def check_request(
-    session: Session, user_id: int, request: PositionRequest, prices: LatestPrices, now: datetime
+    session: Session,
+    user_id: int,
+    request: PositionRequest,
+    price_reader: PriceReader,
+    now: datetime,
 ) -> Verdict:
     """Le verdict du gilet au prix du moment. N'ouvre rien et n'ecrit rien : l'appelant
     note un blocage par la perte (`must_record_loss_block`)."""
@@ -106,22 +110,22 @@ def check_request(
     positions = portfolio.list_open_positions(session, user_id)
     # La perte latente compte dans la perte du jour : tous les prix doivent etre frais.
     symbols = {request.symbol, *(p.symbol for p in positions)}
-    now_prices = current_prices(session, prices, symbols, now)
-    price = now_prices[request.symbol]
+    prices = require_current_prices(session, price_reader, symbols, now)
+    price = prices[request.symbol]
     plan = PositionPlan(
         request.side, request.quantity, price.price, request.stop_price, request.target_price
     )
-    losses = portfolio.unrealized_losses(positions, now_prices)
+    losses = portfolio.unrealized_losses(positions, prices)
     periods = portfolio.period_state(session, account, losses, now)
     capital = portfolio.capital_at(account, now)
     rules = current_rules(session, user_id, now)
-    exposed = portfolio.open_positions_value(positions, now_prices)
+    exposed = portfolio.open_positions_value(positions, prices)
     result = check_new_position(plan, rules, periods, capital, now, exposed)
     if result.amount_at_risk >= MAX_AMOUNT:
         raise invalid_field("quantity", "Montant en jeu trop grand, reduisez la quantite")
     return Verdict(
         price,
-        now_prices,
+        prices,
         result,
         must_record_loss_block=bool(loss_block.blocks_to_record(rules, periods, capital, now)),
         risk_limit_pct=rules[LimitKind.RISK_PER_TRADE].value,
@@ -185,7 +189,7 @@ def open_position(
     user_id: int,
     request: PositionRequest,
     acknowledged: bool,
-    prices: LatestPrices,
+    price_reader: PriceReader,
     now: datetime,
     client_order_id: UUID | None = None,
 ) -> Position:
@@ -198,12 +202,12 @@ def open_position(
         opened = _already_opened(session, user_id, client_order_id, request)
         if opened is not None:
             return opened
-    verdict = check_request(session, user_id, request, prices, now)
+    verdict = check_request(session, user_id, request, price_reader, now)
     entry = _journal(session, user_id, request, verdict, acknowledged, now)
     decision = verdict.result.decision
     if decision is Decision.BLOCK or (decision is Decision.WARN and not acknowledged):
         if verdict.must_record_loss_block:
-            loss_block.record_blocks(session, user_id, prices, now, verdict.prices)
+            loss_block.record_blocks(session, user_id, price_reader, now, verdict.prices)
         session.commit()  # le refus reste au journal
         raise refusal(verdict.as_json(), REFUSAL_MESSAGES)
     position = Position(
@@ -222,14 +226,14 @@ def open_position(
 
 
 def close_position(
-    session: Session, user_id: int, position_id: int, prices: LatestPrices, now: datetime
+    session: Session, user_id: int, position_id: int, price_reader: PriceReader, now: datetime
 ) -> Position:
     """Ferme au prix du moment, ou au dernier prix connu si l'actif n'est plus suivi.
     Aucun controle du gilet : une sortie n'est jamais bloquee."""
     portfolio.lock_user(session, user_id)
     position = portfolio.get_open_position(session, user_id, position_id)
-    found = current_prices(session, prices, [position.symbol], now)
-    record_close(session, position, found[position.symbol].price, "manual", prices, now)
+    found = require_current_prices(session, price_reader, [position.symbol], now)
+    record_close(session, position, found[position.symbol].price, "manual", price_reader, now)
     session.refresh(position)
     return position
 
@@ -239,7 +243,7 @@ def record_close(
     position: Position,
     price: float,
     reason: str,
-    prices: LatestPrices,
+    price_reader: PriceReader,
     now: datetime,
 ) -> None:
     """Ecrit la fermeture et valide la transaction. L'appelant tient le verrou du trader et
@@ -249,5 +253,5 @@ def record_close(
     session.add(position)
     # La perte qu'on vient de realiser peut toucher une limite, et un gain realise juste
     # apres l'effacerait.
-    loss_block.record_blocks(session, position.user_id, prices, now)
+    loss_block.record_blocks(session, position.user_id, price_reader, now)
     session.commit()

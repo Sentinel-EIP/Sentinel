@@ -17,7 +17,7 @@ from app.models import AiResult
 from app.models.base import as_utc
 from app.risk.alerts import DEFAULT_THRESHOLDS, late_candles
 from app.services import audit, ml_client
-from app.services.market import TIMEFRAMES, Symbol, Timeframe, read_candles
+from app.services.market import CANDLE_DURATIONS, Symbol, Timeframe, read_candles
 
 router = APIRouter(prefix="/analysis", tags=["analysis"])
 
@@ -63,7 +63,7 @@ def run_volatility(body: VolatilityRequest, user: CurrentUser, session: SessionD
             status.HTTP_409_CONFLICT,
             f"Historique insuffisant : {len(candles)} bougies, {MIN_CANDLES} minimum",
         )
-    step = TIMEFRAMES[body.timeframe]
+    step = CANDLE_DURATIONS[body.timeframe]
     as_of = as_utc(candles[-1].ts)
     late = late_candles(as_of, step, datetime.now(UTC))
     if late > DEFAULT_THRESHOLDS.stale_after_candles:

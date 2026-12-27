@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, event
 from sqlmodel import Session
 
-from app.feed.latest import LatestPrices
+from app.feed.latest import PriceReader
 from app.models import Position
 from app.services import auto_close, position_change
 from tests.changer_stop_outils import INVALID, POSITIONS, change, levels, traces
@@ -29,7 +29,7 @@ def one_pass(engine: Engine, feed: Feed) -> Pass:
 
     def run() -> int:
         with Session(engine) as s:
-            return auto_close.close_triggered_positions(s, LatestPrices(feed.redis))
+            return auto_close.close_triggered_positions(s, PriceReader(feed.redis))
 
     return run
 

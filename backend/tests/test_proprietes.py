@@ -10,7 +10,7 @@ from hypothesis import strategies as st
 
 from app.models import Candle
 from app.risk import metrics
-from app.services.market import check_candle
+from app.services.market import rejection_reason
 
 # Prix realistes : strictement positifs et finis, du centime au milliard.
 PRICE = st.floats(min_value=0.01, max_value=1e9, allow_nan=False, allow_infinity=False)
@@ -59,6 +59,6 @@ def test_bougie_acceptee_coherente(o: float, h: float, low: float, c: float, v: 
         volume=v,
     )
     # Ne leve jamais ; une bougie acceptee respecte toutes les regles.
-    if check_candle(candle) is None:
+    if rejection_reason(candle) is None:
         assert 0 < low <= min(o, c) <= max(o, c) <= h
         assert v >= 0

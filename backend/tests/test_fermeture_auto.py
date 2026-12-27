@@ -9,8 +9,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlmodel import Session
 
-from app.feed import exits
-from app.feed.latest import LatestPrices
+from app.feed import position_watch
+from app.feed.latest import PriceReader
 from app.models import Position
 from app.services import auto_close
 from tests.conftest import TEST_DATABASE_URL, register
@@ -26,7 +26,7 @@ def one_pass(engine: Engine, feed: Feed) -> Pass:
 
     def run() -> int:
         with Session(engine) as s:
-            return auto_close.close_triggered_positions(s, LatestPrices(feed.redis))
+            return auto_close.close_triggered_positions(s, PriceReader(feed.redis))
 
     return run
 
@@ -198,11 +198,11 @@ def test_plusieurs_passages_en_meme_temps_ferment_une_fois(
         assert sum(pool.map(lambda _: one_pass(), range(4))) == 5
 
 
-def test_close_now_utilise_la_base_du_service(
+def test_run_auto_close_utilise_la_base_du_service(
     trader: TestClient, engine: Engine, feed: Feed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pid = seed(engine)
     feed.price(BTC, 900)
-    monkeypatch.setattr(exits, "engine", engine)
-    exits.close_now(LatestPrices(feed.redis))
+    monkeypatch.setattr(position_watch, "engine", engine)
+    position_watch.run_auto_close(PriceReader(feed.redis))
     assert read(engine, pid).status == "closed"

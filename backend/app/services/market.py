@@ -30,7 +30,7 @@ Symbol = Annotated[str, StringConstraints(pattern=r"^[A-Z0-9]{2,20}$"), Field(ex
 # collecte par defaut : l'ajouter a MARKET_TIMEFRAMES suffit. Une unite ajoutee a
 # TIMEFRAMES l'est aussi a Timeframe (verifie par les tests).
 Timeframe = Literal["1h", "4h", "1d"]
-TIMEFRAMES: dict[str, timedelta] = {
+CANDLE_DURATIONS: dict[str, timedelta] = {
     "1h": timedelta(hours=1),
     "4h": timedelta(hours=4),
     "1d": timedelta(days=1),
@@ -91,7 +91,7 @@ def parse_klines(
     ]
 
 
-def check_candle(candle: Candle) -> str | None:
+def rejection_reason(candle: Candle) -> str | None:
     """Raison du rejet d'une bougie incoherente, ou None si elle est valide.
 
     Aucun rejet sur l'ecart de prix avec la bougie precedente : un vrai krach
@@ -108,7 +108,7 @@ def check_candle(candle: Candle) -> str | None:
     return None
 
 
-def clean_candles(candles: Sequence[Candle]) -> list[Candle]:
+def keep_valid_candles(candles: Sequence[Candle]) -> list[Candle]:
     """Garde les bougies valides ; chaque rejet est journalise avec sa raison.
 
     Une bougie rejetee laisse un trou : il sera recollecte aux passages suivants,
@@ -116,7 +116,7 @@ def clean_candles(candles: Sequence[Candle]) -> list[Candle]:
     """
     kept: list[Candle] = []
     for candle in candles:
-        reason = check_candle(candle)
+        reason = rejection_reason(candle)
         if reason is None:
             kept.append(candle)
         else:
@@ -147,7 +147,7 @@ def upsert_candles(session: Session, candles: Sequence[Candle]) -> int:
     return len(rows)
 
 
-def last_ts(session: Session, symbol: str, timeframe: str) -> datetime | None:
+def last_candle_ts(session: Session, symbol: str, timeframe: str) -> datetime | None:
     query = select(func.max(Candle.ts)).where(
         Candle.symbol == symbol, Candle.timeframe == timeframe
     )
@@ -202,7 +202,7 @@ def store_klines(
     session: Session, symbol: str, timeframe: str, rows: Sequence[Sequence[Any]], now: datetime
 ) -> tuple[int, list[Candle]]:
     """Analyse, controle et enregistre une page. Renvoie (ecrites, gardees)."""
-    candles = clean_candles(parse_klines(symbol, timeframe, rows, now))
+    candles = keep_valid_candles(parse_klines(symbol, timeframe, rows, now))
     return upsert_candles(session, candles), candles
 
 
@@ -211,7 +211,7 @@ def find_gaps(
 ) -> list[tuple[datetime, datetime]]:
     """Trous au milieu de l'historique depuis `since` : (premiere, derniere) bougie
     manquante. Avant la premiere bougie stockee, ce n'est pas un trou."""
-    step = TIMEFRAMES[timeframe]
+    step = CANDLE_DURATIONS[timeframe]
     query = (
         select(Candle.ts)
         .where(Candle.symbol == symbol, Candle.timeframe == timeframe, Candle.ts >= since)
@@ -252,7 +252,7 @@ def fill_gaps(
     return written
 
 
-def collect(
+def collect_symbol(
     session: Session,
     client: httpx.Client,
     symbol: str,
@@ -261,10 +261,10 @@ def collect(
     backfill_days: int,
 ) -> int:
     """Charge les bougies manquantes d'un symbole. Renvoie le nombre ecrit."""
-    if timeframe not in TIMEFRAMES:
-        raise ValueError(f"timeframe inconnu : {timeframe} ({', '.join(TIMEFRAMES)})")
-    step = TIMEFRAMES[timeframe]
-    last = last_ts(session, symbol, timeframe)
+    if timeframe not in CANDLE_DURATIONS:
+        raise ValueError(f"timeframe inconnu : {timeframe} ({', '.join(CANDLE_DURATIONS)})")
+    step = CANDLE_DURATIONS[timeframe]
+    last = last_candle_ts(session, symbol, timeframe)
     start = last + step if last else now - timedelta(days=backfill_days)
     written = 0
     for _ in range(MAX_PAGES):

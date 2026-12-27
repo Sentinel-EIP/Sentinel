@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlmodel import Session, select
 
-from app.feed.latest import LatestPrices, get_latest_prices
+from app.feed.latest import PriceReader, get_price_reader
 from app.models import RiskRule
 from app.risk.limits import next_midnight
 from tests.gilet_outils import SAFE, Feed, error_code, seed, yesterday
@@ -158,7 +158,7 @@ def test_le_journal_garde_les_refus_et_les_avertissements_acceptes(
 def test_redis_en_panne_repond_503(trader: TestClient) -> None:
     server = fakeredis.FakeServer()
     server.connected = False
-    trader.app.dependency_overrides[get_latest_prices] = (  # type: ignore[attr-defined]
-        lambda: LatestPrices(fakeredis.FakeRedis(server=server))
+    trader.app.dependency_overrides[get_price_reader] = (  # type: ignore[attr-defined]
+        lambda: PriceReader(fakeredis.FakeRedis(server=server))
     )
     assert error_code(trader.post("/risk/check", json=SAFE)) == (503, "price_unavailable")
