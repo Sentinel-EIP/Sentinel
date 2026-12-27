@@ -10,10 +10,10 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from app.risk.check import DayState, Decision, Order, Side, StopIssue
-from app.risk.exit import ExitReason, exit_reason, reached
+from app.risk.check import Decision, PeriodState, PositionPlan, Side, StopIssue
+from app.risk.exit import ExitReason, exit_reason, level_reached
 from app.risk.limits import DEFAULT_RULES, LimitKind, Mode, Rule
-from app.risk.stop_change import check_new_stop, loosens
+from app.risk.stop_change import allows_bigger_loss, check_new_stop
 from app.services.amounts import same_amount
 
 LONG, SHORT = Side.LONG, Side.SHORT
@@ -21,13 +21,17 @@ STOP, TARGET = ExitReason.STOP_LOSS, ExitReason.TAKE_PROFIT
 NOW = datetime(2026, 12, 23, 18, 0, tzinfo=UTC)  # un mercredi
 MIDNIGHT = datetime(2026, 12, 23, 23, 0, tzinfo=UTC)
 MONDAY = datetime(2026, 12, 27, 23, 0, tzinfo=UTC)
-CALM = DayState(trades=1, realized_pnl=0, unrealized_pnl=0)
-DAY_LOST = DayState(trades=1, realized_pnl=-300, unrealized_pnl=0, week_realized_pnl=-300)
-WEEK_LOST = DayState(trades=1, realized_pnl=0, unrealized_pnl=0, week_realized_pnl=-600)
+CALM = PeriodState(day_trade_count=1, day_realized_pnl=0, unrealized_losses=0)
+DAY_LOST = PeriodState(
+    day_trade_count=1, day_realized_pnl=-300, unrealized_losses=0, week_realized_pnl=-300
+)
+WEEK_LOST = PeriodState(
+    day_trade_count=1, day_realized_pnl=0, unrealized_losses=0, week_realized_pnl=-600
+)
 
 
-def held(side: Side, stop: float | None = None, target: float | None = None) -> Order:
-    return Order(side, 1, 1_000, stop_price=stop, target_price=target)
+def held(side: Side, stop: float | None = None, target: float | None = None) -> PositionPlan:
+    return PositionPlan(side, 1, 1_000, stop_price=stop, target_price=target)
 
 
 # --- Quel niveau ferme la position --------------------------------------------
@@ -52,14 +56,14 @@ def held(side: Side, stop: float | None = None, target: float | None = None) -> 
     ],
 )
 def test_un_niveau_change_ferme_meme_au_dela_du_prix_d_entree(
-    position: Order, price: float, expected: ExitReason | None
+    position: PositionPlan, price: float, expected: ExitReason | None
 ) -> None:
     assert exit_reason(position, price, stop_moved=True, target_moved=True) is expected
     assert exit_reason(position, price) is None  # pose a l'ouverture, il est ignore
 
 
 @pytest.mark.parametrize("position", [held(LONG, 1_100, 900), held(SHORT, 900, 1_100)])
-def test_changer_un_niveau_ne_reveille_pas_l_autre(position: Order) -> None:
+def test_changer_un_niveau_ne_reveille_pas_l_autre(position: PositionPlan) -> None:
     # Les deux niveaux sont « atteints » a 1 000 : seul celui qui a ete change compte.
     assert exit_reason(position, 1_000) is None
     assert exit_reason(position, 1_000, stop_moved=True) is STOP
@@ -98,7 +102,7 @@ def test_changer_un_niveau_ne_reveille_pas_l_autre(position: Order) -> None:
 def test_seul_un_stop_eloigne_ou_retire_augmente_la_perte_possible(
     side: Side, stop: float | None, moved: bool, new_stop: float | None, expected: bool
 ) -> None:
-    assert loosens(held(side, stop), moved, new_stop) is expected
+    assert allows_bigger_loss(held(side, stop), moved, new_stop) is expected
 
 
 SOMETIMES_A_STOP = st.none() | st.floats(min_value=1, max_value=2_000)
@@ -107,23 +111,23 @@ SOMETIMES_A_STOP = st.none() | st.floats(min_value=1, max_value=2_000)
 @given(
     side=st.sampled_from([LONG, SHORT]),
     first_stop=SOMETIMES_A_STOP,
-    day=st.sampled_from([DAY_LOST, WEEK_LOST]),
+    periods=st.sampled_from([DAY_LOST, WEEK_LOST]),
     requests=st.lists(st.tuples(st.floats(min_value=1, max_value=2_000), SOMETIMES_A_STOP)),
 )
 def test_pendant_un_blocage_aucune_suite_de_changements_n_augmente_le_risque(
     side: Side,
     first_stop: float | None,
-    day: DayState,
+    periods: PeriodState,
     requests: list[tuple[float, float | None]],
 ) -> None:
     first = position = held(side, first_stop)
     moved = False
     for price, wanted in requests:
         new = replace(position, stop_price=wanted)
-        if wanted is not None and reached(side, STOP, wanted, price):
+        if wanted is not None and level_reached(side, STOP, wanted, price):
             continue  # refuse : la position se fermerait aussitot
-        if loosens(position, moved, wanted):
-            decision = check_new_stop(new, DEFAULT_RULES, day, 10_000, NOW).decision
+        if allows_bigger_loss(position, moved, wanted):
+            decision = check_new_stop(new, DEFAULT_RULES, periods, 10_000, NOW).decision
             if decision is not Decision.OK:
                 continue  # refuse par le gilet
         position, moved = new, moved or wanted != position.stop_price
@@ -171,18 +175,18 @@ def test_un_blocage_par_le_risque_n_a_pas_d_heure_de_fin() -> None:
 
 
 @pytest.mark.parametrize(
-    ("day", "kind", "until"),
+    ("periods", "kind", "until"),
     [(DAY_LOST, LimitKind.DAILY_LOSS, MIDNIGHT), (WEEK_LOST, LimitKind.WEEKLY_LOSS, MONDAY)],
 )
 @pytest.mark.parametrize("stop", [940, 1_100])  # meme un stop qui protege encore un gain
 def test_une_limite_de_perte_atteinte_empeche_d_eloigner_le_stop(
-    day: DayState, kind: LimitKind, until: datetime, stop: float
+    periods: PeriodState, kind: LimitKind, until: datetime, stop: float
 ) -> None:
-    result = check_new_stop(held(LONG, stop), DEFAULT_RULES, day, 10_000, NOW)
+    result = check_new_stop(held(LONG, stop), DEFAULT_RULES, periods, 10_000, NOW)
     assert result.decision is Decision.BLOCK
     assert [(v.kind, v.unblocks_at) for v in result.violations] == [(kind, until)]
     softer = DEFAULT_RULES | {kind: Rule(DEFAULT_RULES[kind].value, Mode.WARN)}
-    result = check_new_stop(held(LONG, stop), softer, day, 10_000, NOW)
+    result = check_new_stop(held(LONG, stop), softer, periods, 10_000, NOW)
     assert result.decision is Decision.WARN
     assert [(v.kind, v.unblocks_at) for v in result.violations] == [(kind, None)]
 
@@ -190,15 +194,15 @@ def test_une_limite_de_perte_atteinte_empeche_d_eloigner_le_stop(
 def test_ce_n_est_pas_un_nouveau_trade() -> None:
     # 30 trades sur 8, et une position de dix fois le capital : rien de tout cela ne change
     # quand on deplace le stop.
-    day = replace(CALM, trades=30)
-    huge = Order(LONG, 100, 1_000, stop_price=999)
-    assert check_new_stop(huge, DEFAULT_RULES, day, 10_000, NOW).decision is Decision.OK
+    periods = replace(CALM, day_trade_count=30)
+    huge = PositionPlan(LONG, 100, 1_000, stop_price=999)
+    assert check_new_stop(huge, DEFAULT_RULES, periods, 10_000, NOW).decision is Decision.OK
 
 
 @pytest.mark.parametrize("mode", list(Mode))
 def test_le_stop_obligatoire_ne_se_retire_pas(mode: Mode) -> None:
     rules = DEFAULT_RULES | {LimitKind.REQUIRE_STOP: Rule(1, mode)}
-    small = Order(LONG, 0.05, 1_000)  # 50 en jeu sans stop : sous la limite de risque
+    small = PositionPlan(LONG, 0.05, 1_000)  # 50 en jeu sans stop : sous la limite de risque
     result = check_new_stop(small, rules, CALM, 10_000, NOW)
     assert result.decision is (Decision.BLOCK if mode is Mode.BLOCK else Decision.WARN)
     assert [v.kind for v in result.violations] == [LimitKind.REQUIRE_STOP]

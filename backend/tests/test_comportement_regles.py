@@ -8,11 +8,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.risk.behavior import (
-    Alert,
+    BehaviorAlert,
     BehaviorKind,
-    Loss,
+    BehaviorThresholds,
+    LosingTrade,
     Severity,
-    Thresholds,
     Trade,
     overtrading_alert,
     size_alerts,
@@ -29,16 +29,18 @@ def usual(count: int = 5, size: float = 100) -> list[Trade]:
     return [Trade(i, NOW - timedelta(hours=count + 1 - i), size) for i in range(1, count + 1)]
 
 
-def judge(size: float, *losses: Loss, before: list[Trade] | None = None) -> Alert | None:
+def judge(
+    size: float, *losses: LosingTrade, before: list[Trade] | None = None
+) -> BehaviorAlert | None:
     """L'alerte de la position 99, prise a NOW, apres ces trades et ces pertes."""
     trades = [*(usual() if before is None else before), Trade(99, NOW, size)]
-    alerts = size_alerts(trades, losses, SINCE, Thresholds())
+    alerts = size_alerts(trades, losses, SINCE, BehaviorThresholds())
     assert len(alerts) <= 1
     return alerts[0] if alerts else None
 
 
-def loss(minutes_before: float, position_id: int = 5) -> Loss:
-    return Loss(position_id, NOW - timedelta(minutes=minutes_before))
+def loss(minutes_before: float, position_id: int = 5) -> LosingTrade:
+    return LosingTrade(position_id, NOW - timedelta(minutes=minutes_before))
 
 
 # --- La taille habituelle -----------------------------------------------------
@@ -97,7 +99,7 @@ def test_pas_d_alerte_de_taille_sans_habitude_connue() -> None:
 def test_les_trades_plus_vieux_que_la_periode_servent_de_reference_sans_etre_juges() -> None:
     before = [*usual(5), Trade(6, NOW - timedelta(minutes=40), 500)]
     alerts = size_alerts(
-        [*before, Trade(99, NOW, 500)], [], NOW - timedelta(minutes=30), Thresholds()
+        [*before, Trade(99, NOW, 500)], [], NOW - timedelta(minutes=30), BehaviorThresholds()
     )
     assert [a.position_ids for a in alerts] == [(99,)]
 
@@ -159,7 +161,7 @@ def test_plusieurs_pertes_la_plus_recente_est_montree() -> None:
 
 
 def test_les_seuils_sont_des_parametres() -> None:
-    limits = Thresholds(
+    limits = BehaviorThresholds(
         revenge_size_ratio=3, revenge_window=timedelta(minutes=5), oversized_size_ratio=4
     )
     trades = [*usual(), Trade(99, NOW, 300)]
@@ -179,7 +181,7 @@ def test_surtrading_quand_la_limite_du_jour_est_atteinte(count: int, alerted: bo
     if alert:
         assert alert.kind is BehaviorKind.OVERTRADING
         assert alert.at == today[7].opened_at  # le trade qui a atteint la limite
-        assert alert.position_ids == tuple(t.id for t in today)
+        assert alert.position_ids == tuple(t.position_id for t in today)
         assert alert.evidence == {"trades": count, "limit": 8}
 
 

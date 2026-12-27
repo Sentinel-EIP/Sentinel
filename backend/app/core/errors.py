@@ -51,7 +51,7 @@ class ApiError(StarletteHTTPException):
         self.details = details
 
 
-def out_of_bounds(field: str, message: str) -> ApiError:
+def invalid_field(field: str, message: str) -> ApiError:
     """Un champ du corps refuse par une regle que son type ne sait pas dire. Meme
     forme qu'une requete invalide ordinaire."""
     detail = {"loc": ["body", field], "message": message, "type": "out_of_bounds"}

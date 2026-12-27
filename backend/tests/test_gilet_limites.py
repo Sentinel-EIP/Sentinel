@@ -15,10 +15,10 @@ from app.risk.limits import (
     PendingChange,
     Rule,
     RuleState,
-    apply_due,
+    apply_due_change,
     next_midnight,
+    paris_date,
     request_change,
-    trading_day,
 )
 
 # 19/12 a 19 h, heure de Paris (hiver, UTC+1) ; minuit a Paris = 23 h UTC.
@@ -31,9 +31,9 @@ LOSS_3_BLOCK = RuleState(Rule(3, Mode.BLOCK))
 
 
 def test_la_journee_change_a_minuit_heure_de_paris() -> None:
-    assert trading_day(datetime(2026, 12, 19, 22, 59, tzinfo=UTC)) == date(2026, 12, 19)
+    assert paris_date(datetime(2026, 12, 19, 22, 59, tzinfo=UTC)) == date(2026, 12, 19)
     # 23 h 30 UTC = 0 h 30 a Paris : deja le lendemain.
-    assert trading_day(datetime(2026, 12, 19, 23, 30, tzinfo=UTC)) == date(2026, 12, 20)
+    assert paris_date(datetime(2026, 12, 19, 23, 30, tzinfo=UTC)) == date(2026, 12, 20)
 
 
 def test_minuit_l_hiver_a_23h_utc_l_ete_a_22h_utc() -> None:
@@ -62,7 +62,7 @@ def test_le_prochain_minuit_n_est_jamais_maintenant() -> None:
 
 def test_une_heure_sans_fuseau_est_refusee() -> None:
     with pytest.raises(ValueError, match="fuseau"):
-        trading_day(datetime(2026, 12, 19, 18))  # noqa: DTZ001 : c'est le cas teste
+        paris_date(datetime(2026, 12, 19, 18))  # noqa: DTZ001 : c'est le cas teste
 
 
 # --- Les bornes de la maquette ------------------------------------------------
@@ -146,7 +146,7 @@ def test_assouplir_attend_minuit_meme_sans_blocage_en_cours() -> None:
     morning = datetime(2026, 12, 19, 8, tzinfo=UTC)
     state = request_change(LOSS_3_BLOCK, Rule(10, Mode.WARN), morning)
     afternoon = datetime(2026, 12, 19, 15, tzinfo=UTC)
-    assert apply_due(state, afternoon).current == Rule(3, Mode.BLOCK)
+    assert apply_due_change(state, afternoon).current == Rule(3, Mode.BLOCK)
 
 
 def test_changement_mixte_durcit_tout_de_suite_et_differe_le_reste() -> None:
@@ -157,8 +157,8 @@ def test_changement_mixte_durcit_tout_de_suite_et_differe_le_reste() -> None:
 
 def test_le_changement_en_attente_s_applique_a_minuit() -> None:
     state = request_change(LOSS_3_BLOCK, Rule(5, Mode.WARN), NOW)
-    assert apply_due(state, MIDNIGHT - timedelta(seconds=1)).current == Rule(3, Mode.BLOCK)
-    assert apply_due(state, MIDNIGHT) == RuleState(Rule(5, Mode.WARN))
+    assert apply_due_change(state, MIDNIGHT - timedelta(seconds=1)).current == Rule(3, Mode.BLOCK)
+    assert apply_due_change(state, MIDNIGHT) == RuleState(Rule(5, Mode.WARN))
 
 
 def test_un_nouveau_changement_remplace_celui_en_attente() -> None:
@@ -202,5 +202,5 @@ def test_aucune_suite_de_changements_n_assouplit_avant_minuit(
     state = RuleState(start)
     for requested, seconds in zip(requests, sorted(offsets), strict=False):
         now = NOW + timedelta(seconds=seconds)
-        state = apply_due(request_change(state, requested, now), now)
+        state = apply_due_change(request_change(state, requested, now), now)
         assert not _is_looser(state.current, start)

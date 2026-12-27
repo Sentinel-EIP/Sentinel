@@ -12,7 +12,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 from app.models import RiskRule
-from app.risk.check import DayState, Decision, Order, Side, check_order
+from app.risk.check import Decision, PeriodState, PositionPlan, Side, check_new_position
 from app.risk.limits import (
     DEFAULT_RULES,
     LimitKind,
@@ -20,7 +20,7 @@ from app.risk.limits import (
     PendingChange,
     Rule,
     RuleState,
-    apply_due,
+    apply_due_change,
     next_midnight,
     request_change,
 )
@@ -29,7 +29,7 @@ from tests.gilet_outils import SAFE, Feed, error_code, yesterday
 KIND = LimitKind.REQUIRE_STOP
 NOW = datetime(2026, 12, 25, 18, 0, tzinfo=UTC)
 MIDNIGHT = datetime(2026, 12, 25, 23, 0, tzinfo=UTC)
-CALM = DayState(trades=0, realized_pnl=0, unrealized_pnl=0)
+CALM = PeriodState(day_trade_count=0, day_realized_pnl=0, unrealized_losses=0)
 OFF, WARN, BLOCK = Rule(0, Mode.BLOCK), Rule(1, Mode.WARN), Rule(1, Mode.BLOCK)
 # 0,05 unite a 1 000 : 50 en jeu meme sans stop, 0,5 % du capital. Sous toutes les limites.
 SMALL = SAFE | {"quantity": 0.05, "stop_price": None}
@@ -37,8 +37,8 @@ RULE, POSITIONS = "/risk/rules/require_stop", "/portfolio/positions"
 
 
 def verdict(side: Side, stop: float | None, rule: Rule) -> Any:
-    order = Order(side, 0.05, 1_000, stop_price=stop)
-    return check_order(order, DEFAULT_RULES | {KIND: rule}, CALM, 10_000, NOW)
+    plan = PositionPlan(side, 0.05, 1_000, stop_price=stop)
+    return check_new_position(plan, DEFAULT_RULES | {KIND: rule}, CALM, 10_000, NOW)
 
 
 # --- La regle -----------------------------------------------------------------
@@ -96,7 +96,7 @@ def test_l_arreter_attend_minuit(current: Rule, off_mode: Mode) -> None:
     off = Rule(0, off_mode)
     state = request_change(RuleState(current), off, NOW, KIND)
     assert state == RuleState(current, PendingChange(off, MIDNIGHT))
-    assert apply_due(state, MIDNIGHT) == RuleState(off)
+    assert apply_due_change(state, MIDNIGHT) == RuleState(off)
 
 
 def test_changer_de_mode_suit_la_regle_generale() -> None:

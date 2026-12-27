@@ -6,7 +6,13 @@ from datetime import UTC, datetime
 
 import pytest
 
-from app.risk.check import DayState, Order, Side, check_order, daily_loss_share
+from app.risk.check import (
+    PeriodState,
+    PositionPlan,
+    Side,
+    check_new_position,
+    daily_loss_limit_used,
+)
 from app.risk.evaluation import Evaluation, Market, average_true_range, evaluate
 from app.risk.limits import DEFAULT_RULES, Mode, Rule
 
@@ -22,9 +28,9 @@ def assess(
     loss_share: float = 0,
     side: Side = Side.LONG,
 ) -> Evaluation:
-    order = Order(side, quantity, 1_000, stop, target)
-    day = DayState(trades=0, realized_pnl=0, unrealized_pnl=0)
-    check = check_order(order, DEFAULT_RULES, day, 10_000, NOW)
+    plan = PositionPlan(side, quantity, 1_000, stop, target)
+    periods = PeriodState(day_trade_count=0, day_realized_pnl=0, unrealized_losses=0)
+    check = check_new_position(plan, DEFAULT_RULES, periods, 10_000, NOW)
     distance = None if stop is None else abs(1_000 - stop)
     return evaluate(check, distance, 1.0, loss_share, market)
 
@@ -176,5 +182,5 @@ def test_pas_d_atr_sans_15_bougies() -> None:
 )
 def test_part_de_la_limite_de_perte_consommee(loss: float, blocked: bool, share: float) -> None:
     # Limite de 3 % de 10 000. Une limite touchee plus tot aujourd'hui reste atteinte.
-    day = DayState(0, -loss, 0, loss_already_blocked=blocked)
-    assert daily_loss_share(Rule(3, Mode.BLOCK), day, 10_000) == pytest.approx(share)
+    periods = PeriodState(0, -loss, 0, day_loss_already_blocked=blocked)
+    assert daily_loss_limit_used(Rule(3, Mode.BLOCK), periods, 10_000) == pytest.approx(share)

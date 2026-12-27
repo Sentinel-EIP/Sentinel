@@ -29,7 +29,7 @@ def one_pass(engine: Engine, feed: Feed) -> Pass:
 
     def run() -> int:
         with Session(engine) as s:
-            return auto_close.close_reached(s, LatestPrices(feed.redis))
+            return auto_close.close_triggered_positions(s, LatestPrices(feed.redis))
 
     return run
 
@@ -256,14 +256,14 @@ def test_des_changements_simultanes_s_enchainent_jusqu_a_la_fermeture(
     """Chaque changement part du stop laisse par le precedent, et aucun ne passe apres la
     fermeture : sans le verrou, tous partiraient de 950."""
     pid = seed(engine)
-    loosens, one_is_running = position_change.loosens, Event()
+    allows_bigger_loss, one_is_running = position_change.allows_bigger_loss, Event()
 
     def slow(*args: Any) -> bool:
         one_is_running.set()
         sleep(0.05)  # les autres ont le temps de lire la position, s'ils n'attendent pas
-        return loosens(*args)
+        return allows_bigger_loss(*args)
 
-    monkeypatch.setattr(position_change, "loosens", slow)
+    monkeypatch.setattr(position_change, "allows_bigger_loss", slow)
     with ThreadPoolExecutor(6) as pool:
         changes = [pool.submit(change, trader, pid, stop_price=951 + i) for i in range(3)]
         assert one_is_running.wait(timeout=10)

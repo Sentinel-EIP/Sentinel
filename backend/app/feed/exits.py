@@ -12,8 +12,8 @@ from sqlmodel import Session
 from app.core.logging import log
 from app.db.session import engine
 from app.feed.latest import LatestPrices
-from app.services.auto_close import close_reached
-from app.services.loss_watch import note_reached
+from app.services.auto_close import close_triggered_positions
+from app.services.loss_watch import record_reached_limits
 
 CHECK_EVERY = 1.0  # secondes, comme la publication des prix
 RETRY_AFTER = 10.0  # base injoignable : ne pas journaliser l'echec chaque seconde
@@ -21,12 +21,12 @@ RETRY_AFTER = 10.0  # base injoignable : ne pas journaliser l'echec chaque secon
 
 def close_now(prices: LatestPrices) -> None:
     with Session(engine) as session:
-        close_reached(session, prices)
+        close_triggered_positions(session, prices)
 
 
 def note_now(prices: LatestPrices) -> None:
     with Session(engine) as session:
-        note_reached(session, prices)
+        record_reached_limits(session, prices)
 
 
 async def watch_exits(check: Callable[[], Awaitable[None]], what: str = "exits") -> None:

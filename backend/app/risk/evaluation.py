@@ -12,7 +12,7 @@ from itertools import pairwise
 from app.risk.alerts import DEFAULT_THRESHOLDS
 from app.risk.check import CheckResult
 from app.risk.limits import EPSILON
-from app.risk.messages import apart, french_number
+from app.risk.messages import french_number, french_number_distinct_from
 
 MODEL_VERSION = "eval-0.1"
 ATR_CANDLES = 14
@@ -82,7 +82,7 @@ def average_true_range(
 
 
 def _risk(check: CheckResult, limit_pct: float) -> tuple[float, Point]:
-    risk, limit = apart(check.risk_pct, limit_pct), french_number(limit_pct)
+    risk, limit = french_number_distinct_from(check.risk_pct, limit_pct), french_number(limit_pct)
     text = f"Risque de {risk} % du capital, pour une limite de {limit} %"
     over = check.risk_pct > limit_pct + EPSILON
     code = "risk_above_limit" if over else "risk_within_limit"
@@ -101,7 +101,7 @@ def _stop(check: CheckResult, stop_distance: float | None, market: Market | None
     return [*points, Point("stop_outside_noise", "Stop hors du bruit habituel du marche")]
 
 
-def _reward(ratio: float | None, parameters: Parameters) -> tuple[float, Point | None]:
+def _missing_reward(ratio: float | None, parameters: Parameters) -> tuple[float, Point | None]:
     """Sans objectif ou sans stop valable, le rapport est inconnu : le risque compte en
     entier, mais aucun point n'est affiche."""
     if ratio is None:
@@ -123,22 +123,22 @@ def evaluate(
     check: CheckResult,
     stop_distance: float | None,
     risk_limit_pct: float,
-    daily_loss_share: float,
+    daily_loss_limit_used: float,
     market: Market | None,
     parameters: Parameters | None = None,
 ) -> Evaluation:
     """L'evaluation d'une position deja controlee par le gilet.
 
-    `stop_distance` : ecart entre le prix et le stop. `daily_loss_share` : part de la
+    `stop_distance` : ecart entre le prix et le stop. `daily_loss_limit_used` : part de la
     limite de perte du jour deja consommee (1 = atteinte). `market` : None si les
     donnees manquent ou sont perimees, et il n'y a alors pas de score."""
     parameters = parameters or Parameters()
     weights = parameters.weights
     risk, risk_point = _risk(check, risk_limit_pct)
     stop_points = _stop(check, stop_distance, market)
-    reward, reward_point = _reward(check.reward_risk_ratio, parameters)
+    missing_reward, reward_point = _missing_reward(check.reward_risk_ratio, parameters)
     points = [risk_point, *stop_points, *([reward_point] if reward_point else [])]
-    if daily_loss_share >= parameters.near_daily_loss - EPSILON:
+    if daily_loss_limit_used >= parameters.near_daily_loss - EPSILON:
         text = "Votre perte du jour est proche de votre limite, ou l'a atteinte"
         points.append(Point("near_daily_loss_limit", text))
     score = None
@@ -151,7 +151,7 @@ def evaluate(
         score = round(
             weights.risk * risk
             + weights.stop * bad_stop
-            + weights.reward * reward
+            + weights.reward * missing_reward
             + weights.volatility * min(1.0, market.volatility / parameters.max_volatility)
         )
     return Evaluation(

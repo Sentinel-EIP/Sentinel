@@ -10,14 +10,14 @@ from app.core.logging import log
 from app.feed.latest import LatestPrices
 from app.models import Position
 from app.services import portfolio
-from app.services.gilet import settle
-from app.services.levels import held_positions
+from app.services.gilet import record_close
+from app.services.levels import read_position_levels
 
 
-def close_reached(session: Session, prices: LatestPrices) -> int:
+def close_triggered_positions(session: Session, prices: LatestPrices) -> int:
     """Un passage : ferme ce qui doit l'etre et rend le nombre de positions fermees.
     L'echec d'une position n'empeche pas les autres : elle est reprise au passage suivant."""
-    waiting = held_positions(
+    waiting = read_position_levels(
         session,
         Position.status == "open",
         Position.mode == "simulation",  # en reel, c'est le courtier qui ferme
@@ -25,11 +25,11 @@ def close_reached(session: Session, prices: LatestPrices) -> int:
     )
     # Les prix sont lus apres les positions : jamais un prix d'avant l'ouverture. Sans prix du
     # moment (flux coupe, actif retire), rien ne se ferme.
-    recent = prices.recent((held.position.symbol for held in waiting), datetime.now(UTC))
+    recent = prices.recent((levels.position.symbol for levels in waiting), datetime.now(UTC))
     reached = []
-    for held in waiting:
-        p, price = held.position, recent.get(held.position.symbol)
-        if p.id is not None and price is not None and held.exit_reason(price.price):
+    for levels in waiting:
+        p, price = levels.position, recent.get(levels.position.symbol)
+        if p.id is not None and price is not None and levels.exit_reason(price.price):
             reached.append((p.user_id, p.id, price.price))
     session.rollback()  # la lecture est finie : aucune transaction ouverte entre deux verrous
     return sum(_try_close(session, *position, prices) for position in reached)
@@ -52,7 +52,7 @@ def _close(
     """Tout est relu sous le verrou du trader : il a pu fermer lui-meme entre-temps, ou
     changer son stop."""
     portfolio.lock_user(session, user_id)
-    found = held_positions(
+    found = read_position_levels(
         session,
         Position.id == position_id,
         Position.user_id == user_id,
@@ -62,6 +62,6 @@ def _close(
     if reason is None:
         session.rollback()
         return False
-    settle(session, found[0].position, price, reason.value, prices, datetime.now(UTC))
+    record_close(session, found[0].position, price, reason.value, prices, datetime.now(UTC))
     log.info("position.auto_closed", id=position_id, reason=reason.value)
     return True

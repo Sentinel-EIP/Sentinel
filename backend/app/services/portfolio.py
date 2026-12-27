@@ -17,9 +17,9 @@ from app.feed.bus import Price
 from app.feed.latest import price_unavailable
 from app.models import PaperAccount, Position, User
 from app.models.base import as_utc
-from app.risk.check import DayState, Side, position_risk
+from app.risk.check import PeriodState, Side, position_risk
 from app.risk.limits import LimitKind, day_start, next_midnight, period_end, week_start
-from app.services.levels import Held, held_positions
+from app.services.levels import PositionLevels, read_position_levels
 
 
 def lock_user(session: Session, user_id: int) -> None:
@@ -52,7 +52,7 @@ def _week_capital(account: PaperAccount, now: datetime) -> float:
     semaine. Sinon, declarer plus de capital le mardi soir suffirait pour continuer a perdre
     le mercredi, alors qu'assouplir la limite elle-meme attend lundi."""
     capital = capital_at(account, now)
-    if account.week_capital is None or not _still(account.week_capital_until, now):
+    if account.week_capital is None or not _in_effect(account.week_capital_until, now):
         return capital
     return min(account.week_capital, capital)
 
@@ -76,7 +76,7 @@ def change_capital(session: Session, user_id: int, requested: float, now: dateti
         account.capital = capital_at(account, now)
         account.pending_capital = account.pending_effective_at = None
         traded = has_traded(session, user_id)
-        if traded and not _still(account.week_capital_until, now):
+        if traded and not _in_effect(account.week_capital_until, now):
             # Premier changement de la semaine : le capital d'avant est celui de son debut.
             account.week_capital = account.capital
             account.week_capital_until = period_end(LimitKind.WEEKLY_LOSS, now)
@@ -88,7 +88,7 @@ def change_capital(session: Session, user_id: int, requested: float, now: dateti
     return account
 
 
-def open_positions(session: Session, user_id: int) -> Sequence[Position]:
+def list_open_positions(session: Session, user_id: int) -> Sequence[Position]:
     query = select(Position).where(Position.user_id == user_id, Position.status == "open")
     return session.exec(
         query.order_by(col(Position.opened_at).desc(), col(Position.id).desc())
@@ -105,7 +105,7 @@ def list_positions(
     return session.exec(query.limit(limit)).all()
 
 
-def still_open(session: Session, user_id: int, position_id: int) -> Position:
+def get_open_position(session: Session, user_id: int, position_id: int) -> Position:
     """La position a fermer ou a modifier : 404 si elle n'est pas a ce trader, qu'elle existe
     ou non, et 409 si elle est deja fermee."""
     query = select(Position).where(Position.id == position_id, Position.user_id == user_id)
@@ -157,30 +157,30 @@ def unrealized_losses(positions: Sequence[Position], prices: Mapping[str, Price]
     return sum(min(0.0, pnl_at(p, _price_of(p, prices))) for p in positions)
 
 
-def sure_losses(positions: Sequence[Position], prices: Mapping[str, Price]) -> float:
+def priced_unrealized_losses(positions: Sequence[Position], prices: Mapping[str, Price]) -> float:
     """Pertes latentes des positions dont le prix du moment est connu. Les autres ne
     peuvent que s'y ajouter : une limite atteinte ainsi l'est vraiment."""
     return unrealized_losses([p for p in positions if p.symbol in prices], prices)
 
 
-def open_value(positions: Sequence[Position], prices: Mapping[str, Price]) -> float:
+def open_positions_value(positions: Sequence[Position], prices: Mapping[str, Price]) -> float:
     """Valeur des positions ouvertes au prix du moment. Achats et ventes s'ajoutent :
     une vente expose autant qu'un achat."""
     return sum(p.quantity * _price_of(p, prices) for p in positions)
 
 
-def at_stake(open_now: Sequence[Held], prices: Mapping[str, Price]) -> float:
+def at_stake(open_now: Sequence[PositionLevels], prices: Mapping[str, Price]) -> float:
     """Perte si tous les stops etaient touches, au prix du moment. Sans stop, avec un stop
     ignore, ou une fois le stop depasse, toute la position compte."""
     return sum(
         position_risk(
             replace(
-                held.order,
-                entry_price=_price_of(held.position, prices),
-                stop_price=held.active["stop_price"],
+                levels.plan,
+                entry_price=_price_of(levels.position, prices),
+                stop_price=levels.active["stop_price"],
             )
         ).amount
-        for held in open_now
+        for levels in open_now
     )
 
 
@@ -204,26 +204,28 @@ def realized_pnl(session: Session, user_id: int, since: datetime | None = None) 
     return realized_by_user(session, [user_id], since).get(user_id, 0.0)
 
 
-def to_day_state(
+def build_period_state(
     account: PaperAccount, trades: int, today: float, week: float, losses: float, now: datetime
-) -> DayState:
+) -> PeriodState:
     """`today` et `week` : gains realises ; `losses` : pertes latentes."""
-    return DayState(
-        trades=trades,
-        realized_pnl=today,
-        unrealized_pnl=losses,
-        loss_already_blocked=_still(account.loss_blocked_until, now),
+    return PeriodState(
+        day_trade_count=trades,
+        day_realized_pnl=today,
+        unrealized_losses=losses,
+        day_loss_already_blocked=_in_effect(account.loss_blocked_until, now),
         week_realized_pnl=week,
-        week_loss_already_blocked=_still(account.weekly_loss_blocked_until, now),
+        week_loss_already_blocked=_in_effect(account.weekly_loss_blocked_until, now),
         week_capital=_week_capital(account, now),
     )
 
 
-def _still(until: datetime | None, now: datetime) -> bool:
+def _in_effect(until: datetime | None, now: datetime) -> bool:
     return until is not None and now < as_utc(until)
 
 
-def day_state(session: Session, account: PaperAccount, losses: float, now: datetime) -> DayState:
+def period_state(
+    session: Session, account: PaperAccount, losses: float, now: datetime
+) -> PeriodState:
     """La journee du trader, de minuit a minuit a Paris, et sa semaine. `losses` : ses
     pertes latentes (unrealized_losses). Une position prise aujourd'hui compte meme
     fermee : fermer ne « rend » pas son trade."""
@@ -231,7 +233,7 @@ def day_state(session: Session, account: PaperAccount, losses: float, now: datet
     taken = select(func.count()).where(
         Position.user_id == user_id, col(Position.opened_at) >= start
     )
-    return to_day_state(
+    return build_period_state(
         account,
         session.exec(taken).one(),
         realized_pnl(session, user_id, start),
@@ -245,7 +247,7 @@ def day_state(session: Session, account: PaperAccount, losses: float, now: datet
 class AccountState:
     account: PaperAccount
     capital: float
-    day: DayState
+    periods: PeriodState
     realized: float
     unrealized: float
     at_stake: float
@@ -255,14 +257,14 @@ class AccountState:
 def account_state(
     session: Session, account: PaperAccount, prices: Mapping[str, Price], now: datetime
 ) -> AccountState:
-    open_now = held_positions(
+    open_now = read_position_levels(
         session, Position.user_id == account.user_id, Position.status == "open"
     )
-    positions = [held.position for held in open_now]
+    positions = [levels.position for levels in open_now]
     return AccountState(
         account=account,
         capital=capital_at(account, now),
-        day=day_state(session, account, unrealized_losses(positions, prices), now),
+        periods=period_state(session, account, unrealized_losses(positions, prices), now),
         realized=realized_pnl(session, account.user_id),
         unrealized=unrealized_pnl(positions, prices),
         at_stake=at_stake(open_now, prices),

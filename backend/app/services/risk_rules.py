@@ -14,7 +14,7 @@ from app.risk.limits import (
     PendingChange,
     Rule,
     RuleState,
-    apply_due,
+    apply_due_change,
     request_change,
 )
 
@@ -32,7 +32,7 @@ def _to_state(row: RiskRule) -> RuleState:
     return RuleState(Rule(row.value, Mode(row.mode)), pending)
 
 
-def states_of(
+def rule_states_by_user(
     session: Session, user_ids: Collection[int], now: datetime
 ) -> dict[int, dict[LimitKind, RuleState]]:
     """Les limites en vigueur de ces traders, en une seule requete : reglees par le trader,
@@ -42,7 +42,7 @@ def states_of(
     rows = {(row.user_id, row.kind): _to_state(row) for row in session.exec(query)}
     return {
         uid: {
-            kind: apply_due(rows.get((uid, kind.value), RuleState(DEFAULT_RULES[kind])), now)
+            kind: apply_due_change(rows.get((uid, kind.value), RuleState(DEFAULT_RULES[kind])), now)
             for kind in LimitKind
         }
         for uid in user_ids
@@ -50,7 +50,7 @@ def states_of(
 
 
 def rule_states(session: Session, user_id: int, now: datetime) -> dict[LimitKind, RuleState]:
-    return states_of(session, [user_id], now)[user_id]
+    return rule_states_by_user(session, [user_id], now)[user_id]
 
 
 def current_rules(session: Session, user_id: int, now: datetime) -> dict[LimitKind, Rule]:

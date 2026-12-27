@@ -8,14 +8,14 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 
-from app.risk.check import DayState, Decision, Order, Side, check_order
+from app.risk.check import Decision, PeriodState, PositionPlan, Side, check_new_position
 from app.risk.limits import BOUNDS, DEFAULT_RULES, LimitKind, Mode, Rule
 from tests.conftest import register
 from tests.gilet_outils import BTC, ETH, Feed, declare, error_code, seed
 
 KIND, POSITIONS = "max_total_exposure_pct", "/portfolio/positions"
 NOW = datetime(2026, 12, 25, 18, 0, tzinfo=UTC)
-CALM = DayState(trades=0, realized_pnl=0, unrealized_pnl=0)
+CALM = PeriodState(day_trade_count=0, day_realized_pnl=0, unrealized_losses=0)
 
 
 def order(quantity: float, **changes: object) -> dict[str, Any]:
@@ -36,8 +36,8 @@ def kinds(client: TestClient, body: dict[str, Any]) -> list[str]:
     ("quantity", "decision"), [(9.99, Decision.OK), (10, Decision.OK), (10.01, Decision.BLOCK)]
 )
 def test_on_ne_tient_pas_plus_que_son_capital(quantity: float, decision: Decision) -> None:
-    result = check_order(
-        Order(Side.LONG, quantity, 1_000, stop_price=999.9), DEFAULT_RULES, CALM, 10_000, NOW
+    result = check_new_position(
+        PositionPlan(Side.LONG, quantity, 1_000, stop_price=999.9), DEFAULT_RULES, CALM, 10_000, NOW
     )
     assert result.decision is decision
 
@@ -48,16 +48,18 @@ def test_les_positions_deja_ouvertes_comptent(side: Side) -> None:
     stop = 999.9 if side is Side.LONG else 1_000.1
 
     def decide(quantity: float) -> Decision:
-        new = Order(side, quantity, 1_000, stop_price=stop)
-        return check_order(new, DEFAULT_RULES, CALM, 10_000, NOW, open_value=6_000).decision
+        new = PositionPlan(side, quantity, 1_000, stop_price=stop)
+        return check_new_position(
+            new, DEFAULT_RULES, CALM, 10_000, NOW, open_positions_value=6_000
+        ).decision
 
     assert (decide(4), decide(4.01)) == (Decision.OK, Decision.BLOCK)
 
 
 def test_en_mode_avertir_le_trader_decide() -> None:
     rules = DEFAULT_RULES | {LimitKind.TOTAL_EXPOSURE: Rule(100, Mode.WARN)}
-    new = Order(Side.LONG, 11, 1_000, stop_price=999.9)
-    assert check_order(new, rules, CALM, 10_000, NOW).decision is Decision.WARN
+    new = PositionPlan(Side.LONG, 11, 1_000, stop_price=999.9)
+    assert check_new_position(new, rules, CALM, 10_000, NOW).decision is Decision.WARN
 
 
 @pytest.mark.parametrize(
@@ -69,8 +71,8 @@ def test_reglable_de_10_a_200_par_pas_de_10(value: float, accepted: bool) -> Non
 
 def test_un_tres_grand_nombre_reste_lisible() -> None:
     # 2 000 BTC pour 10 000 de capital : jamais « 1,82469e+06 % ».
-    huge = Order(Side.LONG, 2_000, 91_234.5, stop_price=91_234.49)
-    [violation] = check_order(huge, DEFAULT_RULES, CALM, 10_000, NOW).violations
+    huge = PositionPlan(Side.LONG, 2_000, 91_234.5, stop_price=91_234.49)
+    [violation] = check_new_position(huge, DEFAULT_RULES, CALM, 10_000, NOW).violations
     assert violation.message == (
         "Avec cette position, vos positions ouvertes valent 1824690 % de votre capital, "
         "votre limite est 100 %."

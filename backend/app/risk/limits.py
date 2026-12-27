@@ -88,7 +88,7 @@ def _require_aware(now: datetime) -> None:
         raise ValueError("now doit porter un fuseau horaire")
 
 
-def trading_day(now: datetime) -> date:
+def paris_date(now: datetime) -> date:
     """Le jour du gilet : la date a Paris."""
     _require_aware(now)
     return now.astimezone(PARIS).date()
@@ -101,12 +101,12 @@ def _midnight(day: date) -> datetime:
 
 def day_start(now: datetime) -> datetime:
     """Le debut du jour du gilet : minuit a Paris, au plus tard now. En UTC."""
-    return _midnight(trading_day(now))
+    return _midnight(paris_date(now))
 
 
 def week_start(now: datetime) -> datetime:
     """Le debut de la semaine du gilet : lundi a minuit, au plus tard now. En UTC."""
-    today = trading_day(now)
+    today = paris_date(now)
     return _midnight(today - timedelta(days=today.weekday()))
 
 
@@ -117,7 +117,7 @@ def next_midnight(now: datetime) -> datetime:
     zoneinfo gere les changements d'heure : minuit a Paris vaut 23:00 UTC l'hiver,
     22:00 UTC l'ete. Le changement d'heure a lieu la nuit (2 h ou 3 h), jamais a minuit.
     """
-    return _midnight(trading_day(now) + timedelta(days=1))
+    return _midnight(paris_date(now) + timedelta(days=1))
 
 
 def period_end(kind: LimitKind | None, now: datetime) -> datetime:
@@ -128,7 +128,7 @@ def period_end(kind: LimitKind | None, now: datetime) -> datetime:
     assouplirait la limite de la semaine le soir pour continuer a perdre le lendemain."""
     if kind is not LimitKind.WEEKLY_LOSS:
         return next_midnight(now)
-    today = trading_day(now)
+    today = paris_date(now)
     return _midnight(today + timedelta(days=7 - today.weekday()))
 
 
@@ -152,7 +152,7 @@ def _stricter_mode(a: Mode, b: Mode) -> Mode:
     return Mode.BLOCK if Mode.BLOCK in (a, b) else Mode.WARN
 
 
-def apply_due(state: RuleState, now: datetime) -> RuleState:
+def apply_due_change(state: RuleState, now: datetime) -> RuleState:
     """Applique le changement en attente si son heure est passee."""
     _require_aware(now)
     if state.pending is not None and now >= state.pending.effective_at:
@@ -187,7 +187,7 @@ def request_change(
     La demande remplace un changement deja en attente ; demander la regle qui
     s'appliquerait tout de suite annule l'attente.
     """
-    now_rule = _hardened(apply_due(state, now).current, requested, kind)
-    if now_rule == requested:
-        return RuleState(now_rule)
-    return RuleState(now_rule, PendingChange(requested, period_end(kind, now)))
+    immediate_rule = _hardened(apply_due_change(state, now).current, requested, kind)
+    if immediate_rule == requested:
+        return RuleState(immediate_rule)
+    return RuleState(immediate_rule, PendingChange(requested, period_end(kind, now)))

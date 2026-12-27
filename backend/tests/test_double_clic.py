@@ -17,7 +17,7 @@ from sqlmodel import Session, select
 
 from app.api import examples
 from app.models import Position
-from app.risk.check import CheckResult, check_order
+from app.risk.check import CheckResult, check_new_position
 from app.services import gilet
 from tests.changer_stop_outils import change
 from tests.conftest import TEST_DATABASE_URL, register
@@ -236,9 +236,9 @@ def test_six_clics_au_meme_instant(
 
     def slow(*args: Any) -> CheckResult:
         sleep(0.1)
-        return check_order(*args)
+        return check_new_position(*args)
 
-    monkeypatch.setattr(gilet, "check_order", slow)
+    monkeypatch.setattr(gilet, "check_new_position", slow)
     for _ in range(already):  # 7 trades sur 8 : la position ouverte atteint la limite
         seed(engine, exit_price=1_000)
     answers = together(6, lambda: click(trader))

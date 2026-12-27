@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from app.api.deps import CurrentUser, SessionDep
 from app.core.config import get_settings
 from app.models.base import as_utc
-from app.risk.alerts import Level, RiskSummary, no_data, summarize
+from app.risk.alerts import AlertLevel, RiskSummary, no_data_alert, summarize
 from app.services.market import TIMEFRAMES, Symbol, Timeframe, active_symbols, read_candles
 
 router = APIRouter(tags=["risk"])
@@ -16,7 +16,7 @@ router = APIRouter(tags=["risk"])
 
 class AlertOut(BaseModel):
     symbol: str
-    level: Level
+    level: AlertLevel
     code: str
     message: str
     value: float
@@ -85,7 +85,7 @@ def alerts(
     found: list[AlertOut] = []
     for symbol in active_symbols(session):
         summary = _summary(session, symbol, timeframe, window)
-        raised = summary.alerts if summary else [no_data(symbol, timeframe)]
+        raised = summary.alerts if summary else [no_data_alert(symbol, timeframe)]
         found.extend(AlertOut(**a.__dict__) for a in raised)
     order = {"critical": 0, "warning": 1, "stale": 2}
     return sorted(found, key=lambda a: order[a.level])
