@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal, Self
+from uuid import UUID
 
 from fastapi import APIRouter, Body, HTTPException, Path, Query, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -62,6 +63,11 @@ class AccountOut(BaseModel):
 
 class PositionIn(OrderIn):
     acknowledge_warnings: bool = False
+    client_order_id: UUID | None = Field(
+        None,
+        description="Choisi par le front, un par position a ouvrir : renvoyer le meme rend la "
+        "position deja ouverte au lieu d'en ouvrir une seconde",
+    )
 
 
 class LevelsIn(BaseModel):
@@ -136,7 +142,7 @@ def _position_out(position: Position, prices: Mapping[str, Price]) -> PositionOu
     live = prices.get(position.symbol) if position.status == "open" else None
     price = live.price if live else position.exit_price
     pnl = portfolio.pnl_at(position, price) if price is not None else None
-    fields = position.model_dump(exclude={"user_id", "opened_at", "closed_at"})
+    fields = position.model_dump(exclude={"user_id", "opened_at", "closed_at", "client_order_id"})
     return PositionOut(
         **fields,
         opened_at=as_utc(position.opened_at),
@@ -219,7 +225,7 @@ def open_position(
 
     409 `risk_blocked` : une limite en mode bloquer est depassee. 409 `risk_warning` :
     renvoyer la demande avec `acknowledge_warnings` si le trader confirme. Le controle
-    complet est dans `details`."""
+    complet est dans `details`. Un `client_order_id` protege du double clic."""
     position = gilet.open_position(
         session,
         user_id_of(user),
@@ -227,6 +233,7 @@ def open_position(
         body.acknowledge_warnings,
         prices,
         datetime.now(UTC),
+        body.client_order_id,
     )
     return _position_out(position, prices.known([position.symbol]))
 

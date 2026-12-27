@@ -36,6 +36,11 @@ POSITIONS = ORDERS | {
     "confirmee": _example(
         "Trop de risque, avertissement accepte", **_RISKY, acknowledge_warnings=True
     ),
+    "double_clic": _example(
+        "Double clic : a envoyer deux fois, une seule position s'ouvre",
+        **_SMALL,
+        client_order_id="c7f1e2a4-0b6d-4a8e-9d55-3f2b1c9e7a10",
+    ),
 }
 
 # Pour une position prise avec les exemples ci-dessus : des achats. Pas d'exemple avec null, qui

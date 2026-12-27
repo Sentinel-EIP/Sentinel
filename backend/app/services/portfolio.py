@@ -7,6 +7,7 @@ par son seul identifiant.
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy import case
@@ -114,6 +115,14 @@ def still_open(session: Session, user_id: int, position_id: int) -> Position:
     if position.status != "open":
         raise HTTPException(status.HTTP_409_CONFLICT, "Position deja fermee")
     return position
+
+
+def find_by_client_order(session: Session, user_id: int, client_order_id: UUID) -> Position | None:
+    """La position que ce trader a deja ouverte avec cet identifiant, fermee depuis ou non."""
+    query = select(Position).where(
+        Position.user_id == user_id, Position.client_order_id == client_order_id
+    )
+    return session.exec(query).one_or_none()
 
 
 def pnl_at(position: Position, price: float) -> float:
