@@ -77,7 +77,7 @@ def find_invitation(session: Session, token: str) -> Invitation | None:
     ).first()
 
 
-def valid_invitation(session: Session, token: str) -> Invitation | None:
+def find_valid_invitation(session: Session, token: str) -> Invitation | None:
     """L'invitation de ce jeton si elle est encore utilisable, sinon None."""
     invitation = find_invitation(session, token)
     if invitation is None or invitation_status(invitation) != "pending":
@@ -227,7 +227,7 @@ def close_password_resets(session: Session, user_id: int) -> None:
     )
 
 
-def valid_password_reset(session: Session, token: str) -> PasswordReset | None:
+def find_valid_password_reset(session: Session, token: str) -> PasswordReset | None:
     reset = session.get(PasswordReset, token_hash(token))
     if reset is None or reset.used_at is not None or as_utc(reset.expires_at) <= utcnow():
         return None

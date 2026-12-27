@@ -39,7 +39,7 @@ def send(to: str, subject: str, body: str) -> bool:
     return True
 
 
-def invitation(to: str, url: str, days: int) -> bool:
+def send_invitation(to: str, url: str, days: int) -> bool:
     return send(
         to,
         "Votre invitation a la beta de Sentinel",
@@ -49,7 +49,7 @@ def invitation(to: str, url: str, days: int) -> bool:
     )
 
 
-def password_reset(to: str, url: str, minutes: int) -> bool:
+def send_password_reset(to: str, url: str, minutes: int) -> bool:
     return send(
         to,
         "Reinitialisation de votre mot de passe Sentinel",

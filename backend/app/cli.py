@@ -36,14 +36,14 @@ def inviter(address: str, is_admin: bool) -> str:
         audit.record(session, "invitation_created", None, invitation_id=invitation.id, cli=True)
         session.commit()
         url = accounts.link("inscription", token)
-        sent = email.invitation(invitation.email, url, get_settings().INVITATION_DAYS)
+        sent = email.send_invitation(invitation.email, url, get_settings().INVITATION_DAYS)
     role = "admin" if is_admin else "testeur"
     print(f"Invitation {role} pour {invitation.email}, email {'envoye' if sent else 'non envoye'}")
     print(url)
     return url
 
 
-def activer(address: str, active: bool) -> None:
+def changer_acces(address: str, active: bool) -> None:
     with Session(engine) as session:
         user = accounts.find_user(session, address)
         if user is None:
@@ -88,7 +88,7 @@ def main(argv: list[str] | None = None) -> None:
     elif args.command == "role":
         changer_role(args.email, args.role == "admin")
     else:
-        activer(args.email, args.command == "reactiver")
+        changer_acces(args.email, args.command == "reactiver")
 
 
 if __name__ == "__main__":
