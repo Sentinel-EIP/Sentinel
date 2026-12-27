@@ -51,3 +51,35 @@ async def test_le_service_surveille_pendant_que_les_prix_tournent(
     await asyncio.wait_for(checked.wait(), 2)
     os.kill(os.getpid(), signal.SIGTERM)  # docker stop
     await asyncio.wait_for(task, 2)  # la surveillance s'arrete avec le reste
+
+
+async def test_un_echec_des_limites_ne_ralentit_pas_les_stops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Le service lance aussi la surveillance des pertes. En echec, elle attend avant de
+    reessayer ; les stops, eux, continuent chaque seconde."""
+    failed, checked = asyncio.Event(), asyncio.Event()
+    loop, passes = asyncio.get_running_loop(), 0
+    monkeypatch.setattr(exits, "RETRY_AFTER", 3600)
+
+    async def fake_run(*_: Any) -> None:
+        await asyncio.sleep(3600)
+
+    def close(_: Any) -> None:
+        nonlocal passes
+        passes += failed.is_set()
+        if passes == 3:
+            loop.call_soon_threadsafe(checked.set)
+
+    def note(_: Any) -> None:
+        loop.call_soon_threadsafe(failed.set)
+        raise ConnectionError("base injoignable")
+
+    monkeypatch.setattr(runner.Redis, "from_url", lambda _url: fakeredis.FakeAsyncRedis())
+    monkeypatch.setattr(runner, "run", fake_run)
+    monkeypatch.setattr(runner, "close_now", close)
+    monkeypatch.setattr(runner, "note_now", note)
+    task = asyncio.create_task(runner.serve())
+    await asyncio.wait_for(checked.wait(), 2)
+    os.kill(os.getpid(), signal.SIGTERM)
+    await asyncio.wait_for(task, 2)

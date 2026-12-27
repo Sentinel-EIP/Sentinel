@@ -35,15 +35,22 @@ def known_prices(
     return found
 
 
+def available_prices(
+    session: Session, prices: LatestPrices, symbols: Iterable[str], now: datetime
+) -> dict[str, Price]:
+    """Prix du moment de chaque actif suivi ; un actif retire du suivi garde son dernier prix
+    connu. Un symbole dont le prix manque ou est perime est absent du resultat."""
+    wanted = set(symbols)
+    live = wanted & set(active_symbols(session, get_settings().FEED_PROVIDER))
+    return prices.recent(live, now) | known_prices(session, prices, wanted - live)
+
+
 def current_prices(
     session: Session, prices: LatestPrices, symbols: Iterable[str], now: datetime
 ) -> dict[str, Price]:
-    """Pour decider : prix du moment de chaque actif suivi, ou 503 `price_unavailable`.
-    Un actif retire du suivi garde son dernier prix connu."""
+    """Pour decider : tous ces prix (available_prices), ou 503 `price_unavailable`."""
     wanted = set(symbols)
-    live = wanted & set(active_symbols(session, get_settings().FEED_PROVIDER))
-    found = prices.fresh(live, now)
-    retired = known_prices(session, prices, wanted - live)
-    for symbol in sorted(wanted - live - retired.keys()):
+    found = available_prices(session, prices, wanted, now)
+    for symbol in sorted(wanted - found.keys()):
         raise price_unavailable(symbol)
-    return found | retired
+    return found
