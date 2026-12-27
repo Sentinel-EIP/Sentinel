@@ -55,6 +55,8 @@ LEVELS = {
     ),
 }
 
+CLOSE = {"tout": _example("Toute la position : rien a envoyer")}
+
 RULES = {
     "durcir": _example("Un pourcentage ou un nombre de trades", value=2, mode="block"),
     "exposition": _example("max_total_exposure_pct : de 10 en 10", value=50, mode="block"),

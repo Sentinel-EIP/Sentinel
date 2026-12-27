@@ -4,9 +4,10 @@
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Annotated, Any
+from uuid import UUID
 
 from fastapi import APIRouter, Body, Query
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from sqlmodel import col, select
 
 from app.api import examples
@@ -50,17 +51,35 @@ class RuleOut(BaseModel):
     pending: PendingOut | None
 
 
-class RuleIn(BaseModel):
+class StrictIn(BaseModel):
+    """Une demande du trader. Un champ inconnu est refuse (422) : ignorer « stopPrice », ecrit
+    a la place de « stop_price », ouvrirait une position sans stop sans que personne le voie."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class RuleIn(StrictIn):
     value: float = Field(allow_inf_nan=False)
     mode: Mode
 
 
-class OrderIn(BaseModel):
+class OrderIn(StrictIn):
+    """Le meme corps pour controler (/risk/check) et pour ouvrir (/portfolio/positions)."""
+
     symbol: Symbol
     side: Side
     quantity: Quantity = Field(description="En unites de l'actif : 0.05 = 0,05 BTC, pas des lots")
     stop_price: Price | None = None
     target_price: Price | None = None
+    acknowledge_warnings: bool = Field(
+        False,
+        description="Le trader a vu les avertissements et confirme. Sans effet dans /risk/check",
+    )
+    client_order_id: UUID | None = Field(
+        None,
+        description="Choisi par le front, un par position a ouvrir : renvoyer le meme rend la "
+        "position deja ouverte au lieu d'en ouvrir une seconde. Sans effet dans /risk/check",
+    )
 
     def to_request(self) -> gilet.Request:
         return gilet.Request(
