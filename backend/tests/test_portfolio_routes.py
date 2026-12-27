@@ -109,8 +109,9 @@ def test_un_blocage_ne_se_passe_pas_outre(trader: TestClient, engine: Engine) ->
 def test_les_trades_et_pertes_d_hier_ne_bloquent_pas_aujourd_hui(
     trader: TestClient, engine: Engine
 ) -> None:
+    # 8 x 50 = 4 % de perte hier : au-dessus de la limite du jour, sous celle de la semaine.
     for _ in range(8):
-        seed(engine, exit_price=900, opened_at=yesterday(), closed_at=yesterday())
+        seed(engine, exit_price=950, opened_at=yesterday(), closed_at=yesterday())
     assert _open(trader).status_code == 201
 
 

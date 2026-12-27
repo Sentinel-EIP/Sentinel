@@ -14,8 +14,8 @@ from app.api.deps import CurrentUser, SessionDep, user_id_of
 from app.core.errors import out_of_bounds
 from app.feed.latest import PricesDep
 from app.models import RiskCheck
-from app.risk.check import DayState, Decision, Side, StopIssue, blocked_until, daily_limit_reached
-from app.risk.limits import BOUNDS, DAILY_KINDS, LimitKind, Mode, Rule, RuleState
+from app.risk.check import DayState, Decision, Side, StopIssue, blocked_until, limit_reached
+from app.risk.limits import BOUNDS, PERIOD_KINDS, LimitKind, Mode, Rule, RuleState
 from app.services import evaluation, gilet, loss_block, portfolio, risk_rules
 from app.services.market import Symbol
 from app.services.pricing import known_prices
@@ -44,7 +44,7 @@ class RuleOut(BaseModel):
     kind: LimitKind
     value: float
     mode: Mode
-    reached: bool  # limite du jour atteinte, quel que soit son mode
+    reached: bool  # limite du jour ou de la semaine atteinte, quel que soit son mode
     blocking: bool  # atteinte, en mode bloquer : aucune position ne s'ouvre
     blocked_until: datetime | None
     pending: PendingOut | None
@@ -125,13 +125,13 @@ def _rule_out(
     kind: LimitKind, state: RuleState, day: DayState, capital: float, now: datetime
 ) -> RuleOut:
     rule, pending = state.current, state.pending
-    daily = kind in DAILY_KINDS
-    until = blocked_until(kind, rule, day, capital, now) if daily else None
+    counts = kind in PERIOD_KINDS
+    until = blocked_until(kind, rule, day, capital, now) if counts else None
     return RuleOut(
         kind=kind,
         value=rule.value,
         mode=rule.mode,
-        reached=daily and daily_limit_reached(kind, rule, day, capital),
+        reached=counts and limit_reached(kind, rule, day, capital),
         blocking=until is not None,
         blocked_until=until,
         pending=PendingOut(**pending.rule.__dict__, effective_at=pending.effective_at)
@@ -160,9 +160,11 @@ def rules(user: CurrentUser, session: SessionDep, prices: PricesDep) -> list[Rul
     now, uid = datetime.now(UTC), user_id_of(user)
     day, capital = _today(session, uid, prices, now)
     states = risk_rules.rule_states(session, uid, now)
-    if loss_block.to_note(states[LimitKind.DAILY_LOSS].current, day, capital, now):
+    current = {kind: state.current for kind, state in states.items()}
+    if loss_block.to_note(current, day, capital, now):
         loss_block.note(session, uid, prices, now)
         session.commit()
+        # Relu meme si rien n'est note : une position a pu se fermer pendant la lecture.
         day, capital = _today(session, uid, prices, now)
     return [_rule_out(kind, state, day, capital, now) for kind, state in states.items()]
 
@@ -176,7 +178,8 @@ def change_rule(
     prices: PricesDep,
 ) -> RuleOut:
     """Regle une limite. Durcir s'applique tout de suite, assouplir au minuit suivant
-    (heure de Paris) : `pending` dit alors quand."""
+    (heure de Paris), ou au lundi suivant pour la perte de la semaine : `pending` dit
+    alors quand."""
     bounds = BOUNDS[kind]
     if not bounds.accepts(body.value):
         message = f"Entre {bounds.minimum:g} et {bounds.maximum:g}, par pas de {bounds.step:g}"
@@ -187,7 +190,7 @@ def change_rule(
     day, capital = _today(session, uid, prices, now)
     rule = Rule(bounds.snap(body.value), body.mode)
     state = risk_rules.change_rule(session, uid, kind, rule, now)
-    if kind is LimitKind.DAILY_LOSS and loss_block.note(session, uid, prices, now):
+    if kind in loss_block.COLUMNS and loss_block.note(session, uid, prices, now):
         day, capital = _today(session, uid, prices, now)
     session.commit()
     return _rule_out(kind, state, day, capital, now)

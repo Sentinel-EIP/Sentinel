@@ -155,6 +155,7 @@ maquette que les testeurs ont vue. Les écarts voulus sont signalés.
   "capital": 10000.0, "currency": "USDC", "equity": 10120.5,
   "realized_pnl": 150.0, "unrealized_pnl": -29.5,
   "today": { "date": "2026-12-19", "trades": 3, "loss_pct": 0.8, "open_positions": 1 },
+  "week": { "start": "2026-12-14", "loss_pct": 2.1 },
   "pending": null,
   "at_stake": 161.7
 }
@@ -166,10 +167,13 @@ maquette que les testeurs ont vue. Les écarts voulus sont signalés.
 - **Monter son capital assouplit les limites en %** : avec 10 fois plus de
   capital, une perte de 3 % devient 0,3 %. Une hausse attend donc le minuit
   suivant, comme tout assouplissement, et `pending` dit laquelle et quand
-  (`{ "capital": 100000, "effective_at": "2026-12-19T23:00:00Z" }`). Exception :
+  (`{ "capital": 100000, "effective_at": "2026-12-19T23:00:00Z" }`). Pour la perte de la
+  semaine, elle ne compte qu'à partir du lundi suivant (5.2). Exception :
   tant que le trader n'a jamais ouvert de position, elle est immédiate, pour
-  corriger une erreur de saisie. Une baisse est toujours immédiate. Une nouvelle
-  demande remplace celle en attente.
+  corriger une erreur de saisie. Une nouvelle demande remplace celle en attente.
+- **Une baisse est toujours immédiate**, et fait monter la perte en %. Si une limite de perte
+  est alors touchée, le blocage tient jusqu'à minuit, ou lundi pour la semaine : faire
+  confirmer une forte baisse évite qu'un zéro oublié bloque le trader.
 - `equity` = capital + gains réalisés + gains latents (affichage seulement).
 - `at_stake` : le « montant en jeu » de la maquette (#58) : la perte si tous
   les stops des positions ouvertes étaient touchés, au prix du moment. Sans
@@ -195,6 +199,9 @@ maquette que les testeurs ont vue. Les écarts voulus sont signalés.
   d'une autre position : −400 et +400 en cours font 400 de perte (**précisé le
   25/12**). `unrealized_pnl`, lui, reste la somme de toutes les positions. Écart voulu avec la maquette, qui ne compte que le
   réalisé : sinon on évite la limite en gardant une position perdante ouverte.
+- **Perte de la semaine** (`week.loss_pct`, ajoutée le 26/12) : le même calcul, sur les
+  positions fermées depuis lundi 0 h, heure de Paris (`week.start`). À montrer au trader à
+  côté de sa limite : un blocage de plusieurs jours ne doit pas être une surprise.
 
 ### 5.2 Les règles du trader
 
@@ -206,35 +213,48 @@ Chaque limite a une **valeur** et un **mode** choisi par le trader :
 | `max_risk_per_trade_pct` | % du capital (1) | `warn` | le risque de **cette** position dépasse la limite |
 | `max_daily_trades` | nombre (8) | `block` | les trades du jour ont **atteint** la limite (8 sur 8 : le 9e est refusé) |
 | `max_daily_loss_pct` | % du capital (3) | `block` | la perte du jour a **atteint** la limite |
+| `max_weekly_loss_pct` | % du capital (6) | `block` | la perte de la semaine a **atteint** la limite |
 | `max_total_exposure_pct` | % du capital (100) | `block` | la valeur des positions ouvertes, **avec celle-ci**, dépasse la limite |
 | `require_stop` | 1 = activé, 0 = arrêté (0) | `block` | cette position n'a pas de stop, ou un stop du mauvais côté du prix |
 
-**Un blocage par la perte du jour tient jusqu'à minuit**, même si la perte repasse
-ensuite sous la limite (le prix remonte, un trade gagnant est fermé) : la limite
-sert à s'arrêter une fois touchée. Il est retenu dès que l'API l'a constaté
+**Un blocage par la perte du jour tient jusqu'à minuit, celui de la semaine jusqu'au
+lundi suivant**, même si la perte repasse ensuite sous la limite (le prix remonte, un
+trade gagnant est fermé) : la limite sert à s'arrêter une fois touchée. Il est retenu dès que l'API l'a constaté
 (`GET /portfolio/account`, `GET /risk/rules`, `POST /risk/check`, une ouverture ou une
 fermeture), avec les prix du
 moment : si le flux est coupé, seule la perte déjà réalisée peut le déclencher. En mode
 `warn`, rien n'est retenu : l'avertissement suit la perte du moment.
 
-La perte latente d'une position gardée ouverte compte **chaque jour**. Si elle atteint la
-limite à elle seule, le blocage revient après minuit tant que la position reste ouverte :
-le message de la limite le dit.
+La perte latente d'une position gardée ouverte compte **chaque jour** et **chaque
+semaine**. Si elle atteint la limite à elle seule, le blocage revient après minuit (ou
+lundi) tant que la position reste ouverte : le message de la limite le dit.
 
 Ces limites existent toujours, avec leurs valeurs par défaut entre parenthèses
-(celles de la maquette, sauf l'exposition totale et le stop obligatoire, qu'elle
-n'a pas) ; le trader les règle, dans ces bornes (hors bornes : 422) :
+(celles de la maquette, sauf la perte de la semaine, l'exposition totale et le stop
+obligatoire, qu'elle n'a pas) ; le trader les règle, dans ces bornes (hors bornes : 422) :
 
 | `kind` | Minimum | Maximum | Pas |
 |---|---|---|---|
 | `max_risk_per_trade_pct` | 0.5 | 5 | 0.5 |
 | `max_daily_trades` | 1 | 30 | 1 |
 | `max_daily_loss_pct` | 1 | 10 | 0.5 |
+| `max_weekly_loss_pct` | 1 | 20 | 0.5 |
 | `max_total_exposure_pct` | 10 | 200 | 10 |
 | `require_stop` | 0 | 1 | 1 |
 
-Prévue par #197 et déjà acceptée par la base, mais pas encore codée (422 pour
-l'instant) : `max_weekly_loss_pct` (perte de la semaine).
+**Perte de la semaine** (`max_weekly_loss_pct`, ajoutée le 26/12) : sans elle, perdre
+3 % chaque jour ne bloque que jusqu'à minuit, et fait 15 % en cinq jours. Avec un capital
+de 10 000 $ et la limite par défaut, le trader s'arrête à 600 $ de perte depuis lundi.
+- La semaine va du lundi 0 h au lundi suivant 0 h, heure de Paris.
+- **L'assouplir attend le lundi suivant**, pas minuit : sinon on l'assouplit le soir et on
+  continue à perdre le lendemain. La durcir s'applique tout de suite : sous sa perte du
+  moment, elle bloque aussitôt jusqu'à lundi. Le front peut prévenir avant, avec
+  `week.loss_pct`.
+- Rien n'oblige à la garder au-dessus de celle du jour : la première atteinte bloque.
+- **Déclarer plus de capital ne l'élargit pas avant lundi** : elle se calcule sur le capital
+  du début de la semaine, ou sur le capital en vigueur s'il est plus petit. Sinon, passer de
+  10 000 à 20 000 $ le mardi soir ferait tomber une perte de 600 $ de 6 à 3 % dès mercredi.
+  `week.loss_pct` et le message en tiennent compte.
 
 **Stop obligatoire** (`require_stop`, ajouté le 26/12) : arrêté par défaut. Le trader
 qui l'active s'engage à mettre un stop sur chaque position. Sans lui, une petite
@@ -266,13 +286,13 @@ une nouvelle position est refusée.
 | `GET /risk/rules` | toutes les limites en vigueur, leur état du jour et les changements en attente |
 | `PUT /risk/rules/{kind}` | `{ "value": 2, "mode": "block" }` |
 
-`reached` : la limite **du jour** est atteinte, quel que soit son mode. `blocking` : elle
+`reached` : la limite **du jour ou de la semaine** est atteinte, quel que soit son mode. `blocking` : elle
 l'est en mode `block`, plus aucune position ne s'ouvre avant `blocked_until`. Toujours
 `false` pour une limite qui juge chaque position : `/risk/check` le dit.
 
 **Le garde-fou anti-contournement (décidé le 20/12) : durcir s'applique tout
 de suite, assouplir s'applique au minuit suivant** (heure de Paris), blocage
-ou non.
+ou non. Pour `max_weekly_loss_pct`, au lundi suivant.
 - durcir = baisser un seuil, passer de `warn` à `block`, activer le stop obligatoire ;
 - assouplir = monter un seuil, passer de `block` à `warn` ; la réponse donne
   `pending.effective_at`, et la règle en vigueur tient jusque-là. Un nouveau
@@ -281,7 +301,8 @@ ou non.
 - un changement qui fait les deux (baisser le seuil et passer en `warn`)
   durcit tout de suite ce qui durcit, et met le reste en attente : de 3 %
   `block` à 2 % `warn`, la règle devient 2 % `block` tout de suite, et
-  `pending` = 2 % `warn` au minuit suivant.
+  `pending` = 2 % `warn` au minuit suivant. Dans l'autre sens, de 6 % `warn` à
+  10 % `block`, elle devient 6 % `block` : avec 7 % de perte, elle bloque aussitôt.
 
 Pourquoi cette règle plutôt que celle de la maquette : la maquette ne diffère
 un changement que **pendant un blocage**. Elle laisse un trou, noté par sa
@@ -328,8 +349,8 @@ le verdict **avant** le clic. Rien n'est ouvert.
 
 - `decision` : `ok` (aucune limite dépassée), `warn` (seulement des limites en
   mode avertir), `block` (au moins une limite en mode bloquer).
-- `unblocks_at` (demandé dans #197) : l'heure de déblocage d'une limite du jour
-  en mode `block`, le minuit suivant. `null` en mode `warn`, et pour
+- `unblocks_at` (demandé dans #197) : l'heure de déblocage d'une limite du jour (le
+  minuit suivant) ou de la semaine (lundi 0 h) en mode `block`. `null` en mode `warn`, et pour
   `max_risk_per_trade_pct`, `max_total_exposure_pct` et `require_stop` : aucune heure ne
   lève ce blocage, il faut réduire la position (ou en fermer une autre, pour
   l'exposition), ou mettre un stop.
@@ -361,8 +382,8 @@ le verdict **avant** le clic. Rien n'est ouvert.
 À l'ouverture, le serveur refait le contrôle (le prix a pu bouger) :
 - `block` : **409**, `code` = `risk_blocked`, le contrôle complet dans
   `details` ; rien n'est ouvert. Le gilet n'a pas de bouton « passer outre »
-  (maquette : « Ajouter » désactivé, avec la raison). Une limite du jour tient jusqu'à
-  `unblocks_at` ; une limite sur la position elle-même (`unblocks_at` à `null`) se lève en
+  (maquette : « Ajouter » désactivé, avec la raison). Une limite du jour ou de la semaine
+  tient jusqu'à `unblocks_at` ; une limite sur la position elle-même (`unblocks_at` à `null`) se lève en
   réduisant la position ou en lui mettant un stop.
 - `warn` sans `acknowledge_warnings` : **409**, `code` = `risk_warning`, le
   contrôle dans `details`. Le front montre les avertissements, puis renvoie la

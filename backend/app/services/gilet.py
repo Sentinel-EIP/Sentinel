@@ -19,7 +19,7 @@ from app.risk.limits import LimitKind
 from app.services import loss_block, portfolio
 from app.services.market import active_symbols
 from app.services.pricing import current_prices
-from app.services.risk_rules import rule_states
+from app.services.risk_rules import current_rules
 
 # Montant maximal qu'une colonne Numeric(20, 8) peut garder : sans cette borne, le
 # journal d'une position demesuree echouait en 500.
@@ -41,7 +41,7 @@ class Request:
 class Verdict:
     price: Price
     result: CheckResult
-    loss_to_note: bool  # la perte du jour bloque : a retenir jusqu'a minuit (loss_block)
+    loss_to_note: bool  # une limite de perte bloque : a retenir jusqu'au bout (loss_block)
     risk_limit_pct: float  # la limite de risque par trade en vigueur
     daily_loss_share: float  # part de la limite de perte du jour consommee, 1 = atteinte
 
@@ -64,7 +64,7 @@ def control(
     session: Session, user_id: int, request: Request, prices: LatestPrices, now: datetime
 ) -> Verdict:
     """Le verdict du gilet au prix du moment. N'ouvre rien et n'ecrit rien : l'appelant
-    note un blocage par la perte du jour (`loss_to_note`)."""
+    note un blocage par la perte (`loss_to_note`)."""
     account = portfolio.get_account(session, user_id)
     if account is None:
         raise HTTPException(
@@ -85,18 +85,17 @@ def control(
     losses = portfolio.unrealized_losses(positions, now_prices)
     day = portfolio.day_state(session, account, losses, now)
     capital = portfolio.capital_at(account, now)
-    rules = {kind: s.current for kind, s in rule_states(session, user_id, now).items()}
+    rules = current_rules(session, user_id, now)
     exposed = portfolio.open_value(positions, now_prices)
     result = check_order(order, rules, day, capital, now, exposed)
     if result.amount_at_risk >= MAX_AMOUNT:
         raise out_of_bounds("quantity", "Montant en jeu trop grand, reduisez la quantite")
-    loss_rule = rules[LimitKind.DAILY_LOSS]
     return Verdict(
         price,
         result,
-        loss_to_note=loss_block.to_note(loss_rule, day, capital, now),
+        loss_to_note=bool(loss_block.to_note(rules, day, capital, now)),
         risk_limit_pct=rules[LimitKind.RISK_PER_TRADE].value,
-        daily_loss_share=daily_loss_share(loss_rule, day, capital),
+        daily_loss_share=daily_loss_share(rules[LimitKind.DAILY_LOSS], day, capital),
     )
 
 
@@ -191,7 +190,7 @@ def settle(
     position.status, position.exit_price = "closed", price
     position.closed_at, position.close_reason = now, reason
     session.add(position)
-    # La perte qu'on vient de realiser peut toucher la limite, et un gain realise juste
+    # La perte qu'on vient de realiser peut toucher une limite, et un gain realise juste
     # apres l'effacerait.
     loss_block.note(session, position.user_id, prices, now)
     session.commit()

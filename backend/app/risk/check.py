@@ -9,8 +9,8 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 
-from app.risk.limits import DAILY_KINDS, EPSILON, LimitKind, Mode, Rule, next_midnight
-from app.risk.messages import COMES_BACK, NO_STOP, USELESS_STOP, limit_message
+from app.risk.limits import EPSILON, PERIOD_KINDS, LimitKind, Mode, Rule, period_end
+from app.risk.messages import BEFORE_RAISE, COMES_BACK, NO_STOP, USELESS_STOP, limit_message
 
 
 class Side(StrEnum):
@@ -78,7 +78,7 @@ def reward_risk_ratio(order: Order) -> float | None:
 
 @dataclass(frozen=True)
 class DayState:
-    """La journee du trader a Paris : trades pris et resultat du jour."""
+    """La journee du trader a Paris, et sa semaine : trades pris et resultats."""
 
     trades: int
     realized_pnl: float
@@ -87,30 +87,59 @@ class DayState:
     # La limite de perte a deja bloque le trader aujourd'hui : elle reste atteinte
     # jusqu'a minuit, meme si le prix remonte.
     loss_already_blocked: bool = False
+    # La semaine, depuis lundi : resultat des positions fermees (aujourd'hui compris), et
+    # limite deja touchee, comme ci-dessus.
+    week_realized_pnl: float = 0.0
+    week_loss_already_blocked: bool = False
+    # Le capital qui sert a la semaine : une hausse n'y compte qu'a partir du lundi suivant.
+    # None : le capital en vigueur.
+    week_capital: float | None = None
+
+    def already_blocked(self, kind: LimitKind) -> bool:
+        if kind is LimitKind.WEEKLY_LOSS:
+            return self.week_loss_already_blocked
+        return kind is LimitKind.DAILY_LOSS and self.loss_already_blocked
 
 
-def day_loss_pct(day: DayState, capital: float) -> float:
-    """Perte du jour en % du capital declare : realise du jour + perte latente des
-    positions ouvertes (decide le 20/12). Un jour en gain vaut 0.
+def _loss_pct(realized: float, unrealized: float, capital: float) -> float:
+    """Perte en % du capital declare : resultat des positions fermees + perte latente des
+    positions ouvertes (decide le 20/12). Une periode en gain vaut 0.
 
     Un gain latent ne compte pas : il peut disparaitre, et effacerait une perte deja
     prise juste assez longtemps pour ouvrir une position de plus."""
-    loss = -(day.realized_pnl + min(day.unrealized_pnl, 0.0))
+    loss = -(realized + min(unrealized, 0.0))
     return max(0.0, loss) / capital * 100  # 0.0 en premier : jamais « -0.0 »
 
 
-def daily_limit_reached(kind: LimitKind, rule: Rule, day: DayState, capital: float) -> bool:
-    """Une limite du jour est atteinte des que le compteur egale le seuil (8 sur 8)."""
+def day_loss_pct(day: DayState, capital: float) -> float:
+    return _loss_pct(day.realized_pnl, day.unrealized_pnl, capital)
+
+
+def week_loss_pct(day: DayState, capital: float) -> float:
+    return _loss_pct(day.week_realized_pnl, day.unrealized_pnl, day.week_capital or capital)
+
+
+def _period_value(kind: LimitKind, day: DayState, capital: float) -> float:
+    """Ce que le trader a deja consomme d'une limite du jour ou de la semaine."""
     if kind is LimitKind.DAILY_TRADES:
-        return day.trades >= rule.value
+        return day.trades
     if kind is LimitKind.DAILY_LOSS:
-        return day.loss_already_blocked or day_loss_pct(day, capital) >= rule.value - EPSILON
-    raise ValueError(f"{kind} n'est pas une limite du jour")
+        return day_loss_pct(day, capital)
+    if kind is LimitKind.WEEKLY_LOSS:
+        return week_loss_pct(day, capital)
+    raise ValueError(f"{kind} n'est pas une limite du jour ou de la semaine")
+
+
+def limit_reached(kind: LimitKind, rule: Rule, day: DayState, capital: float) -> bool:
+    """Une limite du jour ou de la semaine est atteinte des que le compteur egale le seuil
+    (8 sur 8), et le reste jusqu'au bout si elle a deja bloque."""
+    value = _period_value(kind, day, capital)
+    return day.already_blocked(kind) or value >= rule.value - EPSILON
 
 
 def daily_loss_share(rule: Rule, day: DayState, capital: float) -> float:
     """Part de la limite de perte du jour deja consommee : 1 des qu'elle est atteinte."""
-    if daily_limit_reached(LimitKind.DAILY_LOSS, rule, day, capital):
+    if limit_reached(LimitKind.DAILY_LOSS, rule, day, capital):
         return 1.0
     return day_loss_pct(day, capital) / rule.value
 
@@ -118,9 +147,9 @@ def daily_loss_share(rule: Rule, day: DayState, capital: float) -> float:
 def blocked_until(
     kind: LimitKind, rule: Rule, day: DayState, capital: float, now: datetime
 ) -> datetime | None:
-    """Fin du blocage d'une limite du jour atteinte en mode bloquer : le minuit suivant."""
-    if daily_limit_reached(kind, rule, day, capital) and rule.mode is Mode.BLOCK:
-        return next_midnight(now)
+    """Fin du blocage d'une limite du jour ou de la semaine atteinte en mode bloquer."""
+    if limit_reached(kind, rule, day, capital) and rule.mode is Mode.BLOCK:
+        return period_end(kind, now)
     return None
 
 
@@ -131,7 +160,7 @@ class Violation:
     limit: float
     value: float
     message: str
-    # Fin du blocage : le minuit suivant pour une limite du jour en mode bloquer.
+    # Fin du blocage : pour une limite du jour ou de la semaine en mode bloquer.
     # None en mode avertir, et pour une limite sur la position elle-meme : aucune heure ne
     # la leve, il faut reduire la position, en fermer une autre ou mettre un stop.
     unblocks_at: datetime | None = None
@@ -169,7 +198,7 @@ def check_order(
     violations = (
         *_stop_violations(risk.stop_issue, rules[LimitKind.REQUIRE_STOP]),
         *_position_violations(risk_pct, exposure_pct, rules),
-        *_daily_violations(rules, day, capital, now),
+        *_period_violations(rules, day, capital, now),
     )
     return CheckResult(
         decision=_decision(violations),
@@ -204,26 +233,24 @@ def _position_violations(
     ]
 
 
-def _daily_violations(
+def _period_violations(
     rules: Mapping[LimitKind, Rule], day: DayState, capital: float, now: datetime
 ) -> list[Violation]:
+    # La perte latente seule : la ou elle atteint la limite, attendre ne change rien.
+    latent_pct = _loss_pct(0.0, day.unrealized_pnl, capital)
     found = []
-    for kind in DAILY_KINDS:
+    for kind in PERIOD_KINDS:
         rule = rules[kind]
-        if daily_limit_reached(kind, rule, day, capital):
-            value = day.trades if kind is LimitKind.DAILY_TRADES else day_loss_pct(day, capital)
+        if limit_reached(kind, rule, day, capital):
             until = blocked_until(kind, rule, day, capital, now)
-            violation = _violation(kind, rule, value, until)
-            if kind is LimitKind.DAILY_LOSS and _comes_back_tomorrow(rule, day, capital):
-                violation = replace(violation, message=f"{violation.message} {COMES_BACK}")
-            found.append(violation)
+            violation = _violation(kind, rule, _period_value(kind, day, capital), until)
+            notes = [violation.message]
+            if kind in COMES_BACK and latent_pct >= rule.value - EPSILON:
+                notes.append(COMES_BACK[kind])
+            if kind is LimitKind.WEEKLY_LOSS and (day.week_capital or capital) < capital:
+                notes.append(BEFORE_RAISE)
+            found.append(replace(violation, message=" ".join(notes)))
     return found
-
-
-def _comes_back_tomorrow(rule: Rule, day: DayState, capital: float) -> bool:
-    """La perte latente atteint la limite a elle seule : sans fermer, minuit ne change rien."""
-    latent = DayState(trades=0, realized_pnl=0.0, unrealized_pnl=day.unrealized_pnl)
-    return day_loss_pct(latent, capital) >= rule.value - EPSILON
 
 
 def _decision(violations: tuple[Violation, ...]) -> Decision:

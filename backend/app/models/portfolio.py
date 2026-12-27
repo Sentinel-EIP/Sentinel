@@ -42,6 +42,11 @@ class PaperAccount(SQLModel, table=True):
             "(pending_capital IS NULL) = (pending_effective_at IS NULL)",
             name="ck_paper_accounts_pending_complete",
         ),
+        CheckConstraint("week_capital > 0", name="ck_paper_accounts_week_capital"),
+        CheckConstraint(
+            "(week_capital IS NULL) = (week_capital_until IS NULL)",
+            name="ck_paper_accounts_week_complete",
+        ),
     )
 
     user_id: int = Field(foreign_key="users.id", ondelete="CASCADE", primary_key=True)
@@ -50,9 +55,14 @@ class PaperAccount(SQLModel, table=True):
     # Hausse de capital demandee : elle attend minuit.
     pending_capital: float | None = Field(default=None, sa_column=_amount(nullable=True))
     pending_effective_at: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
-    # Blocage par la perte du jour deja constate : il tient jusqu'a cette heure, meme
-    # si la perte latente diminue.
+    # Capital du debut de la semaine, retenu quand le trader en change : une hausse ne compte
+    # pour la limite de la semaine qu'a partir du lundi suivant.
+    week_capital: float | None = Field(default=None, sa_column=_amount(nullable=True))
+    week_capital_until: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
+    # Blocage par la perte du jour, puis de la semaine, deja constate : il tient jusqu'a
+    # cette heure, meme si la perte latente diminue.
     loss_blocked_until: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
+    weekly_loss_blocked_until: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
     created_at: datetime = Field(default_factory=utcnow, sa_column=_ts())
     updated_at: datetime = Field(default_factory=utcnow, sa_column=_updated_at())
 
@@ -61,9 +71,8 @@ class RiskRule(SQLModel, table=True):
     """Une limite reglee par le trader. Sans ligne, la valeur par defaut s'applique
     (app.risk.limits.DEFAULT_RULES). Un assouplissement attend dans pending_*.
 
-    La base accepte deja une limite prevue par #197 et pas encore codee (perte de la
-    semaine). Le trading de revanche n'est pas une limite reglee par le trader : ses
-    seuils sont des parametres de l'analyse du comportement."""
+    Le trading de revanche n'est pas une limite reglee par le trader : ses seuils sont
+    des parametres de l'analyse du comportement."""
 
     __tablename__ = "risk_rules"
     __table_args__ = (
