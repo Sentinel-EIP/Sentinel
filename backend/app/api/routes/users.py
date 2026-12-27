@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlmodel import col, select
 
-from app.api.deps import CurrentUser, SessionDep, start_session
+from app.api.deps import CurrentUser, SessionDep, open_session_with_cookie
 from app.api.routes.auth import Password, UserPublic
 from app.core.security import hash_password, verify_password
 from app.models import AuditLog, User
@@ -50,7 +50,7 @@ def change_password(
     accounts.close_password_resets(session, user.id)
     # Fermer avant d'ouvrir : la suppression en masse emporterait la nouvelle session.
     accounts.close_all_sessions(session, user.id)
-    start_session(response, session, user)
+    open_session_with_cookie(response, session, user)
     audit.record(session, "password_changed", user.id)
     session.commit()
 

@@ -13,7 +13,7 @@ from pydantic import AfterValidator, BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
-from app.api.deps import SESSION_COOKIE, SessionDep, SessionToken, start_session
+from app.api.deps import SESSION_COOKIE, SessionDep, SessionToken, open_session_with_cookie
 from app.core.config import get_settings
 from app.core.security import hash_password, needs_rehash, verify_password
 from app.models import User
@@ -98,7 +98,7 @@ def replace_session(response: Response, session: Session, user: User, token: str
     l'ancienne est fermee en base au lieu de rester valide jusqu'a expiration."""
     if token:
         accounts.close_session(session, token)
-    start_session(response, session, user)
+    open_session_with_cookie(response, session, user)
 
 
 @router.post("/login", response_model=UserPublic)
@@ -131,7 +131,7 @@ def logout(response: Response, session: SessionDep, token: SessionToken) -> None
 @router.post("/invitation", response_model=InvitationInfo)
 def check_invitation(body: TokenIn, session: SessionDep) -> InvitationInfo:
     """Email et expiration d'une invitation, pour l'ecran d'inscription."""
-    invitation = accounts.valid_invitation(session, body.token)
+    invitation = accounts.find_valid_invitation(session, body.token)
     if invitation is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Invitation invalide ou expiree")
     return InvitationInfo(email=invitation.email, expires_at=invitation.expires_at)
@@ -190,7 +190,7 @@ def forgot_password(body: ForgotIn, background: BackgroundTasks, session: Sessio
         session.commit()
         minutes = get_settings().PASSWORD_RESET_MINUTES
         background.add_task(
-            email.password_reset, user.email, accounts.link("mot-de-passe", token), minutes
+            email.send_password_reset, user.email, accounts.link("mot-de-passe", token), minutes
         )
     return SENT
 
@@ -199,7 +199,7 @@ def forgot_password(body: ForgotIn, background: BackgroundTasks, session: Sessio
 def reset_password(body: ResetIn, session: SessionDep) -> None:
     """Nouveau mot de passe. Ferme toutes les sessions du compte et rend
     inutilisables ses autres liens de reinitialisation."""
-    reset = accounts.valid_password_reset(session, body.token)
+    reset = accounts.find_valid_password_reset(session, body.token)
     user = session.get(User, reset.user_id) if reset else None
     if reset is None or user is None or not user.is_active:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Lien invalide ou expire")

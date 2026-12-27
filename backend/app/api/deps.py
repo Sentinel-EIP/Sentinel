@@ -12,7 +12,7 @@ from app.db.session import get_session
 from app.models import User
 from app.services.accounts import open_session, resolve_session
 
-# Seul nom du cookie, lu ici et par /ws/prices, pose par start_session et
+# Seul nom du cookie, lu ici et par /ws/prices, pose par open_session_with_cookie et
 # efface par /auth/logout.
 SESSION_COOKIE = get_settings().session_cookie
 
@@ -20,7 +20,7 @@ SessionDep = Annotated[Session, Depends(get_session)]
 # Identifiant dans une adresse : INTEGER en base. Au-dela, PostgreSQL refuse la
 # requete ; sans cette borne, l'API repondait 500 au lieu de 422.
 RowId = Annotated[int, Path(le=2**31 - 1, ge=-(2**31))]
-# Cookie httpOnly pose par start_session (decrit dans /docs).
+# Cookie httpOnly pose par open_session_with_cookie (decrit dans /docs).
 _session_cookie = APIKeyCookie(name=SESSION_COOKIE, auto_error=False)
 SessionToken = Annotated[str | None, Depends(_session_cookie)]
 
@@ -50,7 +50,7 @@ def get_current_admin(user: CurrentUser) -> User:
 CurrentAdmin = Annotated[User, Depends(get_current_admin)]
 
 
-def start_session(response: Response, session: Session, user: User) -> None:
+def open_session_with_cookie(response: Response, session: Session, user: User) -> None:
     """Ouvre une session pour ce compte et pose son cookie : connexion,
     inscription, et nouvelle session apres un changement de mot de passe."""
     settings = get_settings()

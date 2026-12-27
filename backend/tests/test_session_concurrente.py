@@ -23,7 +23,7 @@ from sqlalchemy.exc import SAWarning
 from sqlmodel import Session, col, select
 
 from app.api.deps import SESSION_COOKIE, get_current_user
-from app.api.routes.live import check_session
+from app.api.routes.live import allowed_symbols
 from app.core.security import token_hash
 from app.models import User, UserSession
 from app.models.base import as_utc
@@ -95,12 +95,12 @@ def test_utilisateur_courant_refuse_en_401(
 def test_controle_du_flux_de_prix_rend_none(
     client: TestClient, engine: Engine, expiree: bool
 ) -> None:
-    # check_session rend None : le flux se ferme en 4401 (session terminee),
+    # allowed_symbols rend None : le flux se ferme en 4401 (session terminee),
     # pas en 1011 (erreur interne).
     token = session_a_prolonger(client, engine, expiree)
 
     def lire(requete: Session) -> None:
-        assert check_session(requete, token) is None
+        assert allowed_symbols(requete, token) is None
 
     lecture(engine, token, lire, fermee=True)
 

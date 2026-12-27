@@ -81,7 +81,7 @@ async def get_redis() -> AsyncIterator[Redis]:
 RedisDep = Annotated[Redis, Depends(get_redis)]
 
 
-def check_session(session: Session, token: str | None) -> set[str] | None:
+def allowed_symbols(session: Session, token: str | None) -> set[str] | None:
     """Symboles a prix en direct si la session est valide, sinon None.
 
     Rend aussitot la connexion a la base : un WebSocket reste ouvert des heures
@@ -187,7 +187,7 @@ class Connection:
             if since_check < SESSION_EVERY:
                 continue
             since_check = 0.0
-            allowed = await run_in_threadpool(check_session, session, token)
+            allowed = await run_in_threadpool(allowed_symbols, session, token)
             if allowed is None:
                 raise SessionEndedError
             self.allowed = allowed
@@ -203,7 +203,7 @@ async def live_prices(websocket: WebSocket, session: SessionDep, redis: RedisDep
         await websocket.close(status.WS_1008_POLICY_VIOLATION)
         return
     token = websocket.cookies.get(SESSION_COOKIE)
-    allowed = await run_in_threadpool(check_session, session, token)
+    allowed = await run_in_threadpool(allowed_symbols, session, token)
     await websocket.accept()
     if token is None or allowed is None:
         await websocket.close(CLOSE_UNAUTHORIZED, "Authentification requise")

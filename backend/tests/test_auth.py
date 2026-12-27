@@ -551,12 +551,12 @@ def test_email_par_smtp(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "SMTP_HOST", "smtp.example.com")
     monkeypatch.setattr(settings, "SMTP_USER", "compte")
     monkeypatch.setattr(email.smtplib, "SMTP", FakeSMTP)
-    assert email.invitation("a@example.com", "https://x/inscription#t", 7) is True
+    assert email.send_invitation("a@example.com", "https://x/inscription#t", 7) is True
     assert FakeSMTP.sent[-1]["To"] == "a@example.com"
     assert "https://x/inscription#t" in FakeSMTP.sent[-1].get_content()
 
     monkeypatch.setattr(FakeSMTP, "fail", True)
-    assert email.password_reset("a@example.com", "https://x", 60) is False
+    assert email.send_password_reset("a@example.com", "https://x", 60) is False
 
 
 # ---------------------------------------------------------------- commande en ligne

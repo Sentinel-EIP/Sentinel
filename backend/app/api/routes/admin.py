@@ -73,7 +73,7 @@ def invite(body: InvitationIn, admin: CurrentAdmin, session: SessionDep) -> Invi
     session.commit()
     session.refresh(invitation)
     url = accounts.link("inscription", token)
-    sent = email.invitation(invitation.email, url, get_settings().INVITATION_DAYS)
+    sent = email.send_invitation(invitation.email, url, get_settings().INVITATION_DAYS)
     return InvitationCreated(**_out(invitation).model_dump(), link=url, email_sent=sent)
 
 
