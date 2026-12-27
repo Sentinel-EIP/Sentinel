@@ -12,7 +12,7 @@ from sqlmodel import Session, select
 from app.feed.latest import PriceReader, get_price_reader
 from app.models import RiskRule
 from app.risk.limits import next_midnight
-from tests.gilet_outils import SAFE, Feed, error_code, seed, yesterday
+from tests.gilet_outils import SAFE_ORDER_BODY, FakeFeed, error_code, seed_position, yesterday
 
 
 def _rules(client: TestClient) -> dict[str, dict[str, Any]]:
@@ -29,7 +29,7 @@ def _change(client: TestClient, kind: str, value: float, mode: str) -> Any:
 
 
 def test_limites_par_defaut_avant_meme_de_declarer_son_capital(
-    client: TestClient, auth_headers: dict[str, str], feed: Feed
+    client: TestClient, logged_in_as_alice: dict[str, str], feed: FakeFeed
 ) -> None:
     rules = _rules(client)
     assert {k: (r["value"], r["mode"]) for k, r in rules.items()} == {
@@ -59,9 +59,9 @@ def test_assouplir_attend_minuit(trader: TestClient) -> None:
 
 def test_assouplir_ne_leve_pas_un_blocage_en_cours(trader: TestClient, engine: Engine) -> None:
     for _ in range(8):
-        seed(engine, exit_price=1_000)
+        seed_position(engine, exit_price=1_000)
     _change(trader, "max_daily_trades", 30, "warn")
-    r = trader.post("/portfolio/positions", json=SAFE)
+    r = trader.post("/portfolio/positions", json=SAFE_ORDER_BODY)
     assert error_code(r) == (409, "risk_blocked")
 
 
@@ -102,7 +102,7 @@ def test_limite_inconnue(trader: TestClient) -> None:
 
 
 def test_limite_atteinte_l_etat_du_jour_le_dit(trader: TestClient, engine: Engine) -> None:
-    seed(engine, exit_price=700)  # -3 %
+    seed_position(engine, exit_price=700)  # -3 %
     loss = _rules(trader)["max_daily_loss_pct"]
     assert (loss["reached"], loss["blocking"]) == (True, True)
     assert datetime.fromisoformat(loss["blocked_until"]) == next_midnight(datetime.now(UTC))
@@ -113,7 +113,7 @@ def test_limite_atteinte_l_etat_du_jour_le_dit(trader: TestClient, engine: Engin
 
 
 def test_controle_n_ouvre_rien_et_n_ecrit_rien(trader: TestClient) -> None:
-    r = trader.post("/risk/check", json=SAFE | {"target_price": 1_100})
+    r = trader.post("/risk/check", json=SAFE_ORDER_BODY | {"target_price": 1_100})
     assert r.status_code == 200, r.text
     check = r.json()
     assert (check["decision"], check["entry_price"], check["stop_issue"]) == ("ok", 1_000, None)
@@ -125,7 +125,7 @@ def test_controle_n_ouvre_rien_et_n_ecrit_rien(trader: TestClient) -> None:
 
 
 def test_controle_sans_stop_avertit(trader: TestClient) -> None:
-    check = trader.post("/risk/check", json=SAFE | {"stop_price": None}).json()
+    check = trader.post("/risk/check", json=SAFE_ORDER_BODY | {"stop_price": None}).json()
     assert (check["decision"], check["stop_issue"]) == ("warn", "missing")
     assert check["amount_at_risk"] == pytest.approx(1_000)
     [violation] = check["violations"]
@@ -138,11 +138,11 @@ def test_controle_sans_stop_avertit(trader: TestClient) -> None:
 def test_le_journal_garde_les_refus_et_les_avertissements_acceptes(
     trader: TestClient, engine: Engine
 ) -> None:
-    risky = SAFE | {"stop_price": 800}
+    risky = SAFE_ORDER_BODY | {"stop_price": 800}
     trader.post("/portfolio/positions", json=risky)
     opened = trader.post("/portfolio/positions", json=risky | {"acknowledge_warnings": True})
-    seed(engine, exit_price=600)
-    trader.post("/portfolio/positions", json=SAFE | {"acknowledge_warnings": True})
+    seed_position(engine, exit_price=600)
+    trader.post("/portfolio/positions", json=SAFE_ORDER_BODY | {"acknowledge_warnings": True})
 
     blocked, accepted, refused = trader.get("/risk/checks").json()  # le plus recent d'abord
     assert (refused["decision"], refused["position_id"]) == ("warn", None)
@@ -161,4 +161,7 @@ def test_redis_en_panne_repond_503(trader: TestClient) -> None:
     trader.app.dependency_overrides[get_price_reader] = (  # type: ignore[attr-defined]
         lambda: PriceReader(fakeredis.FakeRedis(server=server))
     )
-    assert error_code(trader.post("/risk/check", json=SAFE)) == (503, "price_unavailable")
+    assert error_code(trader.post("/risk/check", json=SAFE_ORDER_BODY)) == (
+        503,
+        "price_unavailable",
+    )

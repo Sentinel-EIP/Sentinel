@@ -24,7 +24,7 @@ from app.risk.limits import (
     next_midnight,
     request_change,
 )
-from tests.gilet_outils import SAFE, Feed, error_code, yesterday
+from tests.gilet_outils import SAFE_ORDER_BODY, FakeFeed, error_code, yesterday
 
 KIND = LimitKind.REQUIRE_STOP
 NOW = datetime(2026, 12, 25, 18, 0, tzinfo=UTC)
@@ -32,7 +32,7 @@ MIDNIGHT = datetime(2026, 12, 25, 23, 0, tzinfo=UTC)
 CALM = PeriodState(day_trade_count=0, day_realized_pnl=0, unrealized_losses=0)
 OFF, WARN, BLOCK = Rule(0, Mode.BLOCK), Rule(1, Mode.WARN), Rule(1, Mode.BLOCK)
 # 0,05 unite a 1 000 : 50 en jeu meme sans stop, 0,5 % du capital. Sous toutes les limites.
-SMALL = SAFE | {"quantity": 0.05, "stop_price": None}
+SMALL_NO_STOP_BODY = SAFE_ORDER_BODY | {"quantity": 0.05, "stop_price": None}
 RULE, POSITIONS = "/risk/rules/require_stop", "/portfolio/positions"
 
 
@@ -134,26 +134,29 @@ def test_aucune_suite_de_changements_ne_l_assouplit_avant_minuit(
 # --- Par l'API ----------------------------------------------------------------
 
 
-def rule_now(client: TestClient) -> dict[str, Any]:
+def read_require_stop_rule(client: TestClient) -> dict[str, Any]:
     [found] = [r for r in client.get("/risk/rules").json() if r["kind"] == KIND]
     return dict(found)
 
 
 def test_eteint_par_defaut_une_petite_position_sans_stop_passe(trader: TestClient) -> None:
-    assert (rule_now(trader)["value"], rule_now(trader)["blocking"]) == (0, False)
-    assert trader.post(POSITIONS, json=SMALL).status_code == 201
+    assert (
+        read_require_stop_rule(trader)["value"],
+        read_require_stop_rule(trader)["blocking"],
+    ) == (0, False)
+    assert trader.post(POSITIONS, json=SMALL_NO_STOP_BODY).status_code == 201
 
 
 def test_active_en_mode_bloquer_la_position_sans_stop_est_refusee(trader: TestClient) -> None:
     changed = trader.put(RULE, json={"value": 1, "mode": "block"}).json()
     assert (changed["value"], changed["mode"], changed["pending"]) == (1, "block", None)
-    refused = trader.post(POSITIONS, json=SMALL | {"acknowledge_warnings": True})
+    refused = trader.post(POSITIONS, json=SMALL_NO_STOP_BODY | {"acknowledge_warnings": True})
     assert error_code(refused) == (409, "risk_blocked")
     [violation] = refused.json()["error"]["details"]["violations"]
     assert (violation["kind"], violation["unblocks_at"]) == ("require_stop", None)
     [journal] = trader.get("/risk/checks").json()
     assert journal["violations"][0]["kind"] == "require_stop"
-    assert trader.post(POSITIONS, json=SMALL | {"stop_price": 950}).status_code == 201
+    assert trader.post(POSITIONS, json=SMALL_NO_STOP_BODY | {"stop_price": 950}).status_code == 201
 
 
 @pytest.mark.parametrize(("side", "gap"), [("long", -1e-9), ("short", 1e-9)])
@@ -163,7 +166,7 @@ def test_un_stop_que_la_base_arrondit_au_prix_d_entree_n_en_est_pas_un(
     """Enregistre, il vaudrait le prix d'entree : il serait ignore, et rien ne limiterait la
     perte d'une position qui en declare une de zero."""
     trader.put(RULE, json={"value": 1, "mode": "block"})
-    order = SAFE | {"side": side, "stop_price": 1_000 + gap}
+    order = SAFE_ORDER_BODY | {"side": side, "stop_price": 1_000 + gap}
     check = trader.post("/risk/check", json=order).json()
     assert (check["stop_issue"], check["amount_at_risk"]) == ("wrong_side", 1_000)
     assert error_code(trader.post(POSITIONS, json=order)) == (409, "risk_blocked")
@@ -175,8 +178,8 @@ def test_un_stop_que_la_base_arrondit_au_prix_d_entree_n_en_est_pas_un(
 def test_active_en_mode_avertir_le_trader_peut_confirmer(trader: TestClient) -> None:
     changed = trader.put(RULE, json={"value": 1, "mode": "warn"}).json()
     assert (changed["value"], changed["mode"], changed["pending"]) == (1, "warn", None)
-    assert error_code(trader.post(POSITIONS, json=SMALL)) == (409, "risk_warning")
-    confirmed = trader.post(POSITIONS, json=SMALL | {"acknowledge_warnings": True})
+    assert error_code(trader.post(POSITIONS, json=SMALL_NO_STOP_BODY)) == (409, "risk_warning")
+    confirmed = trader.post(POSITIONS, json=SMALL_NO_STOP_BODY | {"acknowledge_warnings": True})
     assert confirmed.status_code == 201
 
 
@@ -185,12 +188,12 @@ def test_l_arreter_ne_sert_a_rien_avant_minuit(trader: TestClient, engine: Engin
     pending = trader.put(RULE, json={"value": 0, "mode": "block"}).json()["pending"]
     assert pending["value"] == 0
     assert datetime.fromisoformat(pending["effective_at"]) == next_midnight(datetime.now(UTC))
-    assert error_code(trader.post(POSITIONS, json=SMALL)) == (409, "risk_blocked")
+    assert error_code(trader.post(POSITIONS, json=SMALL_NO_STOP_BODY)) == (409, "risk_blocked")
     with Session(engine) as s:  # minuit passe
         row = s.exec(select(RiskRule)).one()
         row.pending_effective_at = yesterday()
         s.commit()
-    assert trader.post(POSITIONS, json=SMALL).status_code == 201
+    assert trader.post(POSITIONS, json=SMALL_NO_STOP_BODY).status_code == 201
 
 
 @pytest.mark.parametrize("value", [-1, 0.5, 2])
@@ -199,7 +202,7 @@ def test_seulement_oui_ou_non(trader: TestClient, value: float) -> None:
     assert error_code(r) == (422, "validation_error")
 
 
-def test_fermer_une_position_sans_stop_reste_possible(trader: TestClient, feed: Feed) -> None:
-    pid = trader.post(POSITIONS, json=SMALL).json()["id"]
+def test_fermer_une_position_sans_stop_reste_possible(trader: TestClient, feed: FakeFeed) -> None:
+    pid = trader.post(POSITIONS, json=SMALL_NO_STOP_BODY).json()["id"]
     trader.put(RULE, json={"value": 1, "mode": "block"})
     assert trader.post(f"{POSITIONS}/{pid}/close").status_code == 200

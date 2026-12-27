@@ -15,7 +15,7 @@ INVALID, NO_PRICE = (422, "validation_error"), (503, "price_unavailable")
 Trace = tuple[float | None, float | None, float | None, float | None]
 
 
-def change(client: TestClient, position_id: int, **body: Any) -> Response:
+def request_level_change(client: TestClient, position_id: int, **body: Any) -> Response:
     return client.patch(f"{POSITIONS}/{position_id}", json=body)
 
 

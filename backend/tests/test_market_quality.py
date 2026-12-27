@@ -18,7 +18,7 @@ T0 = datetime(2026, 10, 4, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)
-def no_sleep(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+def recorded_sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     waits: list[float] = []
     monkeypatch.setattr(market.time, "sleep", waits.append)
     return waits
@@ -180,16 +180,16 @@ def flaky(responses: list[httpx.Response | Exception]) -> tuple[httpx.Client, li
 ROWS = [[0, "1", "2", "0.5", "1.5", "10", HOUR_MS - 1]]
 
 
-def test_relance_apres_erreur_reseau_et_serveur(no_sleep: list[float]) -> None:
+def test_relance_apres_erreur_reseau_et_serveur(recorded_sleeps: list[float]) -> None:
     client, calls = flaky(
         [httpx.ConnectError("coupure"), httpx.Response(503), httpx.Response(200, json=ROWS)]
     )
     assert market.fetch_klines(client, "BTCEUR", "1h", T0) == ROWS
     assert len(calls) == 3
-    assert no_sleep == [1.0, 2.0]
+    assert recorded_sleeps == [1.0, 2.0]
 
 
-def test_limite_d_appels_respecte_retry_after(no_sleep: list[float]) -> None:
+def test_limite_d_appels_respecte_retry_after(recorded_sleeps: list[float]) -> None:
     client, _ = flaky(
         [
             httpx.Response(429, headers={"Retry-After": "7"}),
@@ -198,7 +198,7 @@ def test_limite_d_appels_respecte_retry_after(no_sleep: list[float]) -> None:
         ]
     )
     market.fetch_klines(client, "BTCEUR", "1h", T0)
-    assert no_sleep == [7.0, market.MAX_RETRY_AFTER]
+    assert recorded_sleeps == [7.0, market.MAX_RETRY_AFTER]
 
 
 def test_abandon_apres_le_dernier_essai() -> None:
@@ -213,11 +213,11 @@ def test_abandon_apres_le_dernier_essai() -> None:
     assert len(calls) == 3
 
 
-def test_symbole_inconnu_non_relance(no_sleep: list[float]) -> None:
+def test_symbole_inconnu_non_relance(recorded_sleeps: list[float]) -> None:
     client, calls = flaky([httpx.Response(400, json={"code": -1121})])
     with pytest.raises(httpx.HTTPStatusError):
         market.fetch_klines(client, "INCONNU", "1h", T0)
-    assert (len(calls), no_sleep) == (1, [])
+    assert (len(calls), recorded_sleeps) == (1, [])
 
 
 def test_collecte_reprend_au_passage_suivant(session: Session) -> None:

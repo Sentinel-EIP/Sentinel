@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 
 from app.services import ml_client
-from tests.test_analysis import fake_ml, seed
+from tests.test_analysis import fake_ml, seed_candles
 
 # Racine du depot en CI ; / dans le conteneur de dev, ou le dossier est monte.
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "ml" / "volatility_cone.json"
@@ -51,17 +51,17 @@ def test_reponse_du_ml_lue_par_la_route(
     contract: dict[str, Any],
     client: TestClient,
     engine: Engine,
-    auth_headers: dict[str, str],
+    logged_in_as_alice: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """La route stocke et renvoie l'analyse a partir de la vraie reponse du ML."""
-    seed(engine, 60)
+    seed_candles(engine, 60)
     response = contract["response"]
     fake_ml(monkeypatch, lambda _: httpx.Response(200, json=response))
     r = client.post(
         "/analysis/volatility",
         json={"symbol": "BTCEUR", "timeframe": "1h", "horizon_hours": 4},
-        headers=auth_headers,
+        headers=logged_in_as_alice,
     )
     assert r.status_code == 201, r.text
     out = r.json()

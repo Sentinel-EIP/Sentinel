@@ -17,7 +17,7 @@ from sqlalchemy import Engine
 from app.risk.check import CheckResult, check_new_position
 from app.services import gilet
 from tests.conftest import TEST_DATABASE_URL
-from tests.gilet_outils import SAFE, seed
+from tests.gilet_outils import SAFE_ORDER_BODY, seed_position
 
 pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL absent")
 
@@ -52,14 +52,16 @@ def test_une_seule_place_un_seul_trade(
     trader: TestClient, engine: Engine, slow_check: None
 ) -> None:
     for _ in range(7):
-        seed(engine, exit_price=1_000)
+        seed_position(engine, exit_price=1_000)
     # 7 trades sur 8 : un seul des clics passe.
-    assert together(lambda _: trader.post(POSITIONS, json=SAFE)) == [201] + [409] * (CLICKS - 1)
+    assert together(lambda _: trader.post(POSITIONS, json=SAFE_ORDER_BODY)) == [201] + [409] * (
+        CLICKS - 1
+    )
     assert len(trader.get(POSITIONS, params={"status": "open"}).json()) == 1
 
 
 def test_une_position_ne_se_ferme_qu_une_fois(trader: TestClient, engine: Engine) -> None:
-    pid = seed(engine)
+    pid = seed_position(engine)
     statuses = together(lambda _: trader.post(f"{POSITIONS}/{pid}/close"))
     assert statuses == [200] + [409] * (CLICKS - 1)
 
@@ -69,7 +71,7 @@ def test_ouvrir_et_changer_de_capital_en_meme_temps(trader: TestClient, slow_che
     # changement passe avant l'ouverture, ou il est refuse.
     def call(i: int) -> Response:
         if i == 0:
-            return trader.post(POSITIONS, json=SAFE)
+            return trader.post(POSITIONS, json=SAFE_ORDER_BODY)
         sleep(0.03)  # l'ouverture est deja en train de controler
         return trader.put("/portfolio/account", json={"capital": 9_000})
 

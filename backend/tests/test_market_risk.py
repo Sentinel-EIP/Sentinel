@@ -74,7 +74,7 @@ def test_serie_vide() -> None:
         summarize("BTCEUR", "1h", [], T0, HOUR, T0)
 
 
-def seed(engine: Engine, symbol: str, closes: list[float], end: datetime) -> None:
+def seed_candles(engine: Engine, symbol: str, closes: list[float], end: datetime) -> None:
     start = end - HOUR * (len(closes) - 1)
     with Session(engine) as s:
         upsert_candles(
@@ -95,28 +95,28 @@ def seed(engine: Engine, symbol: str, closes: list[float], end: datetime) -> Non
         )
 
 
-def follow(engine: Engine, symbol: str, is_active: bool = True) -> None:
+def add_asset(engine: Engine, symbol: str, is_active: bool = True) -> None:
     """Ajoute l'actif a la table des actifs suivis."""
     with Session(engine) as s:
         s.add(Asset(symbol=symbol, base=symbol[:3], quote="EUR", name=symbol, is_active=is_active))
         s.commit()
 
 
-def test_routes(client: TestClient, engine: Engine, auth_headers: dict[str, str]) -> None:
+def test_routes(client: TestClient, engine: Engine, logged_in_as_alice: dict[str, str]) -> None:
     fresh = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - HOUR
-    follow(engine, "BTCEUR")
-    follow(engine, "ETHEUR")
-    seed(engine, "BTCEUR", [100.0] * 30 + [70.0], fresh)  # drawdown critique
-    seed(engine, "ETHEUR", [100.0] * 30, fresh - timedelta(days=2))  # perimees
+    add_asset(engine, "BTCEUR")
+    add_asset(engine, "ETHEUR")
+    seed_candles(engine, "BTCEUR", [100.0] * 30 + [70.0], fresh)  # drawdown critique
+    seed_candles(engine, "ETHEUR", [100.0] * 30, fresh - timedelta(days=2))  # perimees
 
-    r = client.get("/risk/summary?symbol=BTCEUR", headers=auth_headers)
+    r = client.get("/risk/summary?symbol=BTCEUR", headers=logged_in_as_alice)
     assert r.status_code == 200
     body = r.json()
     assert body["current_drawdown"] == pytest.approx(0.3)
     assert body["sample_size"] == 31
     assert body["alerts"][0]["level"] == "critical"
 
-    alerts = client.get("/alerts", headers=auth_headers).json()
+    alerts = client.get("/alerts", headers=logged_in_as_alice).json()
     assert (alerts[0]["symbol"], alerts[0]["level"]) == ("BTCEUR", "critical")
     assert ("ETHEUR", "stale", "data_stale") in [
         (a["symbol"], a["level"], a["code"]) for a in alerts
@@ -124,33 +124,35 @@ def test_routes(client: TestClient, engine: Engine, auth_headers: dict[str, str]
 
 
 def test_actif_suivi_sans_donnees(
-    client: TestClient, engine: Engine, auth_headers: dict[str, str]
+    client: TestClient, engine: Engine, logged_in_as_alice: dict[str, str]
 ) -> None:
     """Pas de bougie : une alerte no_data, jamais un faux « rien a signaler »."""
-    follow(engine, "XRPEUR")
-    assert client.get("/risk/summary?symbol=XRPEUR", headers=auth_headers).status_code == 404
-    alerts = client.get("/alerts", headers=auth_headers).json()
+    add_asset(engine, "XRPEUR")
+    assert client.get("/risk/summary?symbol=XRPEUR", headers=logged_in_as_alice).status_code == 404
+    alerts = client.get("/alerts", headers=logged_in_as_alice).json()
     assert [(a["symbol"], a["level"], a["code"]) for a in alerts] == [
         ("XRPEUR", "stale", "no_data")
     ]
 
 
 def test_actif_desactive_sans_alerte(
-    client: TestClient, engine: Engine, auth_headers: dict[str, str]
+    client: TestClient, engine: Engine, logged_in_as_alice: dict[str, str]
 ) -> None:
     """Un actif desactive garde ses bougies, qui vieillissent : aucune alerte
     data_stale permanente pour lui."""
-    follow(engine, "ETHEUR", is_active=False)
-    seed(engine, "ETHEUR", [100.0] * 30, datetime.now(UTC) - timedelta(days=2))
-    assert client.get("/alerts", headers=auth_headers).json() == []
+    add_asset(engine, "ETHEUR", is_active=False)
+    seed_candles(engine, "ETHEUR", [100.0] * 30, datetime.now(UTC) - timedelta(days=2))
+    assert client.get("/alerts", headers=logged_in_as_alice).json() == []
 
 
-def test_alertes_sur_unite_non_collectee(client: TestClient, auth_headers: dict[str, str]) -> None:
+def test_alertes_sur_unite_non_collectee(
+    client: TestClient, logged_in_as_alice: dict[str, str]
+) -> None:
     """4h n'est pas collecte par defaut : 400 plutot que des no_data partout."""
-    r = client.get("/alerts?timeframe=4h", headers=auth_headers)
+    r = client.get("/alerts?timeframe=4h", headers=logged_in_as_alice)
     assert r.status_code == 400
     assert "4h" in r.json()["error"]["message"]
-    assert client.get("/alerts?timeframe=1m", headers=auth_headers).status_code == 422
+    assert client.get("/alerts?timeframe=1m", headers=logged_in_as_alice).status_code == 422
 
 
 def test_authentification_requise(client: TestClient) -> None:

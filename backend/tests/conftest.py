@@ -34,7 +34,7 @@ os.environ.update(
 )
 
 import app.models  # noqa: F401 - enregistre les tables
-from tests.gilet_outils import BTC, ETH, Feed, declare
+from tests.gilet_outils import BTC, ETH, FakeFeed, declare_capital
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
 
@@ -125,24 +125,24 @@ def register(client: TestClient, engine: Engine, email: str, is_admin: bool = Fa
 
 
 @pytest.fixture
-def auth_headers(client: TestClient, engine: Engine) -> dict[str, str]:
+def logged_in_as_alice(client: TestClient, engine: Engine) -> dict[str, str]:
     """Connecte alice : le cookie de session reste dans le client de test.
 
     Renvoie des en-tetes vides, gardes pour que les tests restent lisibles
-    (`headers=auth_headers` marque une requete authentifiee)."""
+    (`headers=logged_in_as_alice` marque une requete authentifiee)."""
     register(client, engine, "alice@example.com")
     return {}
 
 
 @pytest.fixture
-def admin_headers(client: TestClient, engine: Engine) -> dict[str, str]:
+def logged_in_as_admin(client: TestClient, engine: Engine) -> dict[str, str]:
     """Connecte admin@example.com, administrateur."""
     register(client, engine, "admin@example.com", is_admin=True)
     return {}
 
 
 @pytest.fixture
-def feed(client: TestClient, engine: Engine) -> Generator[Feed, None, None]:
+def feed(client: TestClient, engine: Engine) -> Generator[FakeFeed, None, None]:
     """Flux de prix factice, en marche : BTCUSDC a 1 000 et ETHUSDC a 100, suivis en base."""
     from app.feed.latest import PriceReader, get_price_reader
     from app.models import Asset
@@ -155,16 +155,16 @@ def feed(client: TestClient, engine: Engine) -> Generator[Feed, None, None]:
     client.app.dependency_overrides[get_price_reader] = (  # type: ignore[attr-defined]
         lambda: PriceReader(redis)
     )
-    fake = Feed(redis)
-    fake.price(BTC, 1_000)
-    fake.price(ETH, 100)
+    fake = FakeFeed(redis)
+    fake.set_price(BTC, 1_000)
+    fake.set_price(ETH, 100)
     yield fake
     redis.close()
 
 
 @pytest.fixture
-def trader(client: TestClient, engine: Engine, feed: Feed) -> TestClient:
+def trader(client: TestClient, engine: Engine, feed: FakeFeed) -> TestClient:
     """Alice connectee, avec un capital declare de 10 000 : 1 % = 100."""
     register(client, engine, "alice@example.com")
-    declare(client)
+    declare_capital(client)
     return client

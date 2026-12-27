@@ -6,18 +6,27 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 
-from tests.gilet_outils import BTC, ETH, SAFE, Feed, declare, error_code, seed, yesterday
+from tests.gilet_outils import (
+    BTC,
+    ETH,
+    SAFE_ORDER_BODY,
+    FakeFeed,
+    declare_capital,
+    error_code,
+    seed_position,
+    yesterday,
+)
 
 
 def _open(client: TestClient, **changes: object) -> Any:
-    return client.post("/portfolio/positions", json=SAFE | changes)
+    return client.post("/portfolio/positions", json=SAFE_ORDER_BODY | changes)
 
 
 # --- Le compte ----------------------------------------------------------------
 
 
 def test_compte_inconnu_tant_que_le_capital_n_est_pas_declare(
-    client: TestClient, auth_headers: dict[str, str], feed: Feed
+    client: TestClient, logged_in_as_alice: dict[str, str], feed: FakeFeed
 ) -> None:
     assert error_code(client.get("/portfolio/account")) == (404, "not_found")
     assert error_code(_open(client)) == (409, "conflict")
@@ -39,16 +48,16 @@ def test_changer_de_capital_refuse_position_ouverte(trader: TestClient) -> None:
     pid = _open(trader).json()["id"]
     assert error_code(trader.put("/portfolio/account", json={"capital": 500})) == (409, "conflict")
     trader.post(f"/portfolio/positions/{pid}/close")
-    declare(trader, 500)
+    declare_capital(trader, 500)
     assert trader.get("/portfolio/account").json()["capital"] == 500
 
 
 def test_compte_avec_gains_realises_latents_et_montant_en_jeu(
-    trader: TestClient, engine: Engine, feed: Feed
+    trader: TestClient, engine: Engine, feed: FakeFeed
 ) -> None:
-    seed(engine, exit_price=1_150)  # +150 realises aujourd'hui
-    seed(engine, exit_price=900, opened_at=yesterday(), closed_at=yesterday())  # -100 hier
-    seed(engine, symbol=ETH, side="short", quantity=2, entry_price=95, stop_price=110)
+    seed_position(engine, exit_price=1_150)  # +150 realises aujourd'hui
+    seed_position(engine, exit_price=900, opened_at=yesterday(), closed_at=yesterday())  # -100 hier
+    seed_position(engine, symbol=ETH, side="short", quantity=2, entry_price=95, stop_price=110)
     # Vente a 95, prix a 100 : -10 en latent. Stop a 110 : 10 x 2 = 20 encore en jeu.
     account = trader.get("/portfolio/account").json()
     assert account["realized_pnl"] == pytest.approx(50)
@@ -61,13 +70,15 @@ def test_compte_avec_gains_realises_latents_et_montant_en_jeu(
 
 
 def test_sans_stop_toute_la_position_est_en_jeu(trader: TestClient, engine: Engine) -> None:
-    seed(engine, stop_price=None)
+    seed_position(engine, stop_price=None)
     assert trader.get("/portfolio/account").json()["at_stake"] == pytest.approx(1_000)
 
 
-def test_jamais_un_faux_compte_sans_prix(trader: TestClient, engine: Engine, feed: Feed) -> None:
+def test_jamais_un_faux_compte_sans_prix(
+    trader: TestClient, engine: Engine, feed: FakeFeed
+) -> None:
     # Le latent d'une position au prix inconnu ne vaut pas zero : l'API le dit.
-    seed(engine, symbol="SOLUSDC")
+    seed_position(engine, symbol="SOLUSDC")
     assert error_code(trader.get("/portfolio/account")) == (503, "price_unavailable")
     assert error_code(trader.get("/risk/rules")) == (503, "price_unavailable")
 
@@ -75,8 +86,8 @@ def test_jamais_un_faux_compte_sans_prix(trader: TestClient, engine: Engine, fee
 # --- Ouvrir -------------------------------------------------------------------
 
 
-def test_ouvrir_au_prix_du_moment(trader: TestClient, feed: Feed) -> None:
-    feed.price(BTC, 1_010)
+def test_ouvrir_au_prix_du_moment(trader: TestClient, feed: FakeFeed) -> None:
+    feed.set_price(BTC, 1_010)
     r = _open(trader, target_price=1_200)
     assert r.status_code == 201, r.text
     position = r.json()
@@ -92,7 +103,7 @@ def test_ouvrir_au_prix_du_moment(trader: TestClient, feed: Feed) -> None:
 
 def test_le_neuvieme_trade_du_jour_est_refuse(trader: TestClient, engine: Engine) -> None:
     for _ in range(8):
-        seed(engine, exit_price=1_000)  # fermer ne « rend » pas le trade
+        seed_position(engine, exit_price=1_000)  # fermer ne « rend » pas le trade
     r = _open(trader)
     assert error_code(r) == (409, "risk_blocked")
     details = r.json()["error"]["details"]
@@ -102,7 +113,7 @@ def test_le_neuvieme_trade_du_jour_est_refuse(trader: TestClient, engine: Engine
 
 
 def test_un_blocage_ne_se_passe_pas_outre(trader: TestClient, engine: Engine) -> None:
-    seed(engine, exit_price=700)  # -300 = 3 % : la limite par defaut
+    seed_position(engine, exit_price=700)  # -300 = 3 % : la limite par defaut
     assert error_code(_open(trader, acknowledge_warnings=True)) == (409, "risk_blocked")
 
 
@@ -111,14 +122,14 @@ def test_les_trades_et_pertes_d_hier_ne_bloquent_pas_aujourd_hui(
 ) -> None:
     # 8 x 50 = 4 % de perte hier : au-dessus de la limite du jour, sous celle de la semaine.
     for _ in range(8):
-        seed(engine, exit_price=950, opened_at=yesterday(), closed_at=yesterday())
+        seed_position(engine, exit_price=950, opened_at=yesterday(), closed_at=yesterday())
     assert _open(trader).status_code == 201
 
 
 def test_une_position_perdante_gardee_ouverte_bloque_quand_meme(
     trader: TestClient, engine: Engine
 ) -> None:
-    seed(engine, entry_price=1_300)  # achetee 1 300, le prix est a 1 000 : -300 latents
+    seed_position(engine, entry_price=1_300)  # achetee 1 300, le prix est a 1 000 : -300 latents
     assert error_code(_open(trader)) == (409, "risk_blocked")
 
 
@@ -131,24 +142,24 @@ def test_un_avertissement_demande_la_confirmation(trader: TestClient) -> None:
 
 
 @pytest.mark.parametrize("why", ["flux coupe", "prix de plus de 60 s", "prix inconnu"])
-def test_pas_d_ouverture_sur_un_prix_perime(trader: TestClient, feed: Feed, why: str) -> None:
+def test_pas_d_ouverture_sur_un_prix_perime(trader: TestClient, feed: FakeFeed, why: str) -> None:
     if why == "flux coupe":
-        feed.down()
+        feed.go_offline()
     elif why == "prix inconnu":
         feed.redis.flushall()
-        feed.up()
+        feed.go_online()
     else:
-        feed.price(BTC, 1_000, age=61)
+        feed.set_price(BTC, 1_000, age=61)
     assert error_code(_open(trader)) == (503, "price_unavailable")
     assert trader.get("/risk/checks").json() == []
 
 
 def test_le_latent_perime_d_une_autre_position_empeche_d_ouvrir(
-    trader: TestClient, engine: Engine, feed: Feed
+    trader: TestClient, engine: Engine, feed: FakeFeed
 ) -> None:
     # La perte du jour en depend : on ne controle pas sur un prix perime.
-    seed(engine, symbol=ETH, entry_price=100, stop_price=95)
-    feed.price(ETH, 100, age=61)
+    seed_position(engine, symbol=ETH, entry_price=100, stop_price=95)
+    feed.set_price(ETH, 100, age=61)
     assert error_code(_open(trader)) == (503, "price_unavailable")
 
 
@@ -167,9 +178,9 @@ def test_demande_invalide(trader: TestClient, wrong: dict[str, object]) -> None:
 # --- Fermer -------------------------------------------------------------------
 
 
-def test_fermer_au_prix_du_moment(trader: TestClient, engine: Engine, feed: Feed) -> None:
-    pid = seed(engine, quantity=2)
-    feed.price(BTC, 1_100)
+def test_fermer_au_prix_du_moment(trader: TestClient, engine: Engine, feed: FakeFeed) -> None:
+    pid = seed_position(engine, quantity=2)
+    feed.set_price(BTC, 1_100)
     closed = trader.post(f"/portfolio/positions/{pid}/close").json()
     assert (closed["status"], closed["exit_price"], closed["close_reason"]) == (
         "closed",
@@ -182,32 +193,32 @@ def test_fermer_au_prix_du_moment(trader: TestClient, engine: Engine, feed: Feed
 
 
 def test_une_vente_gagne_quand_le_prix_baisse(
-    trader: TestClient, engine: Engine, feed: Feed
+    trader: TestClient, engine: Engine, feed: FakeFeed
 ) -> None:
-    pid = seed(engine, side="short", stop_price=1_050)
-    feed.price(BTC, 900)
+    pid = seed_position(engine, side="short", stop_price=1_050)
+    feed.set_price(BTC, 900)
     assert trader.post(f"/portfolio/positions/{pid}/close").json()["pnl"] == pytest.approx(100)
     assert trader.get("/portfolio/account").json()["realized_pnl"] == pytest.approx(100)
 
 
 def test_une_sortie_n_est_jamais_bloquee(trader: TestClient, engine: Engine) -> None:
-    pid = seed(engine)
+    pid = seed_position(engine)
     for _ in range(8):
-        seed(engine, exit_price=900)  # 9 trades et 8 % de perte : tout est bloque
+        seed_position(engine, exit_price=900)  # 9 trades et 8 % de perte : tout est bloque
     assert error_code(_open(trader)) == (409, "risk_blocked")
     assert trader.post(f"/portfolio/positions/{pid}/close").status_code == 200
 
 
 def test_fermer_deux_fois(trader: TestClient, engine: Engine) -> None:
-    pid = seed(engine)
+    pid = seed_position(engine)
     assert trader.post(f"/portfolio/positions/{pid}/close").status_code == 200
     r = trader.post(f"/portfolio/positions/{pid}/close")
     assert error_code(r) == (409, "conflict")
 
 
 def test_liste_filtree_et_la_plus_recente_d_abord(trader: TestClient, engine: Engine) -> None:
-    old = seed(engine, exit_price=1_000, opened_at=yesterday())
-    first, second = seed(engine), seed(engine)
+    old = seed_position(engine, exit_price=1_000, opened_at=yesterday())
+    first, second = seed_position(engine), seed_position(engine)
     listed = [p["id"] for p in trader.get("/portfolio/positions").json()]
     assert listed == [second, first, old]
     closed = trader.get("/portfolio/positions?status=closed").json()

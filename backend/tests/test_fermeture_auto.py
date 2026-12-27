@@ -14,14 +14,22 @@ from app.feed.latest import PriceReader
 from app.models import Position
 from app.services import auto_close
 from tests.conftest import TEST_DATABASE_URL, register
-from tests.gilet_outils import BTC, ETH, SAFE, Feed, declare, error_code, seed
+from tests.gilet_outils import (
+    BTC,
+    ETH,
+    SAFE_ORDER_BODY,
+    FakeFeed,
+    declare_capital,
+    error_code,
+    seed_position,
+)
 
 POSITIONS = "/portfolio/positions"
 Pass = Callable[[], int]
 
 
 @pytest.fixture
-def one_pass(engine: Engine, feed: Feed) -> Pass:
+def auto_close_pass(engine: Engine, feed: FakeFeed) -> Pass:
     """Un passage de la surveillance, comme le service feed chaque seconde."""
 
     def run() -> int:
@@ -38,106 +46,110 @@ def read(engine: Engine, position_id: int) -> Position:
         return position
 
 
-def test_le_stop_ferme_au_prix_du_moment(trader: TestClient, feed: Feed, one_pass: Pass) -> None:
-    pid = trader.post(POSITIONS, json=SAFE).json()["id"]  # 1 unite a 1 000, stop a 950
-    feed.price(BTC, 950.01)
-    assert one_pass() == 0
-    feed.price(BTC, 940)  # le prix saute par-dessus le stop
-    assert one_pass() == 1
+def test_le_stop_ferme_au_prix_du_moment(
+    trader: TestClient, feed: FakeFeed, auto_close_pass: Pass
+) -> None:
+    pid = trader.post(POSITIONS, json=SAFE_ORDER_BODY).json()["id"]  # 1 unite a 1 000, stop a 950
+    feed.set_price(BTC, 950.01)
+    assert auto_close_pass() == 0
+    feed.set_price(BTC, 940)  # le prix saute par-dessus le stop
+    assert auto_close_pass() == 1
     [closed] = trader.get(POSITIONS).json()
     assert (closed["id"], closed["status"], closed["close_reason"]) == (pid, "closed", "stop_loss")
     assert (closed["exit_price"], closed["pnl"]) == (940, -60)
-    assert one_pass() == 0  # une seule fermeture
+    assert auto_close_pass() == 0  # une seule fermeture
 
 
-def test_l_objectif_ferme_avec_le_gain(trader: TestClient, feed: Feed, one_pass: Pass) -> None:
-    trader.post(POSITIONS, json=SAFE | {"target_price": 1_100})
-    feed.price(BTC, 1_100)
-    assert one_pass() == 1
+def test_l_objectif_ferme_avec_le_gain(
+    trader: TestClient, feed: FakeFeed, auto_close_pass: Pass
+) -> None:
+    trader.post(POSITIONS, json=SAFE_ORDER_BODY | {"target_price": 1_100})
+    feed.set_price(BTC, 1_100)
+    assert auto_close_pass() == 1
     [closed] = trader.get(POSITIONS).json()
     assert (closed["close_reason"], closed["pnl"]) == ("take_profit", 100)
 
 
 def test_une_vente_se_ferme_quand_le_prix_monte(
-    trader: TestClient, engine: Engine, feed: Feed, one_pass: Pass
+    trader: TestClient, engine: Engine, feed: FakeFeed, auto_close_pass: Pass
 ) -> None:
-    pid = seed(engine, side="short", stop_price=1_050, target_price=900)
-    feed.price(BTC, 1_050)
-    assert one_pass() == 1
+    pid = seed_position(engine, side="short", stop_price=1_050, target_price=900)
+    feed.set_price(BTC, 1_050)
+    assert auto_close_pass() == 1
     assert read(engine, pid).close_reason == "stop_loss"
 
 
 def test_fermer_a_la_main_apres_coup_repond_409(
-    trader: TestClient, engine: Engine, feed: Feed, one_pass: Pass
+    trader: TestClient, engine: Engine, feed: FakeFeed, auto_close_pass: Pass
 ) -> None:
-    pid = seed(engine)
-    feed.price(BTC, 900)
-    one_pass()
+    pid = seed_position(engine)
+    feed.set_price(BTC, 900)
+    auto_close_pass()
     assert trader.post(f"{POSITIONS}/{pid}/close").status_code == 409
 
 
 def test_la_perte_du_stop_bloque_jusqu_a_minuit(
-    trader: TestClient, engine: Engine, feed: Feed, one_pass: Pass
+    trader: TestClient, engine: Engine, feed: FakeFeed, auto_close_pass: Pass
 ) -> None:
     # Capital 10 000, limite de perte 3 % = 300. Le stop fait perdre 400.
-    seed(engine, quantity=4, stop_price=900)
-    feed.price(BTC, 900)
-    assert one_pass() == 1
-    feed.price(BTC, 1_000)  # le prix remonte : trop tard, la perte est prise
-    assert error_code(trader.post(POSITIONS, json=SAFE)) == (409, "risk_blocked")
+    seed_position(engine, quantity=4, stop_price=900)
+    feed.set_price(BTC, 900)
+    assert auto_close_pass() == 1
+    feed.set_price(BTC, 1_000)  # le prix remonte : trop tard, la perte est prise
+    assert error_code(trader.post(POSITIONS, json=SAFE_ORDER_BODY)) == (409, "risk_blocked")
 
 
 @pytest.mark.parametrize("cut", ["flux coupe", "prix vieux de deux minutes"])
 def test_rien_ne_se_ferme_sur_un_prix_perime(
-    trader: TestClient, engine: Engine, feed: Feed, one_pass: Pass, cut: str
+    trader: TestClient, engine: Engine, feed: FakeFeed, auto_close_pass: Pass, cut: str
 ) -> None:
-    pid = seed(engine)
-    feed.price(BTC, 900, age=0 if cut == "flux coupe" else 120)
+    pid = seed_position(engine)
+    feed.set_price(BTC, 900, age=0 if cut == "flux coupe" else 120)
     if cut == "flux coupe":
-        feed.down()
-    assert one_pass() == 0
-    feed.up()  # les prix reviennent, toujours sous le stop
-    feed.price(BTC, 890)
-    assert one_pass() == 1
+        feed.go_offline()
+    assert auto_close_pass() == 0
+    feed.go_online()  # les prix reviennent, toujours sous le stop
+    feed.set_price(BTC, 890)
+    assert auto_close_pass() == 1
     assert read(engine, pid).exit_price == 890
 
 
 def test_un_actif_sans_prix_ne_retient_pas_les_autres(
-    trader: TestClient, engine: Engine, feed: Feed, one_pass: Pass
+    trader: TestClient, engine: Engine, feed: FakeFeed, auto_close_pass: Pass
 ) -> None:
-    stuck = seed(engine, symbol="LUNAUSDC")
-    pid = seed(engine)
-    feed.price(BTC, 900)
-    assert one_pass() == 1
+    stuck = seed_position(engine, symbol="LUNAUSDC")
+    pid = seed_position(engine)
+    feed.set_price(BTC, 900)
+    assert auto_close_pass() == 1
     assert [read(engine, i).status for i in (stuck, pid)] == ["open", "closed"]
 
 
 def test_une_position_reelle_reste_au_courtier(
-    trader: TestClient, engine: Engine, feed: Feed, one_pass: Pass
+    trader: TestClient, engine: Engine, feed: FakeFeed, auto_close_pass: Pass
 ) -> None:
-    pid = seed(engine, mode="real")
-    feed.price(BTC, 900)
-    assert one_pass() == 0
+    pid = seed_position(engine, mode="real")
+    feed.set_price(BTC, 900)
+    assert auto_close_pass() == 0
     assert read(engine, pid).status == "open"
 
 
 def test_sans_stop_la_position_reste_ouverte(
-    trader: TestClient, engine: Engine, feed: Feed, one_pass: Pass
+    trader: TestClient, engine: Engine, feed: FakeFeed, auto_close_pass: Pass
 ) -> None:
-    seed(engine, stop_price=None)
-    feed.price(BTC, 1)
-    assert one_pass() == 0
+    seed_position(engine, stop_price=None)
+    feed.set_price(BTC, 1)
+    assert auto_close_pass() == 0
 
 
 def test_chaque_trader_garde_sa_perte(
-    trader: TestClient, engine: Engine, feed: Feed, one_pass: Pass
+    trader: TestClient, engine: Engine, feed: FakeFeed, auto_close_pass: Pass
 ) -> None:
-    seed(engine, quantity=4, stop_price=900)  # alice perd 400
+    seed_position(engine, quantity=4, stop_price=900)  # alice perd 400
     register(trader, engine, "bob@example.com")  # connecte bob
-    declare(trader)
-    bob = seed(engine, "bob@example.com", symbol=ETH, entry_price=100, stop_price=90)
-    feed.price(BTC, 900)
-    assert one_pass() == 1
+    declare_capital(trader)
+    bob = seed_position(engine, "bob@example.com", symbol=ETH, entry_price=100, stop_price=90)
+    feed.set_price(BTC, 900)
+    assert auto_close_pass() == 1
     assert read(engine, bob).status == "open"
     assert trader.get("/portfolio/account").json()["today"]["loss_pct"] == 0
 
@@ -145,12 +157,12 @@ def test_chaque_trader_garde_sa_perte(
 def test_un_echec_ne_retient_pas_les_autres(
     trader: TestClient,
     engine: Engine,
-    feed: Feed,
-    one_pass: Pass,
+    feed: FakeFeed,
+    auto_close_pass: Pass,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    first, second = seed(engine), seed(engine)
-    feed.price(BTC, 900)
+    first, second = seed_position(engine), seed_position(engine)
+    feed.set_price(BTC, 900)
     record_close = auto_close.record_close
 
     def failing(session: Session, position: Position, *args: Any) -> None:
@@ -159,22 +171,22 @@ def test_un_echec_ne_retient_pas_les_autres(
         record_close(session, position, *args)
 
     monkeypatch.setattr(auto_close, "record_close", failing)
-    assert one_pass() == 1
+    assert auto_close_pass() == 1
     assert [read(engine, i).status for i in (first, second)] == ["open", "closed"]
     monkeypatch.undo()
-    assert one_pass() == 1  # reprise au passage suivant
+    assert auto_close_pass() == 1  # reprise au passage suivant
 
 
 def test_le_trader_ferme_pendant_le_passage(
     trader: TestClient,
     engine: Engine,
-    feed: Feed,
-    one_pass: Pass,
+    feed: FakeFeed,
+    auto_close_pass: Pass,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """La position etait ouverte a la lecture, plus au moment de prendre le verrou."""
-    pid = seed(engine)
-    feed.price(BTC, 900)
+    pid = seed_position(engine)
+    feed.set_price(BTC, 900)
     lock = auto_close.portfolio.lock_user
 
     def close_first(session: Session, user_id: int) -> None:
@@ -183,26 +195,26 @@ def test_le_trader_ferme_pendant_le_passage(
         lock(session, user_id)
 
     monkeypatch.setattr(auto_close.portfolio, "lock_user", close_first)
-    assert one_pass() == 0
+    assert auto_close_pass() == 0
     assert read(engine, pid).close_reason == "manual"
 
 
 @pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL absent")
 def test_plusieurs_passages_en_meme_temps_ferment_une_fois(
-    trader: TestClient, engine: Engine, feed: Feed, one_pass: Pass
+    trader: TestClient, engine: Engine, feed: FakeFeed, auto_close_pass: Pass
 ) -> None:
     for _ in range(5):
-        seed(engine)
-    feed.price(BTC, 900)
+        seed_position(engine)
+    feed.set_price(BTC, 900)
     with ThreadPoolExecutor(4) as pool:
-        assert sum(pool.map(lambda _: one_pass(), range(4))) == 5
+        assert sum(pool.map(lambda _: auto_close_pass(), range(4))) == 5
 
 
 def test_run_auto_close_utilise_la_base_du_service(
-    trader: TestClient, engine: Engine, feed: Feed, monkeypatch: pytest.MonkeyPatch
+    trader: TestClient, engine: Engine, feed: FakeFeed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pid = seed(engine)
-    feed.price(BTC, 900)
+    pid = seed_position(engine)
+    feed.set_price(BTC, 900)
     monkeypatch.setattr(position_watch, "engine", engine)
     position_watch.run_auto_close(PriceReader(feed.redis))
     assert read(engine, pid).status == "closed"

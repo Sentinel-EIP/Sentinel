@@ -12,7 +12,7 @@ from app.core.errors import ApiError
 from app.feed.latest import PriceReader
 from app.risk.check import PeriodState, PositionPlan, Side, check_new_position, reward_risk_ratio
 from app.risk.limits import DEFAULT_RULES, Mode, Rule, RuleState, day_start, request_change
-from tests.gilet_outils import BTC, SAFE, Feed, error_code, seed, yesterday
+from tests.gilet_outils import BTC, SAFE_ORDER_BODY, FakeFeed, error_code, seed_position, yesterday
 
 NOW = datetime(2026, 12, 25, 18, 0, tzinfo=UTC)
 
@@ -74,7 +74,7 @@ def test_un_stop_ou_un_objectif_au_prix_ne_donne_pas_de_rapport(stop: float, tar
 
 def test_un_prix_de_60_secondes_sert_encore_pas_au_dela() -> None:
     redis = fakeredis.FakeRedis()
-    Feed(redis).price(BTC, 1_000)
+    FakeFeed(redis).set_price(BTC, 1_000)
     price_reader = PriceReader(redis)
     ts = price_reader.last_known([BTC])[BTC].ts
     assert price_reader.require_current([BTC], ts + timedelta(seconds=60))[BTC].price == 1_000
@@ -85,8 +85,8 @@ def test_un_prix_de_60_secondes_sert_encore_pas_au_dela() -> None:
 def test_une_position_fermee_garde_son_prix_de_sortie(trader: TestClient, engine: Engine) -> None:
     # Une autre position ouverte sur le meme actif : son prix du moment (1 000) ne doit
     # pas s'afficher sur celle qui est fermee.
-    closed = seed(engine, exit_price=900)
-    seed(engine)
+    closed = seed_position(engine, exit_price=900)
+    seed_position(engine)
     shown = {p["id"]: p for p in trader.get("/portfolio/positions").json()}[closed]
     assert (shown["current_price"], shown["pnl"]) == (None, -100)
 
@@ -94,29 +94,34 @@ def test_une_position_fermee_garde_son_prix_de_sortie(trader: TestClient, engine
 def test_la_perte_d_une_position_prise_hier_compte_le_jour_ou_on_la_ferme(
     trader: TestClient, engine: Engine
 ) -> None:
-    seed(engine, opened_at=yesterday(), exit_price=700)
+    seed_position(engine, opened_at=yesterday(), exit_price=700)
     today = trader.get("/portfolio/account").json()["today"]
     assert (today["loss_pct"], today["trades"]) == (3, 0)
-    assert error_code(trader.post("/portfolio/positions", json=SAFE)) == (409, "risk_blocked")
+    assert error_code(trader.post("/portfolio/positions", json=SAFE_ORDER_BODY)) == (
+        409,
+        "risk_blocked",
+    )
 
 
 def test_stop_depasse_toute_la_position_est_en_jeu(
-    trader: TestClient, engine: Engine, feed: Feed
+    trader: TestClient, engine: Engine, feed: FakeFeed
 ) -> None:
     # Rien ne ferme au stop : une fois le prix dessous, il ne protege plus rien.
-    seed(engine, quantity=2)
+    seed_position(engine, quantity=2)
     assert trader.get("/portfolio/account").json()["at_stake"] == 100
-    feed.price(BTC, 900)
+    feed.set_price(BTC, 900)
     assert trader.get("/portfolio/account").json()["at_stake"] == 1_800
 
 
 def test_une_vente_qui_vient_de_s_ouvrir_affiche_zero_pas_moins_zero(trader: TestClient) -> None:
-    r = trader.post("/portfolio/positions", json=SAFE | {"side": "short", "stop_price": 1_050})
+    r = trader.post(
+        "/portfolio/positions", json=SAFE_ORDER_BODY | {"side": "short", "stop_price": 1_050}
+    )
     assert '"pnl":0.0,"pnl_pct":0.0' in r.text
 
 
 def test_le_journal_se_limite(trader: TestClient) -> None:
-    ids = [trader.post("/portfolio/positions", json=SAFE).json()["id"] for _ in range(2)]
+    ids = [trader.post("/portfolio/positions", json=SAFE_ORDER_BODY).json()["id"] for _ in range(2)]
     [last] = trader.get("/risk/checks", params={"limit": 1}).json()
     assert last["position_id"] == ids[1]
 
@@ -128,6 +133,6 @@ def test_le_journal_se_limite(trader: TestClient) -> None:
 def test_le_refus_dit_s_il_se_confirme(
     trader: TestClient, engine: Engine, losses: float, message: str
 ) -> None:
-    seed(engine, exit_price=1_000 - losses)
-    r = trader.post("/portfolio/positions", json=SAFE | {"stop_price": 800})
+    seed_position(engine, exit_price=1_000 - losses)
+    r = trader.post("/portfolio/positions", json=SAFE_ORDER_BODY | {"stop_price": 800})
     assert r.json()["error"]["message"] == message

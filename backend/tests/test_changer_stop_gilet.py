@@ -18,37 +18,37 @@ from tests.changer_stop_outils import (
     INVALID,
     POSITIONS,
     WARNING,
-    change,
     levels,
+    request_level_change,
     set_rule,
     traces,
 )
-from tests.gilet_outils import BTC, SAFE, Feed, error_code, seed
+from tests.gilet_outils import BTC, SAFE_ORDER_BODY, FakeFeed, error_code, seed_position
 
 
 @pytest.mark.parametrize(
     ("side", "way", "price"), [("long", 1, 1_200), ("short", -1, 800)], ids=["achat", "vente"]
 )
 def test_l_exemple_du_contrat(
-    trader: TestClient, engine: Engine, feed: Feed, side: str, way: int, price: float
+    trader: TestClient, engine: Engine, feed: FakeFeed, side: str, way: int, price: float
 ) -> None:
     def stop(gap: float) -> float:
         return 1_000 + way * gap  # la vente est le miroir de l'achat
 
-    pid = seed(engine, side=side, stop_price=stop(-50))
-    feed.price(BTC, price)
+    pid = seed_position(engine, side=side, stop_price=stop(-50))
+    feed.set_price(BTC, price)
 
-    r = change(trader, pid, stop_price=stop(-150))
+    r = request_level_change(trader, pid, stop_price=stop(-150))
     assert error_code(r) == WARNING
     assert r.json()["error"]["details"]["amount_at_risk"] == 150
-    r = change(trader, pid, stop_price=None)
+    r = request_level_change(trader, pid, stop_price=None)
     assert error_code(r) == WARNING
     assert r.json()["error"]["details"]["risk_pct"] == 10
-    assert error_code(change(trader, pid, stop_price=stop(250))) == INVALID
+    assert error_code(request_level_change(trader, pid, stop_price=stop(250))) == INVALID
     assert levels(trader, pid) == (stop(-50), None)  # aucun refus n'a change la position
 
-    assert change(trader, pid, stop_price=stop(-80)).status_code == 200
-    assert change(trader, pid, stop_price=stop(100)).status_code == 200
+    assert request_level_change(trader, pid, stop_price=stop(-80)).status_code == 200
+    assert request_level_change(trader, pid, stop_price=stop(100)).status_code == 200
     assert levels(trader, pid) == (stop(100), None)
     assert traces(engine, pid) == [
         (stop(-50), stop(-80), None, None),
@@ -56,11 +56,11 @@ def test_l_exemple_du_contrat(
     ]
 
 
-def test_un_avertissement_se_confirme(trader: TestClient, engine: Engine, feed: Feed) -> None:
-    pid = seed(engine, target_price=1_300)
-    feed.price(BTC, 1_020)
+def test_un_avertissement_se_confirme(trader: TestClient, engine: Engine, feed: FakeFeed) -> None:
+    pid = seed_position(engine, target_price=1_300)
+    feed.set_price(BTC, 1_020)
     asked = datetime.now(UTC)
-    r = change(trader, pid, stop_price=850)
+    r = request_level_change(trader, pid, stop_price=850)
     assert error_code(r) == WARNING
     error = r.json()["error"]
     assert error["message"] == "Changement au-dela de vos limites"
@@ -84,116 +84,129 @@ def test_un_avertissement_se_confirme(trader: TestClient, engine: Engine, feed: 
             }
         ],
     }
-    r = change(trader, pid, stop_price=850, acknowledge_warnings=True)
+    r = request_level_change(trader, pid, stop_price=850, acknowledge_warnings=True)
     assert (r.status_code, r.json()["stop_price"]) == (200, 850)
     assert traces(engine, pid) == [(950, 850, 1_300, 1_300)]
 
 
 def test_un_blocage_ne_se_confirme_pas(trader: TestClient, engine: Engine) -> None:
     set_rule(engine, "max_risk_per_trade_pct", 1)
-    pid = seed(engine)
-    r = change(trader, pid, stop_price=899, acknowledge_warnings=True)
+    pid = seed_position(engine)
+    r = request_level_change(trader, pid, stop_price=899, acknowledge_warnings=True)
     assert error_code(r) == BLOCKED
     assert r.json()["error"]["message"] == "Changement bloque par vos limites"
-    assert change(trader, pid, stop_price=900).status_code == 200  # 1 %, pas au-dela
+    assert request_level_change(trader, pid, stop_price=900).status_code == 200  # 1 %, pas au-dela
     # Deja au-dela de la limite, une position peut toujours se proteger mieux.
-    risky = seed(engine, quantity=10, stop_price=800)
-    assert change(trader, risky, stop_price=810).status_code == 200
+    risky = seed_position(engine, quantity=10, stop_price=800)
+    assert request_level_change(trader, risky, stop_price=810).status_code == 200
 
 
 @pytest.mark.parametrize("period", ["jour", "semaine"])
 def test_pendant_un_blocage_on_se_protege_mais_on_ne_s_expose_pas(
-    trader: TestClient, engine: Engine, feed: Feed, period: str
+    trader: TestClient, engine: Engine, feed: FakeFeed, period: str
 ) -> None:
     if period == "jour":
-        seed(engine, exit_price=700)  # 300 de perte aujourd'hui
+        seed_position(engine, exit_price=700)  # 300 de perte aujourd'hui
     else:
         set_rule(engine, "max_daily_loss_pct", 10)  # lance un lundi, la perte est aussi du jour
         monday = week_start(datetime.now(UTC))
-        seed(engine, exit_price=400, opened_at=monday, closed_at=monday)
+        seed_position(engine, exit_price=400, opened_at=monday, closed_at=monday)
     kind = {"jour": "max_daily_loss_pct", "semaine": "max_weekly_loss_pct"}[period]
-    pid = seed(engine, target_price=1_300)
-    bare = seed(engine, stop_price=None)
-    feed.price(BTC, 1_200)
+    pid = seed_position(engine, target_price=1_300)
+    bare = seed_position(engine, stop_price=None)
+    feed.set_price(BTC, 1_200)
 
     for stop in (949, None):
-        r = change(trader, pid, stop_price=stop, acknowledge_warnings=True)
+        r = request_level_change(trader, pid, stop_price=stop, acknowledge_warnings=True)
         assert error_code(r) == BLOCKED
         violations = r.json()["error"]["details"]["violations"]
         assert kind in [v["kind"] for v in violations]
     assert levels(trader, pid) == (950, 1_300)
 
-    assert change(trader, pid, stop_price=960).status_code == 200
-    assert change(trader, pid, stop_price=1_100).status_code == 200  # dans le gain
-    assert error_code(change(trader, pid, stop_price=1_050)) == BLOCKED  # et on y reste
-    assert change(trader, pid, target_price=1_250).status_code == 200
-    assert change(trader, pid, target_price=None).status_code == 200
-    assert change(trader, bare, stop_price=1).status_code == 200
+    assert request_level_change(trader, pid, stop_price=960).status_code == 200
+    assert request_level_change(trader, pid, stop_price=1_100).status_code == 200  # dans le gain
+    assert (
+        error_code(request_level_change(trader, pid, stop_price=1_050)) == BLOCKED
+    )  # et on y reste
+    assert request_level_change(trader, pid, target_price=1_250).status_code == 200
+    assert request_level_change(trader, pid, target_price=None).status_code == 200
+    assert request_level_change(trader, bare, stop_price=1).status_code == 200
 
 
 def test_la_perte_constatee_bloque_meme_si_le_prix_remonte(
-    trader: TestClient, engine: Engine, feed: Feed
+    trader: TestClient, engine: Engine, feed: FakeFeed
 ) -> None:
-    pid = seed(engine, quantity=4, stop_price=910)
-    feed.price(BTC, 920)  # 320 de perte latente : la limite du jour est touchee
-    assert error_code(change(trader, pid, stop_price=905, acknowledge_warnings=True)) == BLOCKED
-    feed.price(BTC, 1_100)
-    assert error_code(change(trader, pid, stop_price=905, acknowledge_warnings=True)) == BLOCKED
-    assert error_code(trader.post(POSITIONS, json=SAFE)) == BLOCKED
+    pid = seed_position(engine, quantity=4, stop_price=910)
+    feed.set_price(BTC, 920)  # 320 de perte latente : la limite du jour est touchee
+    assert (
+        error_code(request_level_change(trader, pid, stop_price=905, acknowledge_warnings=True))
+        == BLOCKED
+    )
+    feed.set_price(BTC, 1_100)
+    assert (
+        error_code(request_level_change(trader, pid, stop_price=905, acknowledge_warnings=True))
+        == BLOCKED
+    )
+    assert error_code(trader.post(POSITIONS, json=SAFE_ORDER_BODY)) == BLOCKED
 
 
 @pytest.mark.parametrize("new_stop", [910, None])
 def test_un_stop_deja_touche_ne_s_eloigne_plus(
-    trader: TestClient, engine: Engine, feed: Feed, new_stop: float | None
+    trader: TestClient, engine: Engine, feed: FakeFeed, new_stop: float | None
 ) -> None:
     """Stop a 950, prix a 945 : la position se ferme dans la seconde. Eloigner son stop a ce
     moment-la, ce serait l'ignorer."""
-    pid = seed(engine, target_price=1_300)
-    feed.price(BTC, 945)
-    r = change(trader, pid, stop_price=new_stop, acknowledge_warnings=True)
+    pid = seed_position(engine, target_price=1_300)
+    feed.set_price(BTC, 945)
+    r = request_level_change(trader, pid, stop_price=new_stop, acknowledge_warnings=True)
     assert error_code(r) == (409, "conflict")
-    assert change(trader, pid, target_price=1_200).status_code == 200
+    assert request_level_change(trader, pid, target_price=1_200).status_code == 200
     assert levels(trader, pid) == (950, 1_200)
-    feed.price(BTC, 951)  # pas touche : c'est au gilet de juger
-    assert change(trader, pid, stop_price=new_stop, acknowledge_warnings=True).status_code == 200
+    feed.set_price(BTC, 951)  # pas touche : c'est au gilet de juger
+    assert (
+        request_level_change(
+            trader, pid, stop_price=new_stop, acknowledge_warnings=True
+        ).status_code
+        == 200
+    )
 
 
 def test_remplacer_un_stop_ignore_pendant_un_blocage(trader: TestClient, engine: Engine) -> None:
     """Un stop ignore ne protege de rien : en mettre un vrai, c'est se proteger."""
-    seed(engine, exit_price=700)  # limite du jour atteinte
-    pid = seed(engine, stop_price=1_100)  # au-dessus du prix d'achat : ignore
-    assert change(trader, pid, stop_price=950).status_code == 200
+    seed_position(engine, exit_price=700)  # limite du jour atteinte
+    pid = seed_position(engine, stop_price=1_100)  # au-dessus du prix d'achat : ignore
+    assert request_level_change(trader, pid, stop_price=950).status_code == 200
 
 
 def test_le_stop_obligatoire_ne_se_retire_pas(trader: TestClient, engine: Engine) -> None:
-    pid = seed(engine, quantity=0.05)  # 50 en jeu sans stop : sous la limite de risque
+    pid = seed_position(engine, quantity=0.05)  # 50 en jeu sans stop : sous la limite de risque
     set_rule(engine, "require_stop", 1)
-    r = change(trader, pid, stop_price=None, acknowledge_warnings=True)
+    r = request_level_change(trader, pid, stop_price=None, acknowledge_warnings=True)
     assert error_code(r) == BLOCKED
     [violation] = r.json()["error"]["details"]["violations"]
     assert violation["kind"] == "require_stop"
-    assert change(trader, pid, stop_price=900).status_code == 200
+    assert request_level_change(trader, pid, stop_price=900).status_code == 200
 
 
 def test_sans_stop_obligatoire_une_petite_position_peut_s_en_passer(
     trader: TestClient, engine: Engine
 ) -> None:
-    pid = seed(engine, quantity=0.05)
-    assert change(trader, pid, stop_price=None).json()["stop_price"] is None
+    pid = seed_position(engine, quantity=0.05)
+    assert request_level_change(trader, pid, stop_price=None).json()["stop_price"] is None
 
 
 def test_ce_n_est_pas_un_nouveau_trade(trader: TestClient, engine: Engine) -> None:
-    pid = seed(engine)
+    pid = seed_position(engine)
     for _ in range(8):
-        seed(engine, quantity=2)  # 9 trades sur 8, 170 % du capital expose
-    assert error_code(trader.post(POSITIONS, json=SAFE)) == BLOCKED
-    assert change(trader, pid, stop_price=920).status_code == 200
+        seed_position(engine, quantity=2)  # 9 trades sur 8, 170 % du capital expose
+    assert error_code(trader.post(POSITIONS, json=SAFE_ORDER_BODY)) == BLOCKED
+    assert request_level_change(trader, pid, stop_price=920).status_code == 200
 
 
 def test_le_journal_ne_garde_que_les_ouvertures(trader: TestClient, engine: Engine) -> None:
-    pid = seed(engine)
-    change(trader, pid, stop_price=800)
-    change(trader, pid, stop_price=800, acknowledge_warnings=True)
+    pid = seed_position(engine)
+    request_level_change(trader, pid, stop_price=800)
+    request_level_change(trader, pid, stop_price=800, acknowledge_warnings=True)
     assert trader.get("/risk/checks").json() == []
     with Session(engine) as s:
         assert s.exec(select(RiskCheck)).all() == []
