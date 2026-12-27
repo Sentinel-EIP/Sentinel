@@ -5,10 +5,11 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Body, Query
 from pydantic import BaseModel, Field
 from sqlmodel import col, select
 
+from app.api import examples
 from app.api.deps import CurrentUser, SessionDep, user_id_of
 from app.core.errors import out_of_bounds
 from app.feed.latest import PricesDep
@@ -161,7 +162,11 @@ def rules(user: CurrentUser, session: SessionDep, prices: PricesDep) -> list[Rul
 
 @router.put("/rules/{kind}", response_model=RuleOut)
 def change_rule(
-    kind: LimitKind, body: RuleIn, user: CurrentUser, session: SessionDep, prices: PricesDep
+    kind: LimitKind,
+    body: Annotated[RuleIn, Body(openapi_examples=examples.RULES)],
+    user: CurrentUser,
+    session: SessionDep,
+    prices: PricesDep,
 ) -> RuleOut:
     """Regle une limite. Durcir s'applique tout de suite, assouplir au minuit suivant
     (heure de Paris) : `pending` dit alors quand."""
@@ -182,7 +187,12 @@ def change_rule(
 
 
 @router.post("/check", response_model=EvaluatedCheckOut)
-def check(body: OrderIn, user: CurrentUser, session: SessionDep, prices: PricesDep) -> Any:
+def check(
+    body: Annotated[OrderIn, Body(openapi_examples=examples.ORDERS)],
+    user: CurrentUser,
+    session: SessionDep,
+    prices: PricesDep,
+) -> Any:
     """Le verdict du gilet et l'evaluation de la position, pendant que le trader la
     prepare. N'ouvre rien et n'ecrit rien au journal."""
     now, uid, request = datetime.now(UTC), user_id_of(user), body.to_request()
