@@ -33,6 +33,14 @@ def test_montant_en_jeu_juste_sous_la_limite(trader: TestClient) -> None:
     assert len(trader.get("/risk/checks").json()) == 1
 
 
+@pytest.mark.parametrize("path", ["/risk/check", "/portfolio/positions"])
+def test_montant_en_jeu_que_la_base_arrondirait_a_la_limite(trader: TestClient, path: str) -> None:
+    """PostgreSQL garde 15 chiffres : 999 999 999 999,9997 y devient 1 000 milliards."""
+    stop = 1_000 + 999_999_999_999.9997 / 1_001
+    r = trader.post(path, json=HUGE_ORDER_BODY | {"quantity": 1_001, "stop_price": stop})
+    assert error_code(r) == (422, "validation_error")
+
+
 @pytest.mark.parametrize("position_id", [2**31, 2**63, -(2**31) - 1])
 def test_identifiant_de_position_hors_de_la_base(trader: TestClient, position_id: int) -> None:
     r = trader.post(f"/portfolio/positions/{position_id}/close")

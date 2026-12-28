@@ -15,6 +15,7 @@ import httpx
 from pydantic import Field, StringConstraints
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlmodel import Session, col, func, select
+from sqlmodel.sql.expression import SelectOfScalar
 
 from app.core.logging import log
 from app.models import Asset, Candle
@@ -58,14 +59,13 @@ def to_ms(ts: datetime) -> int:
     return int(as_utc(ts).timestamp() * 1000)
 
 
-def active_symbols(session: Session, source: str = SOURCE) -> list[str]:
+def active_symbols_query(source: str = SOURCE) -> SelectOfScalar[str]:
     """Symboles a collecter : actifs suivis et actifs, de cette source."""
-    query = (
-        select(Asset.symbol)
-        .where(Asset.is_active == True, Asset.source == source)  # noqa: E712
-        .order_by(Asset.symbol)
-    )
-    return list(session.exec(query).all())
+    return select(Asset.symbol).where(Asset.is_active == True, Asset.source == source)  # noqa: E712
+
+
+def active_symbols(session: Session, source: str = SOURCE) -> list[str]:
+    return list(session.exec(active_symbols_query(source).order_by(Asset.symbol)).all())
 
 
 def parse_klines(

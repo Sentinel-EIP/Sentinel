@@ -522,6 +522,8 @@ changement de stop. On ne peut plus en ouvrir (404).
   - La perte compte dans la perte du jour et peut déclencher le blocage (5.2).
   - Prix en direct coupé ou actif retiré du suivi : rien ne se ferme tout seul. Au retour des
     prix, la position se ferme au prix du moment si le niveau est encore dépassé.
+  - Plusieurs positions touchées à la même seconde : celles en perte se ferment d'abord. Un
+    gain pris au même prix n'efface donc pas une limite de perte atteinte (5.1).
   - Un stop ou un objectif placé **à l'ouverture** du mauvais côté du prix d'entrée est ignoré :
     il serait atteint aussitôt. Changé depuis, il a été comparé au prix du moment : il ferme la
     position, même au-delà du prix d'entrée. Un achat à 1 000 dont le stop est remonté à 1 100
