@@ -19,6 +19,15 @@ name: Deploiement
 # Changer de serveur (#214) : changer ces valeurs, sans toucher au code.
 on:
   workflow_call:
+    # required : l'oubli d'un secret dans ci.yml fait echouer le run au lieu de le
+    # laisser vide.
+    secrets:
+      TS_OAUTH_CLIENT_ID: { required: true }
+      TS_OAUTH_SECRET: { required: true }
+      DEPLOY_HOST: { required: true }
+      DEPLOY_USER: { required: true }
+      DEPLOY_SSH_KEY: { required: true }
+      DEPLOY_KNOWN_HOSTS: { required: true }
 
 permissions:
   contents: read
