@@ -44,12 +44,19 @@ export const useLivePrices = create<LivePricesState>((set, get) => ({
         onPrice: (price) => {
           const current = get().prices[price.symbol];
           // Le dernier prix connu peut arriver juste apres un prix plus frais.
-          if (current && current.ts > price.ts) return;
+          // Compare en dates : le texte « 18:00:00.9Z » passerait avant « 18:00:00Z ».
+          if (current && Date.parse(current.ts) > Date.parse(price.ts)) return;
           set({ prices: { ...get().prices, [price.symbol]: price } });
         },
         onStatus: (status) => {
           if (status !== "offline") reopening = false; // le serveur a accepte le flux
           set({ feedStatus: status });
+        },
+        // Un actif retire du suivi n'aura plus de prix : garder le dernier le ferait passer
+        // pour un prix en direct.
+        onSubscriptions: (followed) => {
+          const kept = Object.entries(get().prices).filter(([symbol]) => followed.includes(symbol));
+          set({ prices: Object.fromEntries(kept) });
         },
         onUnauthorized: () => void reopenIfSessionValid(created),
       });
