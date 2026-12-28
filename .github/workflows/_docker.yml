@@ -132,6 +132,9 @@ jobs:
           exiger "$h" 'content-encoding: gzip'
           # Fichier absent sous /assets/ : 404, jamais index.html (page blanche).
           test "$(curl -s -o /dev/null -w '%{http_code}' $base/assets/absent-0000.js)" = 404
+          # Redirection du front : relative, jamais vers l'adresse interne.
+          h=$(curl -s -D - -o /dev/null $base/assets)
+          exiger "$h" 'location: /assets/'
           # Route du front inconnue : index.html (routage cote navigateur).
           curl -fsS $base/une/route/du/front | grep '<div id="root">' > /dev/null
           # Identifiant de requete dans le journal du proxy (transmis a l'API).
