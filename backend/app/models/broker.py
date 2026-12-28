@@ -37,7 +37,7 @@ class Mt5Account(SQLModel, table=True):
     user_id: int = Field(foreign_key="users.id", ondelete="CASCADE")
     # Empreinte du numero de compte : le numero lui-meme ne quitte pas la machine du trader.
     account_ref: str = Field(max_length=64)
-    currency: str = Field(max_length=5)
+    currency: str = Field(max_length=8)
     # Les fermetures sont connues depuis cette heure : le lundi du premier contact.
     history_since: datetime = Field(sa_column=_ts())
     created_at: datetime = Field(default_factory=utcnow, sa_column=_ts())
@@ -79,8 +79,8 @@ class Mt5Position(SQLModel, table=True):
         CheckConstraint("side IN ('long', 'short')", name="ck_mt5_positions_side"),
         CheckConstraint("status IN ('open', 'closed')", name="ck_mt5_positions_status"),
         CheckConstraint(
-            "quantity > 0 AND entry_price > 0 AND stop_price > 0 "
-            "AND target_price > 0 AND exit_price > 0",
+            "quantity > 0 AND entry_price > 0 AND stop_price > 0 AND target_price > 0 "
+            "AND exit_price > 0 AND total_quantity > 0 AND closed_quantity >= 0",
             name="ck_mt5_positions_positive",
         ),
         CheckConstraint(
@@ -97,10 +97,14 @@ class Mt5Position(SQLModel, table=True):
     account_id: int = Field(foreign_key="mt5_accounts.id", ondelete="CASCADE")
     # POSITION_IDENTIFIER de MT5 : ne change jamais, contrairement au ticket.
     position_id: int = Field(sa_type=BigInteger)
-    broker_symbol: str = Field(max_length=32)
+    broker_symbol: str = Field(max_length=64)
     side: str = Field(max_length=5)
     # Ouverte : ce qui reste. Fermee : tout ce qui a ete ferme.
     quantity: float = Field(sa_column=_amount())
+    # Tout ce qui a ete ouvert, et ce dont la fermeture est connue. S'il reste moins que la
+    # difference, une fermeture manque : une perte que Sentinel ne connait pas encore.
+    total_quantity: float = Field(sa_column=_amount())
+    closed_quantity: float = Field(default=0, sa_column=_amount())
     entry_price: float = Field(sa_column=_amount())
     stop_price: float | None = Field(default=None, sa_column=_amount(nullable=True))
     target_price: float | None = Field(default=None, sa_column=_amount(nullable=True))

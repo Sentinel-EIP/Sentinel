@@ -22,6 +22,7 @@ class LiveState(BaseModel):
     """Le dernier message d'un MetaTrader."""
 
     received_at: AwareDatetime
+    sent_at: AwareDatetime  # heure du message, selon l'EA
     instance_id: str
     account_type: Literal["demo", "real", "contest"]
     margin_mode: Literal["hedging", "netting"]
