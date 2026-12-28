@@ -17,7 +17,7 @@ from app.models import Mt5Account, Mt5Bridge, Mt5Closure, Mt5Position, Mt5Positi
 from app.risk.limits import week_start
 from app.services.portfolio import lock_user
 from tests.conftest import register
-from tests.faux_ea import BTCUSD, EURUSD, FakeEA, pair
+from tests.faux_ea import BTCUSD, EURUSD, FakeEA, Symbol, pair
 from tests.gilet_outils import error_code
 
 
@@ -400,8 +400,50 @@ def test_un_etat_illisible_ne_bloque_pas_le_pont(
 
 
 # ------------------------------------------------------------ messages refuses
+@pytest.mark.parametrize(
+    "name", ["Volatility 75 Index", "EURUSD+", "US30!", "[DAX40]", "S&P500", "EUR/USD", "ÖL.x"]
+)
+def test_les_noms_des_courtiers(alice: TestClient, ea: FakeEA, name: str) -> None:
+    """Un seul nom refuse couperait tout le pont, a chaque message."""
+    ea.symbols[name] = Symbol(bid=100, ask=100)
+    ea.send_symbols = True
+    ea.open(name=name)
+    ea.sync()
+    assert positions(alice)[0]["broker_symbol"] == name
+
+
+def test_un_actif_sans_prix_ne_coupe_pas_le_pont(
+    alice: TestClient, ea: FakeEA, mt5_redis: FakeRedis
+) -> None:
+    ea.open()
+    ea.symbols["PETROLE"] = Symbol(bid=-37, ask=-36, volume_min=0)
+    ea.symbols["XAUUSD"] = Symbol(bid=2_000, ask=2_000)
+    ea.open(name="XAUUSD")
+    ea.set_price(0, name="XAUUSD")  # MT5 vient de redemarrer : pas encore de prix
+    ea.send_symbols = True
+    ea.sync()
+    gold, btc = positions(alice)
+    assert btc["current_price"] == 1_000
+    assert (gold["current_price"], gold["pnl"]) == (None, None)  # inconnu, pas 2 000 de perte
+    [key] = mt5_redis.scan_iter("mt5:symbols:*")
+    assert "XAUUSD" in str(mt5_redis.get(key))
+    assert "PETROLE" not in str(mt5_redis.get(key))
+
+
+def test_plus_de_deux_cents_actifs(alice: TestClient, ea: FakeEA) -> None:
+    for i in range(300):
+        ea.symbols[f"ACTIF{i}"] = Symbol(1, 1)
+    ea.send_symbols = True
+    ea.sync()
+    assert alice.get("/mt5/bridge").json()["connected"] is True
+
+
 def _late_quote(m: dict[str, Any]) -> None:
     m["quotes"][0]["ts"] = (datetime.now(UTC) + timedelta(hours=2)).isoformat()
+
+
+def _clock_one_hour_late(m: dict[str, Any]) -> None:
+    m["account"]["ts"] = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
 
 
 def _closed_tomorrow(m: dict[str, Any]) -> None:
@@ -434,6 +476,7 @@ def _closed_tomorrow(m: dict[str, Any]) -> None:
         lambda m: m.pop("closed_since"),
         lambda m: m["results"].append({"client_order_id": "S-1"}),
         _late_quote,
+        _clock_one_hour_late,
         _closed_tomorrow,
     ],
 )

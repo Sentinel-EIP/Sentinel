@@ -750,7 +750,8 @@ n'appelle jamais `/bridge/*`.
 - `connected` : `false` après plus de 10 secondes sans nouvelles. Afficher « MT5
   déconnecté » ; `account` garde le dernier état connu pendant une journée.
 - `history_complete` : `false` pendant les premières secondes, tant que les pertes de la
-  semaine ne sont pas toutes arrivées.
+  semaine ne sont pas toutes arrivées. Il peut le redevenir une seconde ou deux quand une
+  position se ferme et que son résultat tarde : aucun ordre n'est alors accepté.
 - `account` : `null` si rien n'est relié. Les montants sont dans la devise du compte, qui
   n'est pas forcément le dollar. `balance` : positions fermées seulement ; `equity` : avec
   les gains et pertes en cours.

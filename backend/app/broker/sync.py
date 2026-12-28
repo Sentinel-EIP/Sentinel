@@ -1,7 +1,7 @@
 """Un cycle du pont : l'EA envoie l'etat du compte, chaque seconde (docs/PONT-MT5.md, 4)."""
 
 from collections.abc import Iterator
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
 from redis import Redis
@@ -19,24 +19,29 @@ from app.services.portfolio import lock_user
 CLOCK_TOLERANCE = timedelta(minutes=5)
 
 
-def sync(session: Session, redis: Redis, bridge: Mt5Bridge, body: SyncIn, now: datetime) -> SyncOut:
+def sync(session: Session, redis: Redis, bridge: Mt5Bridge, body: SyncIn) -> SyncOut:
     """Enregistre l'etat du compte et rend ce que l'EA doit savoir."""
-    _refuse_future_dates(body, now)
     user_id = bridge.user_id
     lock_user(session, user_id)
+    now = datetime.now(UTC)  # apres l'attente du verrou
     session.refresh(bridge)
     if bridge.revoked_at is not None:  # revoque pendant l'attente du verrou
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Pont inconnu ou revoque")
-    _refuse_second_terminal(live.read_state(redis, user_id), body, now)
+    _refuse_wrong_clock(body, now)
+    previous = live.read_state(redis, user_id)
+    if previous and previous.connected(now):
+        _refuse_second_terminal(previous, body)
+        _refuse_overtaken(previous, body)
     account = accounts.account_of_bridge(session, bridge, body.account, now)
     since = positions.wanted_since(session, account)
-    missing = positions.record(session, accounts.account_id_of(account), body, now)
+    reading = positions.record(session, accounts.account_id_of(account), body, now)
     quotes = {q.broker_symbol: q for q in body.quotes}
-    complete = not missing and _history_complete(body, since)
+    complete = reading.settled and _history_complete(body, since)
     if complete and gilet.watch(session, account, body.account.balance, quotes, now):
         log.info("mt5.loss_blocked", user_id=user_id)
     state = live.LiveState(
         received_at=now,
+        sent_at=body.account.ts,
         instance_id=body.instance_id,
         account_type=body.account.account_type,
         margin_mode=body.account.margin_mode,
@@ -51,12 +56,16 @@ def sync(session: Session, redis: Redis, bridge: Mt5Bridge, body: SyncIn, now: d
         live.save_symbols(redis, user_id, body.symbols)
     answer = SyncOut(
         server_time=now,
-        closed_since=positions.wanted_since(session, account, missing),
+        closed_since=positions.wanted_since(session, account, reading.missing),
         send_symbols=not live.symbols_known(redis, user_id),
     )
     # Avant de rendre le verrou : l'etat d'un pont qu'on revoque ne doit pas reapparaitre.
     live.save_state(redis, user_id, state)
-    session.commit()
+    try:
+        session.commit()
+    except Exception:
+        live.forget(redis, user_id)  # la base n'a rien garde : cet etat mentirait
+        raise
     return answer
 
 
@@ -73,7 +82,11 @@ def _dates(body: SyncIn) -> Iterator[tuple[str, datetime]]:
     yield from (("quotes", q.ts) for q in body.quotes)
 
 
-def _refuse_future_dates(body: SyncIn, now: datetime) -> None:
+def _refuse_wrong_clock(body: SyncIn, now: datetime) -> None:
+    """L'EA date tout avec l'horloge du PC : si elle est fausse, une perte de ce matin serait
+    rangee dans la journee d'hier."""
+    if body.account.ts < now - CLOCK_TOLERANCE:
+        raise invalid_field("account", "L'horloge de l'ordinateur retarde : la remettre a l'heure")
     for field, date in _dates(body):
         if date > now + CLOCK_TOLERANCE:
             raise invalid_field(
@@ -81,9 +94,18 @@ def _refuse_future_dates(body: SyncIn, now: datetime) -> None:
             )
 
 
-def _refuse_second_terminal(previous: live.LiveState | None, body: SyncIn, now: datetime) -> None:
+def _refuse_overtaken(previous: live.LiveState, body: SyncIn) -> None:
+    """L'EA n'a pas attendu la reponse et a deja envoye un message plus recent : celui-ci
+    montrerait comme ouverte une position fermee depuis."""
+    if body.account.ts < previous.sent_at:
+        raise ApiError(
+            status.HTTP_409_CONFLICT, "stale_message", "Un message plus recent est deja arrive"
+        )
+
+
+def _refuse_second_terminal(previous: live.LiveState, body: SyncIn) -> None:
     """Deux EA avec le meme jeton : le premier garde la place tant qu'il parle."""
-    if previous and previous.instance_id != body.instance_id and previous.connected(now):
+    if previous.instance_id != body.instance_id:
         raise ApiError(
             status.HTTP_409_CONFLICT,
             "bridge_in_use",
