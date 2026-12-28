@@ -119,6 +119,9 @@ Messages du serveur :
 { "type": "error", "code": "unknown_symbol", "message": "..." }
 ```
 
+- `subscriptions` après chaque demande, et quand un actif est retiré du suivi ou remis : les
+  symboles dont les prix arrivent. Un symbole qui n'y est plus n'a plus de prix en direct ;
+  remis, ses prix reprennent sans nouvelle demande.
 - `status` à l'ouverture puis à chaque changement ; `unavailable` : le flux du
   fournisseur est coupé, les prix affichés vieillissent (afficher l'état
   « périmé », règle produit 4).

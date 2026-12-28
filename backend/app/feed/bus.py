@@ -13,8 +13,10 @@
 
 from collections.abc import Iterable, Sequence
 
-from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter
+from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError
 from redis.asyncio import Redis
+
+from app.core.logging import log
 
 PRICES_CHANNEL = "prices"
 FEED_KEY = "prices:feed"
@@ -47,6 +49,16 @@ def decode(data: bytes | str) -> list[Price]:
     return _PRICES.validate_json(data)
 
 
+def parse(symbol: str, raw: bytes | str) -> Price | None:
+    """Un prix illisible (ecrit par une autre version du feed) vaut un prix absent, et le
+    journal technique le dit."""
+    try:
+        return Price.model_validate_json(raw)
+    except ValidationError:
+        log.warning("prices.unreadable", symbol=symbol)
+        return None
+
+
 async def publish(redis: Redis, prices: Sequence[Price], live: bool, source: str) -> None:
     """Une seconde de prix : diffusion, derniers prix connus, etat du flux."""
     async with redis.pipeline(transaction=False) as pipe:
@@ -63,10 +75,12 @@ async def publish(redis: Redis, prices: Sequence[Price], live: bool, source: str
 
 async def last_prices(redis: Redis, symbols: Iterable[str]) -> list[Price]:
     """Dernier prix connu de chaque symbole qui en a un."""
-    keys = [last_price_key(s) for s in symbols]
-    if not keys:
+    wanted = list(symbols)
+    if not wanted:
         return []
-    return [Price.model_validate_json(raw) for raw in await redis.mget(keys) if raw is not None]
+    raw_prices = await redis.mget([last_price_key(s) for s in wanted])
+    found = (parse(s, raw) for s, raw in zip(wanted, raw_prices, strict=True) if raw is not None)
+    return [price for price in found if price is not None]
 
 
 async def feed_live(redis: Redis) -> bool:
