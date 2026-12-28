@@ -33,7 +33,7 @@ Issue : #179. EA minimal : #164.
 | Dates | ISO 8601 en UTC. MT5 donne l'heure **du courtier** : l'EA la convertit avec l'écart `TimeTradeServer() - TimeGMT()` |
 | Identifiants | entiers de 64 bits, `BIGINT` en base. `position_id` est `POSITION_IDENTIFIER`, **pas** `POSITION_TICKET` : le ticket peut changer pendant la vie de la position, l'identifiant jamais. C'est aussi la valeur de `DEAL_POSITION_ID` |
 | Quantités | `quantity` est **toujours en unités de l'actif de base** (0.05 = 0,05 BTC), comme dans le contrat. Seul l'EA connaît les lots, et c'est lui qui convertit (partie 6) |
-| Champ inconnu | refusé (422) : une faute de frappe dans un nom se voit tout de suite, au lieu d'un stop ignoré en silence |
+| Champs | tous obligatoires, `null` compris. MT5 écrit `0` pour « pas de stop » : l'EA envoie `null`. Un champ manquant ou inconnu est refusé (422) : une faute de frappe dans un nom se voit tout de suite, au lieu d'un stop ignoré en silence |
 
 ## 3. Appairage
 
@@ -97,9 +97,9 @@ Issue : #179. EA minimal : #164.
 | `instance_id`† | tiré au hasard au démarrage de l'EA : repère deux EA lancés avec le même jeton |
 | `account` | `AccountState` du contrat, plus `account_type`† (`demo`, `real`, `contest`), `margin_mode`† (`hedging`, ou `netting` pour les deux autres modes de MT5), `trade_allowed`† (trading automatique autorisé dans MT5) et `account_ref`† |
 | `account.account_ref`† | empreinte SHA-256 de « numéro de compte + serveur du courtier », 64 caractères hexadécimaux. Le numéro ne quitte pas la machine, mais le serveur voit que le compte a changé : mélanger les pertes de deux comptes rendrait le gilet faux |
-| `positions` | **toutes** les positions ouvertes du compte (`Position` du contrat), même celles prises hors de Sentinel : le gilet a besoin de l'exposition totale. `from_sentinel`† : numéro magique de Sentinel. `symbol` : le serveur ne s'y fie pas, il part de `broker_symbol` |
+| `positions` | **toutes** les positions ouvertes du compte, 300 au plus (`Position` du contrat), même celles prises hors de Sentinel : le gilet a besoin de l'exposition totale. `from_sentinel`† : numéro magique de Sentinel. `symbol` : le serveur ne s'y fie pas, il part de `broker_symbol` |
 | `closed_since`† | la valeur reçue dans la réponse précédente, `null` au premier cycle. Elle dit depuis quand `closed_positions` est complet : sans elle, « aucune fermeture » et « pas encore demandé » se ressemblent |
-| `closed_positions`† | les fermetures depuis `closed_since`, les plus anciennes d'abord, **200 au plus** (le reste suit aux cycles suivants). Sans elles, la perte du jour serait fausse |
+| `closed_positions`† | les fermetures depuis `closed_since`, les plus anciennes d'abord, **100 au plus** (le reste suit aux cycles suivants). Une fermeture déjà acceptée (réponse 200) n'est pas renvoyée, sauf si `closed_since` recule. Sans elles, la perte du jour serait fausse |
 | `closed_positions[].close_id`† | `DEAL_TICKET` de la fermeture. **Une fermeture partielle est une entrée à elle seule**, avec la quantité fermée et son `pnl` ; la position reste dans `positions` avec la quantité restante |
 | `quotes`† | prix des actifs de la fenêtre « Observation du marché » de MT5 (200 au plus), **et toujours** ceux des positions ouvertes |
 | `quotes[].account_rate`† | ce que vaut, dans la devise du compte, 1 unité de la devise de cotation : `1.0` pour BTCUSD sur un compte en dollars, environ `0.92` sur un compte en euros. Sans lui, la perte serait comptée dans la mauvaise devise. `OrderCalcProfit` rend sa valeur « in the account currency » |
@@ -151,6 +151,9 @@ comparant deux états successifs.
 - `closed_since`† : au premier cycle, le lundi à minuit (heure de Paris), pour la limite de
   perte de la semaine. Le serveur le fait ensuite avancer, en gardant 5 minutes de marge :
   une fermeture envoyée deux fois n'est comptée qu'une fois (`close_id`).
+- Une date dans le futur est refusée (422) : MT5 donne l'heure du courtier, souvent en
+  avance de deux ou trois heures. Oublier de la convertir rangerait les pertes du soir dans
+  la journée du lendemain.
 - Une position absente de `positions` reste ouverte pour Sentinel tant que sa fermeture
   n'est pas arrivée : sa perte ne disparaît donc jamais du calcul entre deux cycles.
 - `send_symbols`† : `true`, le serveur n'a pas (ou plus) la liste des actifs.
@@ -262,7 +265,8 @@ Même forme que le reste de l'API (`API.md`, partie 2).
 | Statut | Quand | Ce que fait l'EA |
 |---|---|---|
 | 401 | jeton inconnu ou révoqué | s'arrête et demande un nouvel appairage |
-| 409 | un autre EA utilise déjà ce jeton (`instance_id` différent, vu depuis moins de 10 s), ou le compte MT5 a changé depuis l'appairage (`account_ref`) | s'arrête et l'affiche. Pour changer de compte : un nouvel appairage |
+| 409 `bridge_in_use` | un autre EA utilise déjà ce jeton : `instance_id` différent, vu depuis moins de 10 s | **réessaie pendant 15 s**, puis s'arrête et l'affiche. S'arrêter tout de suite serait une erreur : changer l'unité de temps du graphique redémarre l'EA, qui se gênerait lui-même |
+| 409 `account_changed` | le compte MT5 a changé depuis l'appairage (`account_ref`) | s'arrête et l'affiche : pour changer de compte, un nouvel appairage |
 | 413, 422 | corps trop gros ou invalide | l'écrit dans le journal de MT5, continue |
 | 426 | `protocol_version` trop ancienne | s'arrête : « mettez à jour le pont » |
 | 429, 5xx, pas de réponse | surcharge, redémarrage, coupure | réessaie après 1, 2, 4… 30 s au plus |
