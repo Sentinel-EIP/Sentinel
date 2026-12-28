@@ -100,7 +100,7 @@ Issue : #179. EA minimal : #164.
 | `positions` | **toutes** les positions ouvertes du compte, 300 au plus (`Position` du contrat), même celles prises hors de Sentinel : le gilet a besoin de l'exposition totale. `from_sentinel`† : numéro magique de Sentinel. `symbol` : le serveur ne s'y fie pas, il part de `broker_symbol` |
 | `closed_since`† | la valeur reçue dans la réponse précédente, `null` au premier cycle. Elle dit depuis quand `closed_positions` est complet : sans elle, « aucune fermeture » et « pas encore demandé » se ressemblent |
 | `closed_positions`† | les fermetures depuis `closed_since`, les plus anciennes d'abord, **100 au plus** (le reste suit aux cycles suivants). Une fermeture déjà acceptée (réponse 200) n'est pas renvoyée, sauf si `closed_since` recule. Sans elles, la perte du jour serait fausse |
-| `closed_positions[].close_id`† | `DEAL_TICKET` de la fermeture. **Une fermeture partielle est une entrée à elle seule**, avec la quantité fermée et son `pnl` ; la position reste dans `positions` avec la quantité restante |
+| `closed_positions[].close_id`† | `DEAL_TICKET` de la fermeture. Tous les types de sortie comptent : `DEAL_ENTRY_OUT`, `DEAL_ENTRY_INOUT` (retournement) et `DEAL_ENTRY_OUT_BY` (position fermée par une position opposée). **Une fermeture partielle est une entrée à elle seule**, avec la quantité fermée et son `pnl` ; la position reste dans `positions` avec la quantité restante |
 | `quotes`† | prix des actifs de la fenêtre « Observation du marché » de MT5 (200 au plus), **et toujours** ceux des positions ouvertes |
 | `quotes[].account_rate`† | ce que vaut, dans la devise du compte, 1 unité de la devise de cotation : `1.0` pour BTCUSD sur un compte en dollars, environ `0.92` sur un compte en euros. Sans lui, la perte serait comptée dans la mauvaise devise. `OrderCalcProfit` rend sa valeur « in the account currency » |
 | `symbols`† | au premier cycle et quand la liste change, `null` sinon (partie 6) |
@@ -150,7 +150,10 @@ comparant deux états successifs.
   reviendrait après une remise à zéro de la base, et l'EA l'ignorerait comme déjà traité.
 - `closed_since`† : au premier cycle, le lundi à minuit (heure de Paris), pour la limite de
   perte de la semaine. Le serveur le fait ensuite avancer, en gardant 5 minutes de marge :
-  une fermeture envoyée deux fois n'est comptée qu'une fois (`close_id`).
+  une fermeture envoyée deux fois n'est comptée qu'une fois (`close_id`). Il **peut
+  reculer** : si une position a disparu sans sa fermeture, le serveur redemande tout depuis
+  l'ouverture de cette position. L'EA renvoie alors aussi les fermetures déjà acceptées, et
+  relit l'historique de MT5 (`HistorySelect`) à chaque cycle, sans se fier à une copie.
 - Une date dans le futur est refusée (422) : MT5 donne l'heure du courtier, souvent en
   avance de deux ou trois heures. Oublier de la convertir rangerait les pertes du soir dans
   la journée du lendemain.
