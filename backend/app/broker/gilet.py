@@ -90,7 +90,7 @@ def _starting_capital(
     return round(now - balance.deposit, 8) if realized + losses < 0 else now
 
 
-def _blocked(session: Session, user_id: int, now: datetime) -> tuple[bool, bool]:
+def loss_blocked(session: Session, user_id: int, now: datetime) -> tuple[bool, bool]:
     """Un blocage du jour, de la semaine, est-il en cours sur un des comptes MT5 du trader ?
     Relier un autre compte ne permet pas de continuer a perdre."""
     query = select(Mt5Account).where(Mt5Account.user_id == user_id)
@@ -132,7 +132,7 @@ def _risk(
     kept_today = account.day_capital if _same_period(account.day_start, day) else None
     kept_this_week = account.week_capital if _same_period(account.week_start, week) else None
     week_capital = _starting_capital(balance, realized.week, losses, kept_this_week)
-    day_blocked, week_blocked = _blocked(session, account.user_id, now)
+    day_blocked, week_blocked = loss_blocked(session, account.user_id, now)
     return Mt5Risk(
         capital=_starting_capital(balance, realized.day, losses, kept_today),
         periods=PeriodState(

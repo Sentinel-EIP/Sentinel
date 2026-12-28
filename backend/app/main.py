@@ -19,6 +19,7 @@ from app.api.routes import (
     market_risk,
     mt5,
     mt5_gilet,
+    mt5_orders,
     portfolio,
     users,
 )
@@ -99,6 +100,7 @@ app.include_router(portfolio.router)
 app.include_router(live.router)
 app.include_router(mt5.router)
 app.include_router(mt5_gilet.router)
+app.include_router(mt5_orders.router)
 app.include_router(bridge.router)
 
 # /metrics : scrape interne par Prometheus (api:8000/metrics), jamais expose par

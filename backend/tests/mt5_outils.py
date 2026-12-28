@@ -3,13 +3,15 @@ l'heure."""
 
 from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 import app.broker.sync
 import tests.faux_ea
-from app.api.routes import bridge, mt5, mt5_gilet
+from app.api.routes import bridge, mt5, mt5_gilet, mt5_orders
 from tests.faux_ea import BTCUSD, FakeEA
 
 # 1 unite a 1 000, stop a 950 : 50 en jeu, 0,5 % de 10 000.
@@ -48,6 +50,22 @@ def lose(ea: FakeEA, amount: float, at: datetime | None = None) -> None:
     ea.set_price(1_000)
 
 
+def place(client: TestClient, **changes: Any) -> httpx.Response:
+    """Envoie un ordre, avec un nouvel identifiant sauf si le test en donne un."""
+    return client.post("/mt5/orders", json=SAFE | {"client_order_id": str(uuid4())} | changes)
+
+
+def placed(client: TestClient, **changes: Any) -> dict[str, Any]:
+    r = place(client, **changes)
+    assert r.status_code == 201, r.text
+    body: dict[str, Any] = r.json()
+    return body
+
+
+def order_status(client: TestClient, order: dict[str, Any]) -> str:
+    return str(client.get(f"/mt5/orders/{order['client_order_id']}").json()["status"])
+
+
 class Clock(datetime):
     """L'heure du serveur, reglable."""
 
@@ -61,5 +79,5 @@ class Clock(datetime):
 def travel(monkeypatch: pytest.MonkeyPatch, now: datetime) -> None:
     """Regle l'heure du serveur et du faux MetaTrader."""
     Clock.current = now
-    for module in (bridge, mt5, mt5_gilet, app.broker.sync, tests.faux_ea):
+    for module in (bridge, mt5, mt5_gilet, mt5_orders, app.broker.sync, tests.faux_ea):
         monkeypatch.setattr(module, "datetime", Clock)

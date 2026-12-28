@@ -2,8 +2,11 @@
 ne se melange jamais au compte simule. Tout appartient a un trader (ON DELETE CASCADE)."""
 
 from datetime import datetime
+from typing import Any
+from uuid import UUID
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     CheckConstraint,
     Column,
@@ -166,3 +169,73 @@ class Mt5PositionChange(SQLModel, table=True):
     old_target_price: float | None = Field(default=None, sa_column=_amount(nullable=True))
     new_target_price: float | None = Field(default=None, sa_column=_amount(nullable=True))
     modified_at: datetime = Field(default_factory=utcnow, sa_column=_ts())
+
+
+class Mt5Order(SQLModel, table=True):
+    """Un ordre confirme par le trader. Remis une seule fois a MetaTrader : « expire » et
+    « etat inconnu » ne sont pas des statuts, ils se deduisent de l'heure (app.broker.orders)."""
+
+    __tablename__ = "mt5_orders"
+    __table_args__ = (
+        # Un double clic n'envoie qu'un ordre.
+        UniqueConstraint("user_id", "client_order_id", name="uq_mt5_orders_user_client_order"),
+        CheckConstraint("side IN ('long', 'short')", name="ck_mt5_orders_side"),
+        CheckConstraint(
+            "status IN ('waiting', 'sent', 'filled', 'rejected')", name="ck_mt5_orders_status"
+        ),
+        CheckConstraint(
+            "quantity > 0 AND entry_price > 0 AND stop_price > 0 AND target_price > 0 "
+            "AND filled_quantity > 0 AND filled_price > 0",
+            name="ck_mt5_orders_positive",
+        ),
+        CheckConstraint(
+            "(status = 'filled') = (filled_quantity IS NOT NULL) "
+            "AND (status = 'filled') = (filled_price IS NOT NULL) "
+            "AND (status = 'filled') = (position_id IS NOT NULL) "
+            "AND (status = 'rejected') = (rejected_by IS NOT NULL) "
+            "AND (status = 'rejected') = (reason IS NOT NULL)",
+            name="ck_mt5_orders_result_complete",
+        ),
+        # A chaque message de l'EA : reste-t-il un ordre a lui remettre ?
+        Index(
+            "ix_mt5_orders_waiting",
+            "bridge_id",
+            postgresql_where=text("status = 'waiting'"),
+            sqlite_where=text("status = 'waiting'"),
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", ondelete="CASCADE")
+    account_id: int = Field(foreign_key="mt5_accounts.id", ondelete="CASCADE")
+    # Le MetaTrader relie au moment du clic : un autre ne recevra jamais cet ordre.
+    bridge_id: int = Field(foreign_key="mt5_bridges.id", ondelete="CASCADE")
+    client_order_id: UUID  # choisi par le front, contre le double clic
+    # Choisi par le serveur et mis par l'EA dans le commentaire MT5, ou un UUID ne tient pas.
+    bridge_order_id: str = Field(max_length=20, unique=True)
+    symbol: str = Field(max_length=20)
+    broker_symbol: str = Field(max_length=64)
+    side: str = Field(max_length=5)
+    quantity: float = Field(sa_column=_amount())
+    stop_price: float | None = Field(default=None, sa_column=_amount(nullable=True))
+    target_price: float | None = Field(default=None, sa_column=_amount(nullable=True))
+    entry_price: float = Field(sa_column=_amount())  # prix du courtier au moment du controle
+    # Le controle du gilet au clic, et si le trader a confirme un avertissement.
+    risk_check: dict[str, Any] = Field(sa_column=Column(JSON, nullable=False))
+    acknowledged_warnings: bool = Field(default=False)
+    status: str = Field(default="waiting", max_length=8)
+    created_at: datetime = Field(default_factory=utcnow, sa_column=_ts())
+    expires_at: datetime = Field(sa_column=_ts())
+    sent_at: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
+    # Le resultat : du courtier, ou d'un garde-fou.
+    answered_at: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
+    broker_order_id: int | None = Field(default=None, sa_type=BigInteger)
+    position_id: int | None = Field(default=None, sa_type=BigInteger)
+    # Ce que le courtier a vraiment execute : moins que demande si l'EA a arrondi.
+    filled_quantity: float | None = Field(default=None, sa_column=_amount(nullable=True))
+    filled_price: float | None = Field(default=None, sa_column=_amount(nullable=True))
+    filled_at: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
+    rejected_by: str | None = Field(default=None, max_length=8)
+    reason: str | None = Field(default=None, max_length=32)
+    message: str | None = Field(default=None, max_length=200)
+    retcode: int | None = Field(default=None)

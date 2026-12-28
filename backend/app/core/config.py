@@ -93,6 +93,10 @@ class Settings(BaseSettings):
     REVENGE_WINDOW_MINUTES: int = Field(default=15, ge=1, le=1440)
     OVERSIZED_SIZE_RATIO: float = Field(default=2.0, gt=1, allow_inf_nan=False)
 
+    # Ordres vers MetaTrader (docs/PONT-MT5.md). Coupe : le pont continue de lire le compte,
+    # mais rien ne part. Comptes demo seulement, meme allume : aucun reglage n'ouvre le reel.
+    MT5_ORDERS_ENABLED: bool = False
+
     @model_validator(mode="after")
     def _check_production(self) -> Self:
         """En production, un APP_URL de dev (http, localhost) est une erreur de

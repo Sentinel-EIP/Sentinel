@@ -15,6 +15,7 @@ from app.broker.messages import QuoteIn
 from app.broker.positions import list_positions
 from app.broker.symbols import sentinel_symbol
 from app.broker.valuation import closing_price, unrealized_pnl
+from app.core.config import get_settings
 from app.core.redis import RedisDep
 from app.models import Asset, Mt5Position
 from app.models.base import as_utc
@@ -46,6 +47,8 @@ class BridgeOut(BaseModel):
     last_seen_at: datetime | None
     # Les pertes de la semaine sont toutes connues. Faux pendant les premieres secondes.
     history_complete: bool
+    # Faux : l'envoi d'ordres est coupe sur ce serveur, l'app n'a pas a le proposer.
+    orders_enabled: bool
     account: Mt5AccountOut | None  # dernier etat connu
 
 
@@ -89,6 +92,7 @@ def bridge(user: CurrentUser, session: SessionDep, redis: RedisDep) -> BridgeOut
         connected=state is not None and state.connected(datetime.now(UTC)),
         last_seen_at=state.received_at if state else None,
         history_complete=state is not None and state.history_complete,
+        orders_enabled=get_settings().MT5_ORDERS_ENABLED,
         account=Mt5AccountOut.model_validate(state, from_attributes=True) if state else None,
     )
 
