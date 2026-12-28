@@ -75,8 +75,8 @@
 # (CLAUDE.md). Memes proprietaires que /backend/ aujourd'hui : ces lignes
 # nomment le code sensible et le gardent a Paulo et Jerem si /backend/ change.
 # A garder apres /backend/.
-# broker : le code des ordres n'existe pas encore (#179) ; execution/ et
-# broker/ couvrent d'avance les deux noms possibles.
+# broker : le code des ordres arrive avec le pont MT5 (#179) ; execution/,
+# broker/ et les routes mt5*.py et bridge.py sont couverts d'avance.
 # risk : les regles sont dans risk/ ; ce qui les applique (gilet, blocages,
 # positions simulees, fermeture automatique) est dans les fichiers ci-dessous.
 # auth : pas de dossier. Sessions par cookie, invitations, reinitialisation du
@@ -86,6 +86,8 @@
 # proprietaires. Un nouveau fichier d'authentification s'ajoute ici.
 /backend/app/execution/              @paulverpilleux @jeremyarmijo
 /backend/app/broker/                 @paulverpilleux @jeremyarmijo
+/backend/app/api/routes/mt5*.py      @paulverpilleux @jeremyarmijo
+/backend/app/api/routes/bridge.py    @paulverpilleux @jeremyarmijo
 /backend/app/risk/                   @paulverpilleux @jeremyarmijo
 /backend/app/api/routes/gilet.py     @paulverpilleux @jeremyarmijo
 /backend/app/api/routes/portfolio.py @paulverpilleux @jeremyarmijo
