@@ -11,6 +11,7 @@ from redis import Redis
 from sqlalchemy import update
 from sqlmodel import Session, col, select
 
+from app.broker import live
 from app.core.security import new_token, token_hash
 from app.models import Mt5Bridge, User
 from app.services.portfolio import lock_user
@@ -68,7 +69,7 @@ def pair(session: Session, redis: Redis, code: str, now: datetime) -> tuple[int,
     lock_user(session, user_id)
     if not session.get_one(User, user_id).is_active:
         return None
-    revoke_bridge(session, user_id, now)
+    revoke_bridge(session, redis, user_id, now)
     token = new_token()
     session.add(Mt5Bridge(user_id=user_id, token_hash=token_hash(token), paired_at=now))
     return user_id, token
@@ -95,8 +96,10 @@ def bridge_of_token(session: Session, token: str) -> Mt5Bridge | None:
     return session.exec(query).one_or_none()
 
 
-def revoke_bridge(session: Session, user_id: int, now: datetime) -> None:
-    """Son jeton n'ouvre plus rien, des l'appel suivant de l'EA."""
+def revoke_bridge(session: Session, redis: Redis, user_id: int, now: datetime) -> None:
+    """Son jeton n'ouvre plus rien, des l'appel suivant de l'EA. L'appelant tient le verrou du
+    trader : un message en cours de traitement ne remet pas l'ancien etat."""
+    live.forget(redis, user_id)
     session.execute(
         update(Mt5Bridge)
         .where(col(Mt5Bridge.user_id) == user_id, col(Mt5Bridge.revoked_at).is_(None))
