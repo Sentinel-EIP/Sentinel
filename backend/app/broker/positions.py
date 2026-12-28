@@ -17,18 +17,24 @@ from app.services.amounts import same_amount
 OVERLAP = timedelta(minutes=5)
 
 
-def wanted_since(session: Session, account: Mt5Account) -> datetime:
-    """Depuis quand l'EA doit renvoyer les fermetures. A la seconde, comme les dates de MT5."""
+def wanted_since(
+    session: Session, account: Mt5Account, missing: Sequence[Mt5Position] = ()
+) -> datetime:
+    """Depuis quand l'EA doit renvoyer les fermetures. A la seconde, comme les dates de MT5.
+    `missing` : les positions disparues sans leur fermeture. On remonte alors a l'ouverture de
+    la plus ancienne : sinon, une fermeture plus recente la ferait oublier pour toujours."""
     since = as_utc(account.history_since)
     query = select(func.max(Mt5Closure.closed_at)).where(Mt5Closure.account_id == account.id)
     last = session.exec(query).one()
     if last is None:
         return since
-    return max(since, (as_utc(last) - OVERLAP).replace(microsecond=0))
+    oldest = min([as_utc(last) - OVERLAP, *(as_utc(p.opened_at) for p in missing)])
+    return max(since, oldest.replace(microsecond=0))
 
 
-def record(session: Session, account_id: int, body: SyncIn, now: datetime) -> None:
-    """Met la base a l'image du compte."""
+def record(session: Session, account_id: int, body: SyncIn, now: datetime) -> Sequence[Mt5Position]:
+    """Met la base a l'image du compte. Rend les positions disparues sans leur fermeture : le
+    solde a deja bouge, mais Sentinel ne sait pas encore de combien."""
     newly_closed = _record_closures(session, account_id, body.closed_positions)
     sent = {p.position_id: p for p in body.positions}
     mentioned = sent.keys() | {c.position_id for c in body.closed_positions}
@@ -49,6 +55,7 @@ def record(session: Session, account_id: int, body: SyncIn, now: datetime) -> No
     ]
     _close(session, account_id, gone)
     session.flush()
+    return [row for row in gone if row.status == "open"]
 
 
 def _record_closures(

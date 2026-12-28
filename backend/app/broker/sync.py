@@ -29,7 +29,7 @@ def sync(session: Session, redis: Redis, bridge: Mt5Bridge, body: SyncIn, now: d
     _refuse_second_terminal(live.read_state(redis, user_id), body, now)
     account = accounts.account_of_bridge(session, bridge, body.account, now)
     since = positions.wanted_since(session, account)
-    positions.record(session, accounts.account_id_of(account), body, now)
+    missing = positions.record(session, accounts.account_id_of(account), body, now)
     state = live.LiveState(
         received_at=now,
         instance_id=body.instance_id,
@@ -46,7 +46,7 @@ def sync(session: Session, redis: Redis, bridge: Mt5Bridge, body: SyncIn, now: d
         live.save_symbols(redis, user_id, body.symbols)
     answer = SyncOut(
         server_time=now,
-        closed_since=positions.wanted_since(session, account),
+        closed_since=positions.wanted_since(session, account, missing),
         send_symbols=not live.symbols_known(redis, user_id),
     )
     # Avant de rendre le verrou : l'etat d'un pont qu'on revoque ne doit pas reapparaitre.

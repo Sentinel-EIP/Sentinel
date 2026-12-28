@@ -228,9 +228,28 @@ def test_une_fermeture_qui_apparait_en_retard_n_est_pas_perdue(ea: FakeEA, engin
     assert count(engine, Mt5Closure) == 2
 
 
+def test_une_fermeture_tres_en_retard_est_redemandee(alice: TestClient, ea: FakeEA) -> None:
+    """Une autre position s'est fermee bien apres : sans remonter le temps pour celle qui
+    manque, sa perte ne serait jamais connue."""
+    now = datetime.now(UTC)
+    start = max(now - timedelta(minutes=30), week_start(now))
+    lost, other = ea.open(at=start), ea.open(at=start)
+    ea.sync()
+    ea.close(lost, at=start)
+    late = ea.history.pop()
+    ea.sync()
+    ea.close(other, at=now)
+    ea.sync()
+    ea.sync()
+    ea.history.append(late)
+    ea.sync()
+    ea.sync()
+    assert alice.get("/mt5/positions", params={"status": "open"}).json() == []
+
+
 def test_le_serveur_ne_redemande_pas_toute_la_semaine(ea: FakeEA) -> None:
     now = datetime.now(UTC)
-    ea.close(ea.open(), at=now)
+    ea.close(ea.open(at=now - timedelta(days=7)), at=now)
     wanted = max(week_start(now), now - timedelta(minutes=5)).replace(microsecond=0)
     assert datetime.fromisoformat(ea.sync()["closed_since"]) == wanted
 
