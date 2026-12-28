@@ -10,7 +10,9 @@ from typing import Any
 import pytest
 from fakeredis import FakeRedis
 from fastapi.testclient import TestClient
+from sqlmodel import Session
 
+import app.broker.sync
 from app.core.config import get_settings
 from app.risk.limits import day_start
 from tests.faux_ea import FakeEA, pair
@@ -53,6 +55,26 @@ def test_un_ordre_non_remis_expire_apres_trente_secondes(
     assert ea.sync()["orders"] == []
     assert order_status(trader, order) == "expired"
     placed(trader)  # rien n'est parti : on peut recommencer
+
+
+def test_un_ordre_expire_pendant_l_attente_du_verrou_n_est_pas_remis(
+    trader: TestClient,
+    ea: FakeEA,
+    clock: Callable[[float], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Le trader a pu lire « expire, rien n'est parti » : l'ordre ne doit plus partir."""
+    order = placed(trader)
+    clock(29.9)
+    lock_user = app.broker.sync.lock_user
+
+    def slow_lock(session: Session, user_id: int) -> None:
+        clock(31)
+        lock_user(session, user_id)
+
+    monkeypatch.setattr(app.broker.sync, "lock_user", slow_lock)
+    assert ea.sync()["orders"] == []
+    assert order_status(trader, order) == "expired"
 
 
 def test_un_ordre_est_remis_jusqu_a_la_derniere_seconde(
@@ -155,5 +177,10 @@ def test_un_resultat_douteux_est_refuse(
     ea.sync()
     message = ea.message()
     message["results"][0] |= change
-    assert error_code(ea.send(message)) == (422, "validation_error")
+    refused = ea.send(message)
+    assert error_code(refused) == (422, "validation_error")
     assert order_status(trader, order) == "sent"
+    # L'EA sait lequel retirer, et le pont continue sans lui.
+    assert "results" in refused.json()["error"]["details"][0]["loc"]
+    message["results"] = []
+    assert ea.send(message).status_code == 200

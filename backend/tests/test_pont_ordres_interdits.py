@@ -101,3 +101,21 @@ def test_metatrader_deconnecte_pendant_le_controle(
     trader.delete("/mt5/bridge")
     mt5_redis.set(key, state)
     assert error_code(place(trader)) == (409, "mt5_disconnected")
+
+
+def test_rien_ne_part_tant_qu_une_perte_est_inconnue(trader: TestClient, ea: FakeEA) -> None:
+    """Une position a moitie vendue, puis fermee a perte : 4 % perdus, mais MetaTrader n'a pas
+    encore donne cette derniere fermeture. L'ordre ne doit pas profiter de ce trou."""
+    pid = ea.open(lots=2)
+    ea.sync()
+    ea.close(pid, lots=1)
+    ea.sync()
+    ea.set_price(600)
+    ea.close(pid)
+    late = ea.history.pop()
+    ea.set_price(1_000)
+    ea.sync()
+    assert error_code(place(trader)) == (409, "mt5_syncing")
+    ea.history.append(late)
+    ea.sync()
+    assert error_code(place(trader)) == (409, "risk_blocked")
