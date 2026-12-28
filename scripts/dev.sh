@@ -35,7 +35,7 @@ case "${1:-help}" in
     echo "  Front    http://localhost:5173"
     ;;
   down)    $COMPOSE down ;;
-  logs)    $COMPOSE logs -f "${2:-}" ;;
+  logs)    $COMPOSE logs -f ${2:+"$2"} ;;   # sans service : tous
   ps)      $COMPOSE ps ;;
   migrate) $COMPOSE exec api alembic upgrade head ;;   # aussi fait au demarrage de l'api
   revision)
