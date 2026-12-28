@@ -22,6 +22,7 @@ from tests.gilet_outils import (
     declare_capital,
     error_code,
     seed_position,
+    set_asset_active,
 )
 
 POSITIONS = "/portfolio/positions"
@@ -97,6 +98,32 @@ def test_la_perte_du_stop_bloque_jusqu_a_minuit(
     assert auto_close_pass() == 1
     feed.set_price(BTC, 1_000)  # le prix remonte : trop tard, la perte est prise
     assert error_code(trader.post(POSITIONS, json=SAFE_ORDER_BODY)) == (409, "risk_blocked")
+
+
+@pytest.mark.parametrize("winner_first", [False, True])
+def test_un_gain_ferme_au_meme_prix_n_efface_pas_la_limite_touchee(
+    trader: TestClient, engine: Engine, feed: FakeFeed, auto_close_pass: Pass, winner_first: bool
+) -> None:
+    """A 1 040, une vente perd 320 (limite 300) et un achat gagne 400. Le gain d'une position
+    n'efface pas la perte d'une autre (5.1) : bloque, quelle que soit la plus ancienne."""
+    loser = {"side": "short", "quantity": 8, "stop_price": 1_040}
+    winner = {"quantity": 10, "stop_price": None, "target_price": 1_040}
+    for position in (winner, loser) if winner_first else (loser, winner):
+        seed_position(engine, **position)
+    feed.set_price(BTC, 1_040)
+    assert auto_close_pass() == 2
+    assert error_code(trader.post(POSITIONS, json=SAFE_ORDER_BODY)) == (409, "risk_blocked")
+
+
+def test_un_actif_retire_ne_se_ferme_pas_tout_seul(
+    trader: TestClient, engine: Engine, feed: FakeFeed, auto_close_pass: Pass
+) -> None:
+    pid = seed_position(engine)
+    set_asset_active(engine, BTC)
+    feed.set_price(BTC, 900, age=30)  # son dernier prix est encore recent
+    assert auto_close_pass() == 0
+    assert read(engine, pid).status == "open"
+    assert trader.post(f"{POSITIONS}/{pid}/close").status_code == 200  # au trader de fermer
 
 
 @pytest.mark.parametrize("cut", ["flux coupe", "prix vieux de deux minutes"])

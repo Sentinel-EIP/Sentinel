@@ -9,7 +9,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 from app.feed import bus
-from app.models import Position, User
+from app.models import Asset, Position, User
 from app.risk.limits import day_start
 
 BTC, ETH = "BTCUSDC", "ETHUSDC"
@@ -62,6 +62,12 @@ def seed_position(engine: Engine, email: str = "alice@example.com", **changes: o
         s.commit()
         assert position.id is not None
         return position.id
+
+
+def set_asset_active(engine: Engine, symbol: str, active: bool = False) -> None:
+    with Session(engine) as s:
+        s.exec(select(Asset).where(Asset.symbol == symbol)).one().is_active = active
+        s.commit()
 
 
 def error_code(response: Any) -> tuple[int, str]:

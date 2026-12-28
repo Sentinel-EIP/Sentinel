@@ -62,9 +62,11 @@ async def consume(provider: PriceProvider, symbols: Sequence[str], state: State)
         error = "closed"  # fin normale du flux (Binance coupe au bout de 24 h)
         try:
             async with provider.connect(symbols) as prices:
-                state.connected = True
                 log.info("feed.connected", source=provider.name, symbols=len(symbols))
                 async for price in prices:
+                    # Au premier prix, pas a la connexion : Redis garde encore ceux d'avant la
+                    # coupure, et la surveillance fermerait une position sur un prix depasse.
+                    state.connected = True
                     state.unpublished[price.symbol] = price
                     delay = RETRY_MIN
         except Exception as exc:  # noqa: BLE001 - reseau ou fournisseur : on reprend

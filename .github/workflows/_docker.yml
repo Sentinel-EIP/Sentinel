@@ -25,6 +25,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - name: Script de deploiement (docker simule)
+        run: bash scripts/ci/test_deployer.sh
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build des images
         uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
@@ -157,6 +159,13 @@ jobs:
           # Une adresse inventee a gauche par le client ne change rien : seule
           # celle ajoutee par le frontal (a droite) compte.
           code=$(login '198.51.100.7, 203.0.113.1'); echo "usurpation -> $code"; test "$code" = 429
+          # Le changement de mot de passe a la meme limite, meme ecrit avec un saut de
+          # ligne (%0a) : l'api le prend pour la meme route.
+          for _ in $(seq 25); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.3' \
+              -X POST http://127.0.0.1:8080/api/users/me/password%0a)
+          done
+          echo "mot de passe avec %0a, apres 25 essais -> $code"; test "$code" = 429
       - name: Sauvegarde de la base et ping de surveillance
         run: |
           # Sauvegarde reelle (backup sans aucune capacite). Cible du ping : le
@@ -182,6 +191,30 @@ jobs:
           echo "$out"
           test "$rc" = 1
           grep -qF 'sauvegarde.config BACKUP_HOUR invalide (24)' <<< "$out"
+      # Disque plein un dimanche : la copie hebdomadaire s'arrete au milieu (cp et
+      # date simules). La sauvegarde doit le dire, et ne pas garder ce fichier.
+      - name: Copie hebdomadaire incomplete signalee
+        run: |
+          mkdir faux
+          cat > faux/cp <<'EOF'
+          #!/bin/sh
+          head -c 1000 "$1" > "$2"; exit 1
+          EOF
+          cat > faux/date <<'EOF'
+          #!/bin/sh
+          [ "$1" = +%u ] && exec echo 7
+          exec /bin/date "$@"
+          EOF
+          chmod 755 faux faux/*
+          rc=0
+          docker compose run --rm -T --no-deps -v "$PWD/faux:/faux:ro,z" \
+            -e PATH=/faux:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            backup maintenant > hebdo.log 2>&1 || rc=$?
+          cat hebdo.log
+          test "$rc" = 1
+          grep -q '^sauvegarde.echec ' hebdo.log
+          if grep -q '^sauvegarde.ok ' hebdo.log; then exit 1; fi
+          test -z "$(docker compose exec -T backup find /sauvegardes/hebdomadaire -type f)"
       # Une sauvegarde jamais restauree n'est pas une sauvegarde : celle de l'etape
       # precedente est restauree dans une base neuve (procedure de
       # docs/SAUVEGARDE-BASE.md), puis comparee a la base d'origine.

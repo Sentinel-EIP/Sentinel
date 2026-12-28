@@ -85,7 +85,8 @@ def invitations(_: CurrentAdmin, session: SessionDep) -> list[InvitationOut]:
 
 @router.delete("/invitations/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT)
 def revoke(invitation_id: RowId, admin: CurrentAdmin, session: SessionDep) -> None:
-    invitation = session.get(Invitation, invitation_id)
+    # Verrou : le testeur est peut-etre en train de s'inscrire avec.
+    invitation = session.get(Invitation, invitation_id, with_for_update=True)
     if invitation is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Invitation inconnue")
     if invitation.used_at is not None:
@@ -118,8 +119,9 @@ def users(_: CurrentAdmin, session: SessionDep) -> list[UserOut]:
 
 def _other_user(user_id: int, admin: User, session: SessionDep) -> User:
     """Le compte vise, jamais celui de l'admin : il ne peut ni se desactiver ni
-    se supprimer lui-meme (il reste donc toujours au moins un admin actif)."""
-    user = session.get(User, user_id)
+    se supprimer lui-meme (il reste donc toujours au moins un admin actif).
+    Reserve jusqu'au commit : une suppression au meme instant donne 404, pas 500."""
+    user = session.get(User, user_id, with_for_update=True)
     if user is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Compte inconnu")
     if user.id == admin.id:
@@ -157,7 +159,7 @@ def delete_user(user_id: RowId, admin: CurrentAdmin, session: SessionDep) -> Non
 @router.post("/users/{user_id}/password-reset", response_model=ResetLink)
 def reset_link(user_id: RowId, admin: CurrentAdmin, session: SessionDep) -> ResetLink:
     """Lien de reinitialisation a transmettre soi-meme, quand l'email ne passe pas."""
-    user = session.get(User, user_id)
+    user = session.get(User, user_id, with_for_update={"key_share": True})
     if user is None or not user.is_active:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Compte inconnu")
     reset, token = accounts.create_password_reset(session, user)

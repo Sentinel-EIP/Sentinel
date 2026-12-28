@@ -45,7 +45,10 @@ def change_password(
         audit.record(session, "password_change_failed", user.id)
         session.commit()
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Mot de passe actuel incorrect")
-    user.password_hash = hash_password(body.new_password)
+    new_hash = hash_password(body.new_password)
+    if not accounts.lock_unchanged(session, user):  # reinitialise ou desactive entre-temps
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session terminee")
+    user.password_hash = new_hash
     session.add(user)
     accounts.close_password_resets(session, user.id)
     # Fermer avant d'ouvrir : la suppression en masse emporterait la nouvelle session.

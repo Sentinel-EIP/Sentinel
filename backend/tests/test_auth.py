@@ -582,6 +582,20 @@ def test_cli_compte_existant(
         cli.main(["inviter", ALICE])
 
 
+@pytest.mark.parametrize(
+    "address", ["", "alice", f"{ALICE}, bob@example.com", f"Alice <{ALICE}>", "a" * 300 + "@x.fr"]
+)
+def test_cli_adresse_mal_ecrite(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, address: str
+) -> None:
+    """Deux adresses dans la meme invitation : le meme lien partirait aux deux personnes."""
+    monkeypatch.setattr(cli, "engine", engine)
+    with pytest.raises(SystemExit, match="invalide"):
+        cli.main(["inviter", address])
+    with Session(engine) as s:
+        assert s.exec(select(Invitation)).all() == []
+
+
 def test_cli_desactiver_et_reactiver(
     client: TestClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, capsys: Any
 ) -> None:

@@ -8,10 +8,13 @@ toujours transmettre le lien lui-meme.
 
 import smtplib
 import ssl
+from email.errors import MessageError
 from email.message import EmailMessage
 
 from app.core.config import get_settings
 from app.core.logging import log
+
+BAD_ADDRESS = (ValueError, AttributeError, IndexError, TypeError)
 
 
 def send(to: str, subject: str, body: str) -> bool:
@@ -31,8 +34,9 @@ def send(to: str, subject: str, body: str) -> bool:
             if settings.SMTP_USER:
                 smtp.login(settings.SMTP_USER, settings.SMTP_PASSWORD.get_secret_value())
             smtp.send_message(message)
-    # ValueError, AttributeError : adresse que le module email ne sait pas ecrire.
-    except (OSError, smtplib.SMTPException, ValueError, AttributeError) as exc:
+    # Tout le reste : adresse que le module email ne sait pas ecrire. Selon l'adresse, il leve
+    # ValueError, AttributeError, IndexError, TypeError ou MessageError.
+    except (OSError, smtplib.SMTPException, MessageError, *BAD_ADDRESS) as exc:
         log.warning("email.failed", subject=subject, error=type(exc).__name__)
         return False
     log.info("email.sent", subject=subject)

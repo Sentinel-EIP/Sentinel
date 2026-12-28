@@ -32,6 +32,9 @@ umask 077   # a partir d'ici : .env et deploy.env lisibles par ce seul compte
 # ailleurs. Ceux qui manquent sont ajoutes ; un secret existant ne change
 # jamais (la base et Redis gardent ceux de leur creation).
 touch .env
+chmod 600 .env   # umask ne change rien a un .env deja cree, a la main par exemple
+# Sans saut de ligne final, le premier secret s'ajouterait au bout du dernier reglage.
+[ -z "$(tail -c 1 .env)" ] || echo >> .env
 for v in POSTGRES_PASSWORD APP_DB_PASSWORD REDIS_PASSWORD API_SECRET_KEY; do
   if ! grep -q "^$v=" .env; then
     echo "$v=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" >> .env
@@ -60,16 +63,27 @@ docker logout ghcr.io >/dev/null
 # Sauvegarde AVANT de demarrer la nouvelle version : l'api applique les
 # migrations a son demarrage, et une migration ratee ou un bug qui abime les
 # donnees doivent pouvoir etre annules. Pas de sauvegarde : pas de deploiement.
-# Premier deploiement : aucune base encore, rien a sauvegarder.
-if [ -n "$(compose ps -q --status running backup)" ]; then
+# C'est le volume de la base qui dit s'il y a des donnees, pas le service backup :
+# il peut etre arrete ou redemarrer en boucle. D'ou aussi "run" (conteneur neuf)
+# et non "exec". "db-data" sans version : vrai aussi quand PostgreSQL en change.
+bases=$(docker volume ls -q --filter name=sentinel-test_db-data)
+if [ -n "$bases" ]; then
   echo "== Sauvegarde de la base avant la mise a jour"
-  if ! compose exec -T backup /bin/sh /usr/local/bin/sauvegarde-base.sh maintenant; then
-    echo "Sauvegarde impossible : deploiement arrete, l'ancienne version tourne encore." >&2
+  if ! compose run --rm --no-deps -T backup maintenant; then
+    echo "Sauvegarde impossible : deploiement arrete, rien n'a ete remplace." >&2
+    echo "Voir l'etat du service db (docker compose -p sentinel-test ps -a)." >&2
+    [ -f version-deployee ] || echo "Aucun deploiement n'a encore reussi ici : si le premier a ete" \
+      "coupe et que la base ne contient rien, supprimer son volume a la main ($bases)." >&2
     exit 1
   fi
 else
-  echo "== Pas de service backup en marche (premier deploiement) : pas de sauvegarde"
+  echo "== Premier deploiement : aucune base, rien a sauvegarder"
 fi
+
+# Nom, etat et nombre de redemarrages de chaque conteneur de la stack.
+etat() {
+  compose ps -aq | xargs -r docker inspect -f '{{.Name}} {{.State.Status}} {{.RestartCount}}' | sort
+}
 
 echo "== Demarrage (attend le healthcheck de chaque service)"
 if ! compose up -d --no-build --wait --wait-timeout 300 --remove-orphans; then
@@ -83,6 +97,19 @@ echo "== Controle de sante a travers le proxy"
 # 503 si la base, Redis ou le service ML ne repondent pas : wget echoue.
 compose exec -T proxy wget -qO- http://127.0.0.1:8080/api/health/ready
 echo
+
+# feed, scheduler et backup n'ont pas de healthcheck : pour --wait, demarrer un
+# instant suffit. Un service qui plante en boucle se voit a ses redemarrages.
+# Comparaison sur 15 s : un redemarrage ancien (db, redis) ne compte pas.
+echo "== Aucun service ne redemarre en boucle (15 s)"
+avant=$(etat)
+sleep 15
+apres=$(etat)
+if [ "$avant" != "$apres" ] || grep -qv ' running [0-9]*$' <<< "$apres"; then
+  echo "$apres"
+  echo "Un service ne tient pas : docker compose -p sentinel-test logs <service>" >&2
+  exit 1
+fi
 echo "$TAG" > version-deployee
 
 # Images de Sentinel construites il y a plus de 7 jours et plus utilisees par

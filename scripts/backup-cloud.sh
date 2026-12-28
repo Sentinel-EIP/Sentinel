@@ -46,6 +46,14 @@ echo "===== $STAMP  cloud (dry-run=$DRY full=$FULL) ====="
 
 die() { echo "ARRET : $*"; exit 1; }
 
+# Un passage a la fois : le dimanche, --full peut commencer avant la fin du
+# quotidien et enverrait ses archives a moitie ecrites. Il attend son tour.
+if [ "$DRY" = "0" ]; then
+  exec 8> "$WORK/.verrou"
+  flock -w 7200 8 || die "un autre passage tourne depuis plus de 2 h"
+  rm -f "$STAGE"/*.age.part   # reste d'un passage coupe net
+fi
+
 # ----------------------------------------------- configuration et chiffrement
 # Aucune valeur par defaut : sans configuration complete, rien ne part.
 [ -n "${BACKUP_REMOTE:-}" ]  || die "BACKUP_REMOTE manquant (voir $CONFIG)"
@@ -60,14 +68,15 @@ FAILED=0
 note_fail() { echo "ECHEC : $*"; FAILED=1; }
 
 # Chiffre la sortie standard d'une commande vers $STAGE/<nom>.age.
+# .part puis mv : un fichier .age est toujours complet, meme apres une coupure.
 # Le fichier partiel est supprime en cas d'echec, la taille est affichee sinon.
 save_encrypted() {
   local out="$STAGE/$1.age"; shift
-  if "$@" | age -r "$AGE_RECIPIENT" > "$out"; then
+  if "$@" | age -r "$AGE_RECIPIENT" > "$out.part" && mv "$out.part" "$out"; then
     echo "   ok, $(numfmt --to=iec "$(stat -c%s "$out")") chiffres"
     return 0
   fi
-  rm -f "$out"
+  rm -f "$out.part"
   return 1
 }
 
@@ -234,9 +243,20 @@ fi
 echo "-- purge distante au-dela de $KEEP_REMOTE_DAYS jours"
 if [ "$DRY" = "0" ]; then
   # Archives : toutes les annees, jamais la copie des buckets (s3/), dont les
-  # objets gardent leur date d'origine.
-  rclone delete --min-age "${KEEP_REMOTE_DAYS}d" --exclude "/s3/**" "$REMOTE" \
-    || note_fail "purge des archives"
+  # objets gardent leur date d'origine. Type par type, et seulement si une archive
+  # plus recente du meme type est la-bas : quand un dump echoue depuis un mois, la
+  # derniere bonne sauvegarde reste.
+  for kind in nextcloud-db nextcloud-config nextcloud-data env; do
+    only=(--filter "- /s3/**" --filter "+ $kind-*.age" --filter "- *")
+    if ! recent="$(rclone lsf -R --files-only --max-age "${KEEP_REMOTE_DAYS}d" "${only[@]}" "$REMOTE")"; then
+      note_fail "lecture des archives $kind"
+    elif [ -z "$recent" ]; then
+      echo "   $kind : aucune archive recente, les anciennes sont gardees"
+    else
+      rclone delete --min-age "${KEEP_REMOTE_DAYS}d" "${only[@]}" "$REMOTE" \
+        || note_fail "purge des archives $kind"
+    fi
+  done
   # Historique des buckets : purge par date du dossier (la date des objets est
   # celle de leur creation, pas celle de leur suppression).
   cutoff="$(date -u -d "$KEEP_REMOTE_DAYS days ago" +%Y%m%dT%H%M%SZ)"

@@ -1,10 +1,10 @@
 """Sondes de sante. /health pour Docker, /health/ready pour la CI et le proxy."""
 
+import anyio
 import httpx
 from fastapi import APIRouter, Response, status
 from redis.asyncio import Redis
 from sqlalchemy import text
-from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
 from app.core.logging import log
@@ -12,10 +12,15 @@ from app.db.session import engine
 
 router = APIRouter(tags=["health"])
 
+# Chaque dependance a 3 s : une base figee, deja connectee, ne repondrait jamais.
+DATABASE_TIMEOUT = 3.0
+
 
 @router.get("/health")
-def health() -> dict[str, str]:
-    """Le processus repond. Ne teste aucune dependance.
+async def health() -> dict[str, str]:
+    """Le processus repond. Ne teste aucune dependance, et n'attend pas un fil d'execution
+    libre (async) : des analyses lentes les occupent parfois tous, et Docker croirait l'API
+    en panne.
 
     version : commit de l'image deployee (GIT_SHA), pour relier un retour de
     testeur au code ; "dev" hors image publiee."""
@@ -48,7 +53,8 @@ async def ready(response: Response) -> dict[str, object]:
     checks: dict[str, str] = {}
 
     try:
-        await run_in_threadpool(_check_database)
+        with anyio.fail_after(DATABASE_TIMEOUT):
+            await anyio.to_thread.run_sync(_check_database, abandon_on_cancel=True)
         checks["database"] = "ok"
     except Exception as exc:  # noqa: BLE001
         log.warning("health.database", error=type(exc).__name__)

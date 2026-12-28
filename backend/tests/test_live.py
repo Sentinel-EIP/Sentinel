@@ -180,6 +180,54 @@ def test_actif_retire_du_suivi(
         assert ws.receive_json() == {"type": "subscriptions", "symbols": []}
 
 
+def test_actif_remis_apres_un_retrait(
+    client: TestClient, alice: None, redis: fakeredis.FakeRedis, fast: None, engine: Engine
+) -> None:
+    """Le navigateur ne renvoie pas sa demande : ses prix doivent reprendre seuls."""
+
+    def set_active(active: bool) -> None:
+        with Session(engine) as s:
+            s.exec(select(Asset).where(Asset.symbol == "BTCEUR")).one().is_active = active
+            s.commit()
+
+    with client.websocket_connect("/ws/prices", headers=APP_ORIGIN) as ws:
+        ws.receive_json()
+        ws.send_json({"type": "subscribe", "symbols": ["BTCEUR", "ETHEUR"]})
+        ws.receive_json()
+        set_active(False)
+        assert ws.receive_json() == {"type": "subscriptions", "symbols": ["ETHEUR"]}
+        feed_publishes(redis, price("BTCEUR", 1), price("ETHEUR", 2))
+        assert ws.receive_json() == {"type": "price", **price("ETHEUR", 2)}
+        set_active(True)
+        assert ws.receive_json() == {"type": "subscriptions", "symbols": ["BTCEUR", "ETHEUR"]}
+        feed_publishes(redis, price("BTCEUR", 3))
+        assert ws.receive_json() == {"type": "price", **price("BTCEUR", 3)}
+
+
+def test_un_dernier_prix_illisible_ne_coupe_pas_le_flux(
+    client: TestClient, alice: None, redis: fakeredis.FakeRedis
+) -> None:
+    redis.set(bus.last_price_key("BTCEUR"), '{"ancien": "format"}')
+    redis.set(bus.last_price_key("ETHEUR"), json.dumps(price("ETHEUR", 2000)))
+    with client.websocket_connect("/ws/prices", headers=APP_ORIGIN) as ws:
+        ws.receive_json()
+        ws.send_json({"type": "subscribe", "symbols": ["BTCEUR", "ETHEUR"]})
+        assert ws.receive_json()["type"] == "subscriptions"
+        assert ws.receive_json() == {"type": "price", **price("ETHEUR", 2000)}
+
+
+def test_plus_de_cinquante_symboles_d_un_coup(
+    client: TestClient, alice: None, redis: object
+) -> None:
+    """Le message dit la vraie raison (contrat : too_many_symbols), pas invalid_message."""
+    with client.websocket_connect("/ws/prices", headers=APP_ORIGIN) as ws:
+        ws.receive_json()
+        symbols = ["BTCEUR", *(f"COIN{i}" for i in range(50))]
+        ws.send_json({"type": "subscribe", "symbols": symbols})
+        codes = [ws.receive_json().get("code") for _ in range(2)]
+        assert "invalid_message" not in codes
+
+
 def test_redis_indisponible(client: TestClient, alice: None) -> None:
     server = fakeredis.FakeServer()
     server.connected = False
