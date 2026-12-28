@@ -226,7 +226,7 @@ nouvelles, l'app affiche « MT5 déconnecté » et ne propose plus d'envoyer d'o
 
 | `retcode` | Ce que répond l'EA |
 |---|---|
-| 10009 (`DONE`), 10010 (`DONE_PARTIAL`) | `filled`, avec la quantité et le prix de l'exécution (`DEAL_VOLUME`, `DEAL_PRICE`) et son `DEAL_POSITION_ID` |
+| 10009 (`DONE`), 10010 (`DONE_PARTIAL`) | `filled`, avec la quantité et le prix de l'exécution (`DEAL_VOLUME`, `DEAL_PRICE`) et son `DEAL_POSITION_ID`. **Numéro d'exécution (`deal`) à 0 : ligne suivante.** La documentation prévient que le serveur ne le remplit que s'il le connaît déjà |
 | 10008 (`PLACED`), 10012 (`TIMEOUT`), 10031 (`CONNECTION`), ou aucun code | **rien pour l'instant** : l'ordre a pu partir. Il cherche le commentaire dans les positions et l'historique à chaque cycle, et ne répond que s'il le trouve |
 | un refus clair (tableau ci-dessus) | `rejected` |
 
@@ -291,7 +291,8 @@ Même forme que le reste de l'API (`API.md`, partie 2).
 | 409 `stale_message` | un message plus récent est déjà arrivé (l'EA n'a pas attendu la réponse) | l'ignore et continue |
 | 422 sur `account` | l'horloge du PC retarde de plus de 5 minutes : les pertes seraient rangées dans la mauvaise journée | affiche « remettez l'heure de l'ordinateur » |
 | 409 `account_changed` | le compte MT5 a changé depuis l'appairage (`account_ref`) | s'arrête et l'affiche : pour changer de compte, un nouvel appairage |
-| 413, 422 | corps trop gros ou invalide | l'écrit dans le journal de MT5, continue |
+| 422 sur `results` | un résultat incomplet ou contradictoire (exécuté, mais sans prix) | **retire ce résultat**, l'écrit dans le journal de MT5 et continue. Sinon, renvoyé chaque seconde, il couperait le pont. L'ordre passe en « état inconnu » |
+| 413, autre 422 | corps trop gros ou invalide | l'écrit dans le journal de MT5, continue |
 | 426 | `protocol_version` trop ancienne | s'arrête : « mettez à jour le pont » |
 | 429, 5xx, pas de réponse | surcharge, redémarrage, coupure | réessaie après 1, 2, 4… 30 s au plus |
 
