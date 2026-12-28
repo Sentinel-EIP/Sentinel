@@ -7,6 +7,7 @@ from app.models.broker import (
     Mt5Account,
     Mt5Bridge,
     Mt5Closure,
+    Mt5Order,
     Mt5Position,
     Mt5PositionChange,
 )
@@ -23,6 +24,7 @@ __all__ = [
     "Mt5Account",
     "Mt5Bridge",
     "Mt5Closure",
+    "Mt5Order",
     "Mt5Position",
     "Mt5PositionChange",
     "PaperAccount",

@@ -7,7 +7,7 @@ from fastapi import HTTPException, status
 from redis import Redis
 from sqlmodel import Session
 
-from app.broker import accounts, gilet, live, positions
+from app.broker import accounts, delivery, gilet, live, positions
 from app.broker.messages import MAX_CLOSURES, SyncIn, SyncOut
 from app.core.errors import ApiError, invalid_field
 from app.core.logging import log
@@ -30,7 +30,9 @@ def sync(session: Session, redis: Redis, bridge: Mt5Bridge, body: SyncIn, now: d
     _refuse_second_terminal(live.read_state(redis, user_id), body, now)
     account = accounts.account_of_bridge(session, bridge, body.account, now)
     since = positions.wanted_since(session, account)
-    missing = positions.record(session, accounts.account_id_of(account), body, now)
+    account_id = accounts.account_id_of(account)
+    acked = delivery.record_results(session, account_id, body.results, now)
+    missing = positions.record(session, account_id, body, now)
     quotes = {q.broker_symbol: q for q in body.quotes}
     complete = not missing and _history_complete(body, since)
     if complete and gilet.watch(session, account, body.account.balance, quotes, now):
@@ -53,6 +55,8 @@ def sync(session: Session, redis: Redis, bridge: Mt5Bridge, body: SyncIn, now: d
         server_time=now,
         closed_since=positions.wanted_since(session, account, missing),
         send_symbols=not live.symbols_known(redis, user_id),
+        acked_results=acked,
+        orders=delivery.deliver(session, bridge, state, now),
     )
     # Avant de rendre le verrou : l'etat d'un pont qu'on revoque ne doit pas reapparaitre.
     live.save_state(redis, user_id, state)
@@ -71,6 +75,7 @@ def _dates(body: SyncIn) -> Iterator[tuple[str, datetime]]:
     yield from (("positions", p.opened_at) for p in body.positions)
     yield from (("closed_positions", c.closed_at) for c in body.closed_positions)
     yield from (("quotes", q.ts) for q in body.quotes)
+    yield from (("results", r.ts) for r in body.results)
 
 
 def _refuse_future_dates(body: SyncIn, now: datetime) -> None:

@@ -49,15 +49,19 @@ class Mt5Verdict:
     daily_loss_limit_used: float
 
 
+def mt5_disconnected() -> ApiError:
+    return ApiError(
+        status.HTTP_409_CONFLICT,
+        "mt5_disconnected",
+        "MetaTrader n'est pas connecte : ouvrez-le et verifiez Sentinel Bridge",
+    )
+
+
 def ready_state(session: Session, redis: Redis, user_id: int, now: datetime) -> live.LiveState:
     """L'etat du moment, ou 409 : sans lui, ni solde, ni pertes, ni prix pour decider."""
     state = live.read_state(redis, user_id)
     if state is None or not state.connected(now):
-        raise ApiError(
-            status.HTTP_409_CONFLICT,
-            "mt5_disconnected",
-            "MetaTrader n'est pas connecte : ouvrez-le et verifiez Sentinel Bridge",
-        )
+        raise mt5_disconnected()
     if not state.history_complete:
         raise ApiError(
             status.HTTP_409_CONFLICT,

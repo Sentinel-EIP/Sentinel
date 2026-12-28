@@ -20,7 +20,7 @@ from app.risk.check import Side
 PROTOCOL_VERSION = 1
 POLL_INTERVAL_MS = 1000
 # Bornes d'un message : ensemble, elles tiennent dans les 256 Ko de nginx.
-MAX_POSITIONS, MAX_CLOSURES, MAX_SYMBOLS = 300, 100, 200
+MAX_POSITIONS, MAX_CLOSURES, MAX_SYMBOLS, MAX_RESULTS = 300, 100, 200, 20
 
 
 def _as_stored(value: float) -> float:
@@ -135,6 +135,66 @@ class SymbolIn(StrictModel):
     digits: int = Field(ge=0, le=12)
 
 
+def _first_characters(text: str | None) -> str | None:
+    """Coupe au lieu de refuser : un texte trop long du courtier, ou le caractere nul que
+    PostgreSQL n'accepte pas, bloquerait tout le pont."""
+    return None if text is None else text.replace("\x00", "")[:200]
+
+
+class OrderResultIn(StrictModel):
+    """Ce qu'est devenu un ordre remis a l'EA."""
+
+    client_order_id: str = Field(pattern=r"^[A-Za-z0-9-]{1,32}$")  # donne par le serveur
+    status: Literal["filled", "rejected"]
+    order_id: Ticket | None
+    position_id: Ticket | None
+    price: Price | None
+    quantity: Quantity | None  # vraiment executee, en unites
+    ts: AwareDatetime
+    rejected_by: Literal["broker", "sentinel"] | None
+    reason: (
+        Literal[
+            "market_closed",
+            "invalid_volume",
+            "insufficient_margin",
+            "unknown_symbol",
+            "broker_error",
+            "real_account",
+            "too_many_orders",
+            "order_expired",
+        ]
+        | None
+    )
+    message: Annotated[str | None, AfterValidator(_first_characters)]
+    retcode: Annotated[int, Field(ge=0, le=2**31 - 1)] | None
+
+    @model_validator(mode="after")
+    def _complete(self) -> Self:
+        execution = (self.order_id, self.position_id, self.price, self.quantity)
+        refusal = (self.rejected_by, self.reason)
+        expected, empty = (execution, refusal) if self.status == "filled" else (refusal, execution)
+        if None in expected or any(value is not None for value in empty):
+            raise ValueError(f"resultat « {self.status} » incomplet ou contradictoire")
+        return self
+
+
+class OrderOut(BaseModel):
+    """Un ordre a executer (OrderRequest du contrat v0.2), au marche."""
+
+    client_order_id: str
+    symbol: str
+    broker_symbol: str
+    side: Side
+    type: Literal["market"] = "market"
+    quantity: float  # en unites : l'EA convertit en lots, arrondis vers le bas
+    price: None = None
+    stop_price: float | None
+    target_price: float | None
+    mode: Literal["real"] = "real"
+    created_at: datetime
+    expires_at: datetime
+
+
 class SyncIn(BridgeIn):
     instance_id: str = Field(min_length=1, max_length=64)
     account: AccountIn
@@ -143,8 +203,7 @@ class SyncIn(BridgeIn):
     closed_positions: list[ClosedPositionIn] = Field(max_length=MAX_CLOSURES)
     quotes: list[QuoteIn] = Field(max_length=MAX_SYMBOLS)
     symbols: list[SymbolIn] | None = Field(max_length=MAX_SYMBOLS)
-    # Aucun ordre ne part encore : un resultat serait celui d'un autre serveur.
-    results: list[Any] = Field(max_length=0)
+    results: list[OrderResultIn] = Field(max_length=MAX_RESULTS)
 
     @model_validator(mode="after")
     def _coherent(self) -> Self:
@@ -161,5 +220,5 @@ class SyncOut(BaseModel):
     poll_interval_ms: int = POLL_INTERVAL_MS
     closed_since: datetime
     send_symbols: bool
-    acked_results: list[str] = []
-    orders: list[Any] = []
+    acked_results: list[str]
+    orders: list[OrderOut]

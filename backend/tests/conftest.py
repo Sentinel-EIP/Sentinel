@@ -31,6 +31,7 @@ os.environ.update(
     APP_URL="http://localhost:8080",
     API_CORS_ORIGINS="",
     SMTP_HOST="",
+    MT5_ORDERS_ENABLED="false",
 )
 
 import app.models  # noqa: F401 - enregistre les tables

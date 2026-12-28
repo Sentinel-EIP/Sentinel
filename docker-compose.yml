@@ -192,6 +192,8 @@ services:
       REVENGE_SIZE_RATIO: ${REVENGE_SIZE_RATIO:-2}
       REVENGE_WINDOW_MINUTES: ${REVENGE_WINDOW_MINUTES:-15}
       OVERSIZED_SIZE_RATIO: ${OVERSIZED_SIZE_RATIO:-2}
+      # Ordres vers MetaTrader : coupes sauf choix explicite, comptes demo seulement.
+      MT5_ORDERS_ENABLED: ${MT5_ORDERS_ENABLED:-false}
       SENTRY_DSN: ${SENTRY_DSN:-}
       # Processus gunicorn (gunicorn.conf.py), selon la taille du serveur.
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}

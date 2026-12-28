@@ -66,6 +66,11 @@ def save_symbols(redis: Redis, user_id: int, symbols: list[SymbolIn]) -> None:
     redis.set(_symbols_key(user_id), _SYMBOLS.dump_json(symbols), ex=KEEP_FOR)
 
 
+def read_symbols(redis: Redis, user_id: int) -> list[SymbolIn]:
+    raw = redis.get(_symbols_key(user_id))
+    return [] if raw is None else _SYMBOLS.validate_json(str(raw))
+
+
 def symbols_known(redis: Redis, user_id: int) -> bool:
     return bool(redis.exists(_symbols_key(user_id)))
 

@@ -740,6 +740,7 @@ n'appelle jamais `/bridge/*`.
 {
   "paired": true, "paired_at": "2027-01-15T14:31:12Z",
   "connected": true, "last_seen_at": "2027-01-15T14:35:07Z", "history_complete": true,
+  "orders_enabled": false,
   "account": { "account_type": "demo", "margin_mode": "hedging", "trade_allowed": true,
                "currency": "USD", "balance": 10000.0, "equity": 9985.2 }
 }
@@ -751,6 +752,8 @@ n'appelle jamais `/bridge/*`.
   déconnecté » ; `account` garde le dernier état connu pendant une journée.
 - `history_complete` : `false` pendant les premières secondes, tant que les pertes de la
   semaine ne sont pas toutes arrivées.
+- `orders_enabled` : `false`, l'envoi d'ordres est coupé sur ce serveur (partie 8.6). Ne pas
+  montrer le bouton « Envoyer ».
 - `account` : `null` si rien n'est relié. Les montants sont dans la devise du compte, qui
   n'est pas forcément le dollar. `balance` : positions fermées seulement ; `equity` : avec
   les gains et pertes en cours.
@@ -843,3 +846,89 @@ vente pour `short`. `quantity` est en unités de l'actif, jamais en lots.
 | 409 | `mt5_syncing` | les pertes de la semaine ne sont pas encore toutes connues : réessayer |
 | 409 | `conflict` | le compte MT5 est vide |
 | 503 | `price_unavailable` | le courtier n'a pas de prix de moins de 60 s : marché fermé, ou actif absent de la fenêtre « Observation du marché » |
+
+### 8.6 Envoyer un ordre : `POST /mt5/orders`
+
+**Comptes de démonstration seulement.** L'envoi est coupé par défaut
+(`MT5_ORDERS_ENABLED=false`), et aucun réglage ne l'ouvre pour de l'argent réel. Sentinel ne
+trade jamais seul : chaque ordre part d'un clic du trader.
+
+```json
+{ "broker_symbol": "BTCUSD.m", "side": "long", "quantity": 0.057,
+  "stop_price": 88000, "target_price": 98000, "acknowledge_warnings": false,
+  "client_order_id": "c7f1e2a4-0b6d-4a8e-9d55-3f2b1c9e7a10" }
+```
+
+Le serveur refait le contrôle (8.5) au prix du courtier, puis répond **201** et l'ordre.
+**Ce 201 ne veut pas dire « exécuté »** : MetaTrader reçoit l'ordre à son message suivant,
+donc une à deux secondes plus tard. Relire `GET /mt5/orders/{client_order_id}` chaque seconde
+jusqu'à un état final.
+
+```json
+{
+  "client_order_id": "c7f1e2a4-0b6d-4a8e-9d55-3f2b1c9e7a10",
+  "broker_symbol": "BTCUSD.m", "symbol": "BTCUSDC", "side": "long", "quantity": 0.057,
+  "stop_price": 88000.0, "target_price": 98000.0, "entry_price": 91236.9,
+  "status": "filled",
+  "created_at": "2027-01-15T14:30:00Z", "expires_at": "2027-01-15T14:30:30Z",
+  "position_id": 501234567, "filled_quantity": 0.05, "filled_price": 91240.2,
+  "filled_at": "2027-01-15T14:30:02Z",
+  "rejected_by": null, "reason": null, "message": null
+}
+```
+
+| `status` | Sens | Final ? | Ce que l'app affiche |
+|---|---|---|---|
+| `waiting` | pas encore remis à MetaTrader | non | « Envoi… » |
+| `sent` | remis, résultat attendu | non | « Envoyé au courtier… » |
+| `filled` | exécuté ; `position_id` se retrouve dans `/mt5/positions` | oui | la position |
+| `rejected` | refusé : `rejected_by`, `reason` et parfois `message` | oui | la raison |
+| `expired` | jamais remis en 30 secondes : **rien n'est parti** | oui | « Ordre non envoyé », on peut recommencer |
+| `unknown` | remis, mais sans réponse 10 secondes après l'expiration | presque | **« Vérifiez dans MetaTrader avant de recommencer »** |
+
+- **`unknown` ne veut dire ni oui ni non.** L'ordre a pu être exécuté. Sentinel ne le renvoie
+  jamais. Si la réponse arrive plus tard, l'état devient `filled` ou `rejected`.
+- `filled_quantity` peut être **plus petite** que `quantity` : MetaTrader arrondit vers le bas
+  au pas du courtier (0,057 devient 0,05, jamais 0,06). `GET /mt5/symbols` donne ce pas.
+- `entry_price` est le prix du contrôle, `filled_price` celui du courtier : ils diffèrent
+  souvent un peu.
+- `reason` : `market_closed`, `invalid_volume`, `insufficient_margin`, `unknown_symbol` ou
+  `broker_error` pour le courtier ; `risk_limit`, `real_account`, `too_many_orders`,
+  `order_expired` ou `invalid_volume` pour un garde-fou de Sentinel (`rejected_by` vaut alors
+  `sentinel`). `risk_limit` : la limite de perte a été touchée entre le clic et l'envoi.
+
+**Un double clic n'envoie qu'un ordre.** `client_order_id` est **obligatoire** : un UUID par
+formulaire, comme en simulation (5.4). Le même identifiant rend le même ordre, sans en envoyer
+un deuxième ; avec un autre contenu, 422. Un refus (409) ne le consomme pas. Un ordre
+`expired`, `rejected` ou `unknown` l'a consommé : prendre un nouvel identifiant pour un nouvel
+essai.
+
+Les erreurs de 8.5, plus :
+
+| Statut | `code` | Quand |
+|---|---|---|
+| 409 | `risk_blocked`, `risk_warning` | comme en simulation (5.4), le contrôle dans `details` |
+| 409 | `mt5_order_pending` | un ordre est déjà en cours : un seul à la fois, sinon le gilet jugerait le deuxième sans compter le premier |
+| 409 | `mt5_orders_disabled` | l'envoi est coupé sur ce serveur |
+| 409 | `mt5_not_demo` | compte réel ou de concours |
+| 409 | `mt5_netting` | le compte fusionne les positions d'un même actif |
+| 409 | `mt5_trading_off` | le trading algorithmique est coupé dans MetaTrader |
+| 422 | `validation_error` | stop ou objectif du mauvais côté du prix : le courtier le refuserait |
+
+**Les autres routes**
+
+- `GET /mt5/orders?limit` : les ordres envoyés depuis Sentinel, les plus récents d'abord.
+  `limit` : 50 par défaut, de 1 à 500.
+- `GET /mt5/orders/{client_order_id}` : un ordre. **404 : Sentinel ne l'a jamais enregistré,
+  rien n'est parti** (utile si la réponse au clic s'est perdue).
+- `GET /mt5/symbols` : les actifs que Sentinel suit et que ce courtier propose, avec les
+  quantités acceptées, **en unités**, et le dernier prix (`null` s'il manque) :
+
+```json
+[ { "broker_symbol": "BTCUSD.m", "symbol": "BTCUSDC", "quantity_min": 0.01,
+    "quantity_max": 10.0, "quantity_step": 0.01, "digits": 2,
+    "bid": 91230.1, "ask": 91236.9, "price_ts": "2027-01-15T14:30:01Z" } ]
+```
+
+**Pas dans cette version** : ordres limites, fermer une position ou déplacer un stop depuis
+Sentinel. Tout cela se fait dans MetaTrader, et Sentinel le voit à la seconde suivante.

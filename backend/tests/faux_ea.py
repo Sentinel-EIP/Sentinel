@@ -11,6 +11,8 @@ from uuid import uuid4
 
 import httpx
 
+from tests.faux_ea_ordres import OrderDesk
+
 BTCUSD, EURUSD = "BTCUSD.m", "EURUSD.m"
 # Au-dela de 32 bits, et jamais deux fois le meme, comme chez un vrai courtier.
 _IDS = count(5_000_000_001)
@@ -67,6 +69,7 @@ class FakeEA:
     closed_since: str | None = None
     accepted: set[int] = field(default_factory=set)  # fermetures deja recues par le serveur
     send_symbols: bool = True
+    desk: OrderDesk = field(default_factory=OrderDesk)
 
     # ------------------------------------------------------------ chez le courtier
     def new_id(self) -> int:
@@ -190,7 +193,7 @@ class FakeEA:
                 for name, s in self.symbols.items()
             ],
             "symbols": self._symbols() if self.send_symbols else None,
-            "results": [],
+            "results": list(self.desk.results.values())[:20],
         }
 
     def _symbols(self) -> list[dict[str, Any]]:
@@ -219,6 +222,10 @@ class FakeEA:
         answer: dict[str, Any] = r.json()
         self.accepted |= {c["close_id"] for c in message["closed_positions"]}
         self.closed_since, self.send_symbols = answer["closed_since"], answer["send_symbols"]
+        for order_id in answer["acked_results"]:
+            self.desk.results.pop(order_id, None)
+        for order in answer["orders"]:
+            self.desk.receive(self, order, answer["server_time"], datetime.now(UTC))
         return answer
 
     def start(self) -> "FakeEA":
