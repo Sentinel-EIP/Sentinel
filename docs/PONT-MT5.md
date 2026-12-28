@@ -132,7 +132,7 @@ comparant deux états successifs.
   "send_symbols": false,
   "acked_results": [],
   "orders": [
-    { "client_order_id": "S-7QF2M9XKR4TD", "symbol": "BTCUSD", "broker_symbol": "BTCUSD.m",
+    { "client_order_id": "S-7QF2M9XKR4TD", "symbol": "BTCUSDC", "broker_symbol": "BTCUSD.m",
       "side": "long", "type": "market", "quantity": 0.05, "price": null,
       "stop_price": 88000.0, "target_price": 98000.0, "mode": "real",
       "created_at": "2027-01-15T14:30:00Z", "expires_at": "2027-01-15T14:30:30Z" }
@@ -140,7 +140,8 @@ comparant deux états successifs.
 }
 ```
 
-- `orders` : des `OrderRequest` du contrat, plus `expires_at`†. Vide presque toujours.
+- `orders` : des `OrderRequest` du contrat, plus `expires_at`†. Vide presque toujours. `symbol`
+  est le nom de l'actif dans Sentinel ; l'EA envoie l'ordre sur `broker_symbol`.
 - `client_order_id` : 20 caractères au plus. L'EA le met dans le commentaire de l'ordre
   MT5 (31 caractères utilisables, à vérifier par Jules : la documentation ne donne pas la
   limite). C'est un identifiant court **choisi par le serveur**, à ne pas confondre avec
@@ -213,6 +214,18 @@ nouvelles, l'app affiche « MT5 déconnecté » et ne propose plus d'envoyer d'o
 - `reason`, pour un garde-fou de l'EA : `real_account`†, `too_many_orders`†,
   `order_expired`†, ou `invalid_volume` au-dessus du lot maximum. **À ajouter au contrat**
   (partie 9, question 6).
+
+**Ne jamais deviner un résultat.** La documentation de MQL5 le dit : `OrderSend()` qui rend
+`true` « is not a sign of successful execution of a trade operation ». L'EA lit donc `retcode` :
+
+| `retcode` | Ce que répond l'EA |
+|---|---|
+| 10009 (`DONE`), 10010 (`DONE_PARTIAL`) | `filled`, avec la quantité et le prix de l'exécution (`DEAL_VOLUME`, `DEAL_PRICE`) et son `DEAL_POSITION_ID` |
+| 10008 (`PLACED`), 10012 (`TIMEOUT`), 10031 (`CONNECTION`), ou aucun code | **rien pour l'instant** : l'ordre a pu partir. Il cherche le commentaire dans les positions et l'historique à chaque cycle, et ne répond que s'il le trouve |
+| un refus clair (tableau ci-dessus) | `rejected` |
+
+Répondre `rejected` sur un délai dépassé serait dangereux : le trader recommencerait, et aurait
+peut-être deux positions.
 
 **Quand le résultat n'arrive pas.** À l'expiration, plus 10 secondes de marge, le serveur
 passe la demande en « état inconnu » (état interne, hors contrat) et l'app écrit :
