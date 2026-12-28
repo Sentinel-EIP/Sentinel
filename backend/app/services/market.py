@@ -15,6 +15,7 @@ import httpx
 from pydantic import Field, StringConstraints
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlmodel import Session, col, func, select
+from sqlmodel.sql.expression import SelectOfScalar
 
 from app.core.logging import log
 from app.models import Asset, Candle
@@ -35,6 +36,9 @@ CANDLE_DURATIONS: dict[str, timedelta] = {
     "4h": timedelta(hours=4),
     "1d": timedelta(days=1),
 }
+# Une bougie a peine fermee attend le passage suivant : si l'horloge du serveur avance, elle est
+# encore ouverte chez Binance, et une bougie enregistree n'est plus relue.
+CLOSE_MARGIN = timedelta(minutes=1)
 PAGE_SIZE = 1000  # maximum de l'API klines
 MAX_PAGES = 20  # par symbole et par passage : borne la duree d'un passage
 MAX_GAPS = 5  # trous recollectes par symbole et par passage
@@ -58,21 +62,20 @@ def to_ms(ts: datetime) -> int:
     return int(as_utc(ts).timestamp() * 1000)
 
 
-def active_symbols(session: Session, source: str = SOURCE) -> list[str]:
+def active_symbols_query(source: str = SOURCE) -> SelectOfScalar[str]:
     """Symboles a collecter : actifs suivis et actifs, de cette source."""
-    query = (
-        select(Asset.symbol)
-        .where(Asset.is_active == True, Asset.source == source)  # noqa: E712
-        .order_by(Asset.symbol)
-    )
-    return list(session.exec(query).all())
+    return select(Asset.symbol).where(Asset.is_active == True, Asset.source == source)  # noqa: E712
+
+
+def active_symbols(session: Session, source: str = SOURCE) -> list[str]:
+    return list(session.exec(active_symbols_query(source).order_by(Asset.symbol)).all())
 
 
 def parse_klines(
     symbol: str, timeframe: str, rows: Sequence[Sequence[Any]], now: datetime
 ) -> list[Candle]:
-    """Lignes de /api/v3/klines -> bougies cloturees (close_time passe)."""
-    now_ms = to_ms(now)
+    """Lignes de /api/v3/klines -> bougies cloturees depuis CLOSE_MARGIN au moins."""
+    now_ms = to_ms(now - CLOSE_MARGIN)
     return [
         Candle(
             symbol=symbol,

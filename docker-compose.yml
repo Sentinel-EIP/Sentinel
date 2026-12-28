@@ -203,7 +203,11 @@ services:
       interval: 15s
       timeout: 5s
       retries: 5
-      start_period: 20s
+      # Les migrations passent avant le serveur et peuvent durer : pendant ces
+      # 4 minutes, une sonde en echec ne compte pas. Plus court, compose
+      # abandonne une migration en cours et ne demarre jamais proxy, worker et feed.
+      start_period: 240s
+      start_interval: 2s
     networks: [data, app]
     logging: *logging
 

@@ -5,11 +5,11 @@ from datetime import UTC, date, datetime
 from typing import Annotated, Literal, Self
 
 from fastapi import APIRouter, Body, HTTPException, Path, Query, status
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 from app.api import examples
 from app.api.deps import CurrentUser, SessionDep, user_id_of
-from app.api.routes.gilet import Level, OrderIn, StrictIn
+from app.api.routes.gilet import Level, OrderIn, StrictIn, as_stored
 from app.feed.bus import Price
 from app.feed.latest import PriceReaderDep
 from app.models import PaperAccount, Position
@@ -17,6 +17,7 @@ from app.models.base import as_utc
 from app.risk.check import Side, day_loss_pct, week_loss_pct
 from app.risk.limits import paris_date, week_start
 from app.services import gilet, loss_block, portfolio, position_change
+from app.services.levels import read_position_levels
 from app.services.pricing import last_known_prices
 from app.services.risk_rules import current_rules
 
@@ -27,7 +28,11 @@ PositionId = Annotated[int, Path(ge=-(2**31), le=2**31 - 1)]
 
 
 class AccountIn(StrictIn):
-    capital: float = Field(ge=0.01, le=1e9, allow_inf_nan=False, examples=[examples.CAPITAL])
+    capital: Annotated[
+        float,
+        Field(ge=0.01, le=1e9, allow_inf_nan=False, examples=[examples.CAPITAL]),
+        AfterValidator(as_stored),
+    ]
 
 
 class TodayOut(BaseModel):
@@ -145,9 +150,12 @@ def _position_out(position: Position, prices: Mapping[str, Price]) -> PositionOu
 def _read_account(
     session: SessionDep, account: PaperAccount, price_reader: PriceReaderDep, now: datetime
 ) -> portfolio.AccountState:
-    symbols = [p.symbol for p in portfolio.list_open_positions(session, account.user_id)]
-    prices = last_known_prices(session, price_reader, symbols)
-    return portfolio.account_state(session, account, prices, now)
+    # Lues une seule fois : une position ouverte entre deux lectures n'aurait pas de prix.
+    open_now = read_position_levels(
+        session, Position.user_id == account.user_id, Position.status == "open"
+    )
+    prices = last_known_prices(session, price_reader, [o.position.symbol for o in open_now])
+    return portfolio.account_state(session, account, open_now, prices, now)
 
 
 @router.get("/account", response_model=AccountOut)
@@ -228,7 +236,7 @@ def open_position(
         datetime.now(UTC),
         body.client_order_id,
     )
-    return _position_out(position, price_reader.last_known([position.symbol]))
+    return _position_out(position, last_known_prices(session, price_reader, [position.symbol]))
 
 
 @router.patch("/positions/{position_id}", response_model=PositionOut)

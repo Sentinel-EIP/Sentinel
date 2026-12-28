@@ -12,7 +12,8 @@ Messages du serveur :
         a l'ouverture, puis a chaque changement. "unavailable" : le fournisseur
         ou le service feed ne repond plus, les prix affiches vieillissent ;
     {"type": "subscriptions", "symbols": ["BTCUSDC"]}
-        apres chaque subscribe ou unsubscribe : les symboles suivis ;
+        apres chaque subscribe ou unsubscribe, et quand un actif est retire du suivi ou
+        remis : les symboles suivis. Un symbole absent n'a plus de prix en direct ;
     {"type": "price", "symbol": "BTCUSDC", "price": 91234.5,
      "ts": "2026-12-03T18:00:00Z", "source": "binance", "open_24h": 90100.0}
         a l'abonnement (dernier prix connu, s'il existe), puis a chaque
@@ -62,7 +63,7 @@ HINT = 'Attendu : {"type": "subscribe" | "unsubscribe", "symbols": ["BTCUSDC", .
 
 class ClientMessage(BaseModel):
     type: Literal["subscribe", "unsubscribe"]
-    symbols: list[Symbol] = Field(min_length=1, max_length=MAX_SYMBOLS)
+    symbols: list[Symbol] = Field(min_length=1)  # MAX_SYMBOLS : verifie par subscribe
 
 
 class SessionEndedError(Exception):
@@ -102,9 +103,16 @@ class Connection:
         self.websocket = websocket
         self.redis = redis
         self.allowed = allowed  # symboles que le feed diffuse
-        self.symbols: set[str] = set()  # symboles demandes par le client
+        # Symboles demandes par le client. Un actif retire du suivi y reste : remis, ses prix
+        # reprennent sans nouvelle demande.
+        self.symbols: set[str] = set()
         self.feed: str | None = None  # dernier etat du flux envoye
         self._lock = anyio.Lock()
+
+    @property
+    def followed(self) -> set[str]:
+        """Les symboles dont le client recoit les prix."""
+        return self.symbols & self.allowed
 
     async def send(self, message: dict[str, Any]) -> None:
         async with self._lock:
@@ -114,7 +122,7 @@ class Connection:
         await self.send({"type": "price", **price.model_dump(mode="json")})
 
     async def send_subscriptions(self) -> None:
-        await self.send({"type": "subscriptions", "symbols": sorted(self.symbols)})
+        await self.send({"type": "subscriptions", "symbols": sorted(self.followed)})
 
     async def error(self, code: str, message: str) -> None:
         await self.send({"type": "error", "code": code, "message": message})
@@ -170,7 +178,7 @@ class Connection:
                 log.warning("live.bad_message")
                 continue
             for price in prices:
-                if price.symbol in self.symbols:
+                if price.symbol in self.followed:
                     await self.send_price(price)
 
     async def watch(self, session: Session, token: str) -> None:
@@ -190,9 +198,9 @@ class Connection:
             allowed = await run_in_threadpool(allowed_symbols, session, token)
             if allowed is None:
                 raise SessionEndedError
+            before = self.followed
             self.allowed = allowed
-            if not self.symbols <= allowed:  # actif retire du suivi
-                self.symbols &= allowed
+            if self.followed != before:  # actif retire du suivi, ou remis
                 await self.send_subscriptions()
 
 

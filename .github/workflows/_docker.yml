@@ -25,6 +25,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - name: Script de deploiement (docker simule)
+        run: bash scripts/ci/test_deployer.sh
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build des images
         uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
@@ -154,6 +156,13 @@ jobs:
           # Une adresse inventee a gauche par le client ne change rien : seule
           # celle ajoutee par le frontal (a droite) compte.
           code=$(login '198.51.100.7, 203.0.113.1'); echo "usurpation -> $code"; test "$code" = 429
+          # Le changement de mot de passe a la meme limite, meme ecrit avec un saut de
+          # ligne (%0a) : l'api le prend pour la meme route.
+          for _ in $(seq 25); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.3' \
+              -X POST http://127.0.0.1:8080/api/users/me/password%0a)
+          done
+          echo "mot de passe avec %0a, apres 25 essais -> $code"; test "$code" = 429
       - name: Sauvegarde de la base et ping de surveillance
         run: |
           # Sauvegarde reelle (backup sans aucune capacite). Cible du ping : le

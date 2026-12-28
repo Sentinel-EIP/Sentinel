@@ -82,6 +82,18 @@ def test_premier_passage_puis_reprise(session: Session) -> None:
     assert count(session) == 48
 
 
+def test_une_bougie_a_peine_fermee_attend_le_passage_suivant() -> None:
+    """Horloge du serveur en avance de quelques secondes : la bougie de 12 h est encore ouverte
+    chez Binance. Enregistree, elle garderait pour toujours un prix provisoire."""
+    noon = datetime(2026, 10, 4, 12, tzinfo=UTC)
+    opened = market.to_ms(noon)
+    rows = [[opened, "1", "2", "0.5", "1.5", "10", opened + HOUR_MS - 1]]
+    just_closed = noon + timedelta(hours=1, seconds=3)
+    assert market.parse_klines("BTCEUR", "1h", rows, just_closed) == []
+    next_pass = just_closed + timedelta(minutes=15)
+    assert len(market.parse_klines("BTCEUR", "1h", rows, next_pass)) == 1
+
+
 def test_upsert_idempotent(session: Session) -> None:
     rows = [[0, "1", "2", "0.5", "1.5", "10", HOUR_MS - 1]]
     first = market.parse_klines("BTCEUR", "1h", rows, NOW)

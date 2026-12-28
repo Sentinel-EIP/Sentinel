@@ -20,14 +20,20 @@ relu a chaque requete : le changement vaut tout de suite, sans deconnexion.
 
 import argparse
 
+from pydantic import TypeAdapter, ValidationError
 from sqlmodel import Session
 
+from app.api.routes.auth import Email
 from app.core.config import get_settings
 from app.db.session import engine
 from app.services import accounts, audit, email
 
 
 def inviter(address: str, is_admin: bool) -> str:
+    try:
+        TypeAdapter(Email).validate_python(address)
+    except ValidationError:
+        raise SystemExit(f"Adresse email invalide : {address!r}") from None
     with Session(engine) as session:
         if accounts.find_user(session, address):
             raise SystemExit(f"Un compte existe deja pour {address}")
