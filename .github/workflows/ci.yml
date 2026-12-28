@@ -129,11 +129,21 @@ jobs:
     # !cancelled() : sans fonction de statut, GitHub ajoute success(), qui regarde
     # aussi les jobs plus haut dans la chaine ; un backend ou un ml saute (normal)
     # sauterait alors le deploiement. Le resultat de « CI — ok » suffit.
-    # Pas de secrets: inherit : les secrets viennent de l'environnement test.
+    # Un workflow appele ne recoit que les secrets transmis ici, meme ceux de son
+    # environnement : sans cette liste, ils arrivent vides, sans erreur. Leur valeur
+    # vient de l'environnement test. Pas de secrets: inherit : TOKEN (copie vers
+    # l'ecole) n'a rien a faire dans le deploiement.
     if: >-
       !cancelled() && needs.ok.result == 'success' && github.event_name == 'push'
       && github.ref == 'refs/heads/dev' && vars.DEPLOY_TEST == 'true'
     uses: ./.github/workflows/_deploy.yml
+    secrets:
+      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+      TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
     permissions:
       contents: read
       packages: read
