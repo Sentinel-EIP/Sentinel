@@ -13,7 +13,7 @@ from app.models import Position
 from app.services import portfolio
 from app.services.gilet import record_close
 from app.services.levels import read_position_levels
-from app.services.market import active_symbols
+from app.services.market import active_symbols_query
 
 
 def close_triggered_positions(session: Session, price_reader: PriceReader) -> int:
@@ -23,7 +23,7 @@ def close_triggered_positions(session: Session, price_reader: PriceReader) -> in
         session,
         # Un actif retire du suivi : c'est au trader de fermer, meme si son dernier prix est
         # encore recent.
-        col(Position.symbol).in_(active_symbols(session, get_settings().FEED_PROVIDER)),
+        col(Position.symbol).in_(active_symbols_query(get_settings().FEED_PROVIDER)),
         Position.status == "open",
         Position.mode == "simulation",  # en reel, c'est le courtier qui ferme
         or_(col(Position.stop_price).is_not(None), col(Position.target_price).is_not(None)),
