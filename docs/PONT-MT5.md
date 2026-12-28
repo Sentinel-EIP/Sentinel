@@ -101,7 +101,8 @@ Issue : #179. EA minimal : #164.
 | `closed_since`† | la valeur reçue dans la réponse précédente, `null` au premier cycle. Elle dit depuis quand `closed_positions` est complet : sans elle, « aucune fermeture » et « pas encore demandé » se ressemblent |
 | `closed_positions`† | les fermetures depuis `closed_since`, les plus anciennes d'abord, **100 au plus** (le reste suit aux cycles suivants). Une fermeture déjà acceptée (réponse 200) n'est pas renvoyée, sauf si `closed_since` recule. Sans elles, la perte du jour serait fausse |
 | `closed_positions[].close_id`† | `DEAL_TICKET` de la fermeture. Tous les types de sortie comptent : `DEAL_ENTRY_OUT`, `DEAL_ENTRY_INOUT` (retournement) et `DEAL_ENTRY_OUT_BY` (position fermée par une position opposée). **Une fermeture partielle est une entrée à elle seule**, avec la quantité fermée et son `pnl` ; la position reste dans `positions` avec la quantité restante |
-| `quotes`† | prix des actifs de la fenêtre « Observation du marché » de MT5 (200 au plus), **et toujours** ceux des positions ouvertes |
+| `quotes`† | prix des actifs de la fenêtre « Observation du marché » de MT5, **ceux des positions ouvertes d'abord** : 200 en tout. Le serveur ignore un prix nul (actif sans cotation depuis le démarrage), sans refuser le message |
+| `broker_symbol` | le nom exact chez le courtier, 64 caractères au plus : `EURUSD+`, `S&P500`, `Volatility 75 Index`… |
 | `quotes[].account_rate`† | ce que vaut, dans la devise du compte, 1 unité de la devise de cotation : `1.0` pour BTCUSD sur un compte en dollars, environ `0.92` sur un compte en euros. Sans lui, la perte serait comptée dans la mauvaise devise. `OrderCalcProfit` rend sa valeur « in the account currency » |
 | `symbols`† | au premier cycle et quand la liste change, `null` sinon (partie 6) |
 | `results`† | résultats d'ordres pas encore confirmés par le serveur (partie 5) |
@@ -158,8 +159,13 @@ comparant deux états successifs.
 - Une date dans le futur est refusée (422) : MT5 donne l'heure du courtier, souvent en
   avance de deux ou trois heures. Oublier de la convertir rangerait les pertes du soir dans
   la journée du lendemain.
-- Une position absente de `positions` reste ouverte pour Sentinel tant que sa fermeture
-  n'est pas arrivée : sa perte ne disparaît donc jamais du calcul entre deux cycles.
+- Une position n'est fermée pour Sentinel que si ses fermetures couvrent **toute** la quantité
+  ouverte. Tant qu'il en manque une, même partielle, aucun ordre n'est accepté : la perte
+  n'est pas encore connue.
+- **L'EA lit l'historique d'abord, les positions ensuite.** Dans l'autre ordre, une position
+  fermée entre les deux lectures apparaît ouverte et fermée à la fois. Le serveur attend alors
+  le message suivant.
+- L'EA attend que MT5 ait chargé ses positions et son historique avant le premier envoi.
 - `send_symbols`† : `true`, le serveur n'a pas (ou plus) la liste des actifs.
 
 ### Signal de vie
@@ -282,6 +288,8 @@ Même forme que le reste de l'API (`API.md`, partie 2).
 |---|---|---|
 | 401 | jeton inconnu ou révoqué | s'arrête et demande un nouvel appairage |
 | 409 `bridge_in_use` | un autre EA utilise déjà ce jeton : `instance_id` différent, vu depuis moins de 10 s | **réessaie pendant 15 s**, puis s'arrête et l'affiche. S'arrêter tout de suite serait une erreur : changer l'unité de temps du graphique redémarre l'EA, qui se gênerait lui-même |
+| 409 `stale_message` | un message plus récent est déjà arrivé (l'EA n'a pas attendu la réponse) | l'ignore et continue |
+| 422 sur `account` | l'horloge du PC retarde de plus de 5 minutes : les pertes seraient rangées dans la mauvaise journée | affiche « remettez l'heure de l'ordinateur » |
 | 409 `account_changed` | le compte MT5 a changé depuis l'appairage (`account_ref`) | s'arrête et l'affiche : pour changer de compte, un nouvel appairage |
 | 413, 422 | corps trop gros ou invalide | l'écrit dans le journal de MT5, continue |
 | 426 | `protocol_version` trop ancienne | s'arrête : « mettez à jour le pont » |
@@ -324,6 +332,8 @@ Pour les autres, la proposition est celle que suit le code du serveur en attenda
    gilet. Proposé : le garder, et ajouter au contrat les raisons `real_account`,
    `too_many_orders` et `order_expired`.
 7. **Jeton dans `MQL5/Files` sur Mac** : à tester avec Manu.
+   **Et après une reconnexion** : comment l'EA sait-il que MT5 a fini de charger
+   l'historique ? S'il envoie une liste incomplète, le serveur ne peut pas toujours le voir.
 8. **Cinq précisions trouvées en codant le serveur** (partie 4). Sans elles, le gilet serait
    faux dans des cas courants :
    - `position_id` = `POSITION_IDENTIFIER`, car le ticket peut changer ;
