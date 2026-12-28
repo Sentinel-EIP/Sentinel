@@ -63,6 +63,7 @@ français, mais ne sert pas à la logique.
 
 | Statut | `code` | Quand |
 |---|---|---|
+| 400 | `bad_request` | mot de passe actuel faux, au changement de mot de passe |
 | 401 | `unauthorized` | pas de session, session terminée, identifiants faux |
 | 403 | `forbidden` | origine refusée, route admin sans être admin |
 | 404 | `not_found` | ressource inconnue, **ou qui appartient à un autre utilisateur** |

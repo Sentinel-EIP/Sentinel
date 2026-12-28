@@ -3,6 +3,7 @@ suivi des testeurs), lien de reinitialisation."""
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
@@ -135,6 +136,31 @@ def test_desactiver_et_reactiver(
     admin_id = client.get("/users/me").json()["id"]
     assert ("user_deactivated", admin_id) in actions(engine)
     assert ("user_reactivated", admin_id) in actions(engine)
+
+
+@pytest.mark.parametrize("remove", ["deactivate", "delete"])
+def test_un_admin_ecarte_ne_revient_pas_par_une_invitation(
+    client: TestClient, engine: Engine, logged_in_as_admin: dict[str, str], remove: str
+) -> None:
+    """Il s'etait prepare une invitation d'administrateur. Celle d'un testeur, elle, reste."""
+    chef = TestClient(client.app)
+    register(chef, engine, "chef@example.com", is_admin=True)
+    chef_id = chef.get("/users/me").json()["id"]
+    tokens = [
+        chef.post("/admin/invitations", json={"email": e, "is_admin": a}).json()["link"]
+        for e, a in (("retour@example.com", True), ("testeur@example.com", False))
+    ]
+    if remove == "delete":
+        assert client.delete(f"/admin/users/{chef_id}").status_code == 204
+    else:
+        assert client.post(f"/admin/users/{chef_id}/deactivate").status_code == 204
+    codes = [
+        TestClient(client.app)
+        .post("/auth/register", json={"token": link.split("#")[1], "password": PASSWORD})
+        .status_code
+        for link in tokens
+    ]
+    assert codes == [404, 201]
 
 
 def test_pas_sur_son_propre_compte(client: TestClient, logged_in_as_admin: dict[str, str]) -> None:
