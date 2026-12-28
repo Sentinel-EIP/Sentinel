@@ -89,7 +89,7 @@ def check_request(
     quote = state.quotes.get(request.broker_symbol)
     if quote is None or now - quote.ts > QUOTE_MAX_AGE:
         raise price_unavailable(request.broker_symbol)
-    risk = gilet.read_risk(session, account, state.balance, state.quotes, now)
+    risk = gilet.read_risk(session, account, state, now)
     if risk.capital <= 0:
         raise HTTPException(status.HTTP_409_CONFLICT, "Le solde du compte MT5 est vide")
     entry, rules = _entry(request.side, quote), current_rules(session, user_id, now)

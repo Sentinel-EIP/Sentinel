@@ -794,7 +794,7 @@ simulation et 2 % sur MT5 n'atteint pas une limite de 3 %.
 
 ```json
 {
-  "capital": 10000.0, "currency": "USD",
+  "capital": 10000.0, "currency": "USD", "history_complete": true,
   "today": { "date": "2027-01-15", "trades": 3, "loss_pct": 0.8, "open_positions": 1 },
   "week": { "start": "2027-01-11", "loss_pct": 2.1 },
   "rules": [ { "kind": "max_daily_loss_pct", "value": 3, "mode": "block", "reached": false,
@@ -810,8 +810,14 @@ de la partie 5.2. Ce qui change :
   de la semaine se calcule sur le solde du lundi.
 - **Un dépôt attend le lendemain** (le lundi suivant pour la semaine) : sinon, verser de
   l'argent effacerait une limite touchée. Un retrait compte tout de suite. C'est la règle du
-  capital simulé.
+  capital simulé. Un dépôt fait pendant que MetaTrader était fermé attend aussi, si le compte
+  perd déjà au premier message du jour : son heure est inconnue.
+- **`history_complete` à `false` : une fermeture récente n'est pas encore arrivée.** Les
+  pertes affichées sont alors un minimum : le dire dans l'interface (« pertes en cours de
+  calcul »). Une limite déjà atteinte par les pertes connues bloque sans attendre la suite.
 - **Les prix sont ceux du courtier**, et tous les montants sont dans la devise du compte.
+  Marché fermé (le week-end pour l'euro), une position ouverte est comptée au dernier prix
+  connu : sinon, l'euro empêcherait de trader le bitcoin tout le week-end.
 - **Tous les trades du compte comptent**, même pris directement dans MetaTrader. Une
   fermeture partielle à perte compte tout de suite.
 - **Un blocage est retenu à chaque message de MetaTrader**, même si personne n'a ouvert

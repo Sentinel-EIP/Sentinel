@@ -209,3 +209,15 @@ def test_rien_ne_s_ecrit_au_controle(
     ea.set_price(1_000)
     ea.sync()
     assert check(trader)["decision"] == "ok"
+
+
+def test_le_week_end_une_position_en_euros_n_empeche_pas_de_trader_le_bitcoin(
+    trader: TestClient, ea: FakeEA
+) -> None:
+    """Le marche de l'euro est ferme : la position compte au dernier prix connu, 200 de perte."""
+    ea.open(lots=0.05, name=EURUSD)  # 5 000 euros : la limite d'exposition est loin
+    ea.set_price(1.06, name=EURUSD)
+    ea.symbols[EURUSD].quote_age = 86_400
+    ea.sync()
+    assert limits(trader)["today"]["loss_pct"] == pytest.approx(2)
+    assert blocked_by(trader) == []

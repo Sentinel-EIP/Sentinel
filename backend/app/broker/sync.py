@@ -37,7 +37,7 @@ def sync(session: Session, redis: Redis, bridge: Mt5Bridge, body: SyncIn) -> Syn
     reading = positions.record(session, accounts.account_id_of(account), body, now)
     quotes = {q.broker_symbol: q for q in body.quotes}
     complete = reading.settled and _history_complete(body, since)
-    if complete and gilet.watch(session, account, body.account.balance, quotes, now):
+    if gilet.watch(session, account, body.account.balance, quotes, reading, complete, now):
         log.info("mt5.loss_blocked", user_id=user_id)
     state = live.LiveState(
         received_at=now,

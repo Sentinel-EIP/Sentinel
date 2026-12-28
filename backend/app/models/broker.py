@@ -45,6 +45,8 @@ class Mt5Account(SQLModel, table=True):
     day_capital: float | None = Field(default=None, sa_column=_amount(nullable=True))
     week_start: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
     week_capital: float | None = Field(default=None, sa_column=_amount(nullable=True))
+    # Le solde, sans aucun resultat de trade : il ne bouge que par un depot ou un retrait.
+    funding: float | None = Field(default=None, sa_column=_amount(nullable=True))
     # Blocage par la perte, deja constate : il tient jusqu'a cette heure (PaperAccount).
     loss_blocked_until: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
     weekly_loss_blocked_until: datetime | None = Field(default=None, sa_column=_ts(nullable=True))

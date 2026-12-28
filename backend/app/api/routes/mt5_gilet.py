@@ -28,6 +28,7 @@ router = APIRouter(prefix="/mt5", tags=["mt5"])
 class Mt5LimitsOut(BaseModel):
     capital: float  # solde du debut de la journee
     currency: str
+    history_complete: bool  # faux : pertes encore incompletes
     today: TodayOut
     week: WeekOut
     rules: list[RuleOut]
@@ -53,12 +54,13 @@ def limits(user: CurrentUser, session: SessionDep, redis: RedisDep) -> Mt5Limits
     account, state = accounts.current_account(session, uid), live.read_state(redis, uid)
     if account is None or state is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Aucun compte MT5 connecte")
-    risk = read_risk(session, account, state.balance, state.quotes, now)
+    risk = read_risk(session, account, state, now)
     # Compte vide : aucun pourcentage n'a de sens, et aucune position n'est possible.
     capital = max(risk.capital, 0.01)
     return Mt5LimitsOut(
         capital=risk.capital,
         currency=account.currency,
+        history_complete=state.history_complete,
         today=TodayOut(
             date=paris_date(now),
             trades=risk.periods.day_trade_count,
