@@ -49,8 +49,9 @@ Elle remplace **toute** la base par la sauvegarde choisie.
 ```bash
 DUMP=/sauvegardes/quotidien/<fichier>.dump   # chemin dans le conteneur backup
 
-# 1. Arreter ce qui ecrit dans la base (backup reste lance : il donne acces aux fichiers)
-docker compose stop api worker scheduler
+# 1. Arreter ce qui ecrit dans la base (backup reste lance : il donne acces aux fichiers).
+#    feed aussi : il fermerait les positions restaurees dont le stop est depasse.
+docker compose stop api worker scheduler feed
 
 # 2. Base vide. L'extension TimescaleDB est deja dans le modele des nouvelles
 #    bases (template1), d'ou le IF NOT EXISTS.

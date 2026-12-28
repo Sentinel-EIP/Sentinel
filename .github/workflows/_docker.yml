@@ -188,6 +188,30 @@ jobs:
           echo "$out"
           test "$rc" = 1
           grep -qF 'sauvegarde.config BACKUP_HOUR invalide (24)' <<< "$out"
+      # Disque plein un dimanche : la copie hebdomadaire s'arrete au milieu (cp et
+      # date simules). La sauvegarde doit le dire, et ne pas garder ce fichier.
+      - name: Copie hebdomadaire incomplete signalee
+        run: |
+          mkdir faux
+          cat > faux/cp <<'EOF'
+          #!/bin/sh
+          head -c 1000 "$1" > "$2"; exit 1
+          EOF
+          cat > faux/date <<'EOF'
+          #!/bin/sh
+          [ "$1" = +%u ] && exec echo 7
+          exec /bin/date "$@"
+          EOF
+          chmod 755 faux faux/*
+          rc=0
+          docker compose run --rm -T --no-deps -v "$PWD/faux:/faux:ro,z" \
+            -e PATH=/faux:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            backup maintenant > hebdo.log 2>&1 || rc=$?
+          cat hebdo.log
+          test "$rc" = 1
+          grep -q '^sauvegarde.echec ' hebdo.log
+          if grep -q '^sauvegarde.ok ' hebdo.log; then exit 1; fi
+          test -z "$(docker compose exec -T backup find /sauvegardes/hebdomadaire -type f)"
       # Une sauvegarde jamais restauree n'est pas une sauvegarde : celle de l'etape
       # precedente est restauree dans une base neuve (procedure de
       # docs/SAUVEGARDE-BASE.md), puis comparee a la base d'origine.

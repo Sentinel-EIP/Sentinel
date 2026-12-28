@@ -16,18 +16,32 @@ set -eu
 DIR=/sauvegardes
 HEURE=${BACKUP_HOUR:-03}
 
+echec() {
+  rm -f "$1"
+  echo "sauvegarde.echec $(date -Iseconds)" >&2
+  return 1
+}
+
 sauvegarder() {
   mkdir -p "$DIR/quotidien" "$DIR/hebdomadaire"
+  # Reste d'une sauvegarde coupee net (redemarrage du serveur), vieux de plus d'un jour.
+  find "$DIR" -name '*.part' -mtime +0 -delete
   f="$DIR/quotidien/sentinel-$(date +%Y%m%d-%H%M%S).dump"
   # .part puis mv : un fichier .dump est toujours complet et lisible.
   if ! pg_dump --format=custom --file="$f.part" || ! pg_restore --list "$f.part" >/dev/null; then
-    rm -f "$f.part"
-    echo "sauvegarde.echec $(date -Iseconds)" >&2
+    echec "$f.part"
     return 1
   fi
   mv "$f.part" "$f"
-  if [ "$(date +%u)" = 7 ]; then cp "$f" "$DIR/hebdomadaire/"; fi
+  # Tout de suite : si le disque est plein, les vieilles sauvegardes font de la place.
   find "$DIR/quotidien" -name '*.dump' -mtime +6 -delete
+  if [ "$(date +%u)" = 7 ]; then
+    h="$DIR/hebdomadaire/$(basename "$f")"
+    if ! cp "$f" "$h.part" || ! mv "$h.part" "$h"; then
+      echec "$h.part"
+      return 1
+    fi
+  fi
   find "$DIR/hebdomadaire" -name '*.dump' -mtime +27 -delete
   echo "sauvegarde.ok $f $(du -h "$f" | cut -f1)"
   if [ -n "${BACKUP_PING_URL:-}" ]; then
@@ -53,7 +67,9 @@ fait=""
 while :; do
   # Comparaison en nombre : 03 et 3 designent la meme heure.
   if [ "$(date +%H)" -eq "$HEURE" ] && [ "$(date +%F)" != "$fait" ]; then
-    sauvegarder || true
+    # Relance ce fichier au lieu d'appeler la fonction : une version corrigee, installee par
+    # un deploiement, sert des la nuit suivante sans recreer le conteneur.
+    /bin/sh "$0" maintenant || true
     fait=$(date +%F)
   fi
   sleep 60
