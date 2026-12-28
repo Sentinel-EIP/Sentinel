@@ -163,6 +163,17 @@ def feed(client: TestClient, engine: Engine) -> Generator[FakeFeed, None, None]:
 
 
 @pytest.fixture
+def mt5_redis(client: TestClient) -> Generator[fakeredis.FakeRedis, None, None]:
+    """Redis factice du pont MT5 : codes d'appairage, etat du terminal."""
+    from app.core.redis import get_redis
+
+    redis = fakeredis.FakeRedis(decode_responses=True)
+    client.app.dependency_overrides[get_redis] = lambda: redis  # type: ignore[attr-defined]
+    yield redis
+    redis.close()
+
+
+@pytest.fixture
 def trader(client: TestClient, engine: Engine, feed: FakeFeed) -> TestClient:
     """Alice connectee, avec un capital declare de 10 000 : 1 % = 100."""
     register(client, engine, "alice@example.com")

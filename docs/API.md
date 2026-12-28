@@ -8,6 +8,8 @@ appeler, ce qu'il reçoit, et comment réagir aux erreurs. Issue : #182.
 - **Partie 6 : ce que le front d'Aurel appelle aujourd'hui**
   (`feat/sprint-frontend-aurel`) et la réponse à chaque appel.
 - **Partie 7 : des paires en USDC pour la bêta**, et pourquoi.
+- **Partie 8 : MetaTrader 5** (#179), vu par l'application. Les échanges entre le serveur et
+  l'Expert Advisor sont dans `PONT-MT5.md`.
 
 ## Source de vérité
 
@@ -76,7 +78,8 @@ français, mais ne sert pas à la logique.
 
 ## 3. Routes en place
 
-Toutes demandent une session, sauf `/health*` et `/auth/*`. Les routes
+Toutes demandent une session, sauf `/health*`, `/auth/*` et `/bridge/*` (réservé à
+l'Expert Advisor de MetaTrader, partie 8). Les routes
 `/admin/*` demandent un compte admin.
 
 | Route | Rôle |
@@ -702,3 +705,35 @@ Les arguments :
 
 Fait dans #323 : une migration des actifs suivis (et une nouvelle collecte de
 l'historique), sans changement de logique.
+
+## 8. MetaTrader 5, vu par l'application (#179)
+
+Le trader relie son MetaTrader à son compte Sentinel par l'Expert Advisor « Sentinel
+Bridge ». Ce que l'Expert Advisor et le serveur s'échangent est dans `PONT-MT5.md` : le front
+n'appelle jamais `/bridge/*`.
+
+### 8.1 Relier un MetaTrader
+
+| Route | Rôle |
+|---|---|
+| `POST /mt5/pairing-code` | un code à saisir dans MetaTrader : **201** |
+| `GET /mt5/bridge` | un MetaTrader est-il relié ? |
+| `DELETE /mt5/bridge` | déconnecter MetaTrader : **204**, même si rien n'était relié |
+
+```json
+{ "code": "K7QF-2M9X", "expires_at": "2027-01-15T14:40:00Z" }
+```
+
+```json
+{ "paired": true, "paired_at": "2027-01-15T14:31:12Z" }
+```
+
+- Le code vaut 10 minutes et sert une seule fois. En demander un autre annule le précédent.
+- Il n'a ni 0, ni O, ni 1, ni I, ni L. Majuscules, tiret et espaces ne comptent pas.
+- Le front affiche le code, puis relit `GET /mt5/bridge` : `paired_at` change quand
+  MetaTrader est relié.
+- **Un seul MetaTrader par compte.** Le nouveau remplace l'ancien au moment où il utilise le
+  code, pas avant : demander un code ne coupe rien.
+- Le jeton du pont ne passe jamais par le front.
+- Relier et déconnecter vont dans le journal d'actions (`GET /users/me/activity`) :
+  `mt5_paired`, `mt5_revoked`.

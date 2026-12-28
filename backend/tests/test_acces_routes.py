@@ -29,6 +29,7 @@ PUBLIC = {
     ("POST", "/auth/register"): "inscription par jeton d'invitation",
     ("POST", "/auth/password/forgot"): "mot de passe oublie",
     ("POST", "/auth/password/reset"): "reinitialisation par jeton",
+    ("POST", "/bridge/pair"): "appairage de MetaTrader par un code a usage unique",
     ("GET", "/metrics"): "lu par Prometheus en interne, jamais publie par le proxy",
     ("GET", "/openapi.json"): "documentation de l'API",
     ("GET", "/docs"): "documentation de l'API",
