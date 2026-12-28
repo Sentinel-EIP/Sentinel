@@ -19,7 +19,7 @@ from app.models import PaperAccount, Position, User
 from app.models.base import as_utc
 from app.risk.check import PeriodState, Side, position_risk
 from app.risk.limits import LimitKind, day_start, next_midnight, period_end, week_start
-from app.services.levels import PositionLevels, read_position_levels
+from app.services.levels import PositionLevels
 
 
 def lock_user(session: Session, user_id: int) -> None:
@@ -255,11 +255,12 @@ class AccountState:
 
 
 def account_state(
-    session: Session, account: PaperAccount, prices: Mapping[str, Price], now: datetime
+    session: Session,
+    account: PaperAccount,
+    open_now: Sequence[PositionLevels],
+    prices: Mapping[str, Price],
+    now: datetime,
 ) -> AccountState:
-    open_now = read_position_levels(
-        session, Position.user_id == account.user_id, Position.status == "open"
-    )
     positions = [levels.position for levels in open_now]
     return AccountState(
         account=account,

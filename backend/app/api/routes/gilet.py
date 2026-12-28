@@ -24,15 +24,15 @@ from app.services.pricing import last_known_prices
 router = APIRouter(prefix="/risk", tags=["gilet"])
 
 
-def _as_stored(value: float) -> float:
+def as_stored(value: float) -> float:
     """La base garde 8 decimales : arrondir d'abord, pour controler ce qui sera enregistre.
     Un stop a 999,999999999 y devient 1 000, le prix d'entree : il ne protege de rien."""
     return round(value, 8)
 
 
 # Bornes techniques : 8 decimales et 12 chiffres avant la virgule en base.
-Level = Annotated[float, Field(ge=1e-8, le=1e9, allow_inf_nan=False), AfterValidator(_as_stored)]
-Quantity = Annotated[float, Field(ge=1e-8, le=1e6, allow_inf_nan=False), AfterValidator(_as_stored)]
+Level = Annotated[float, Field(ge=1e-8, le=1e9, allow_inf_nan=False), AfterValidator(as_stored)]
+Quantity = Annotated[float, Field(ge=1e-8, le=1e6, allow_inf_nan=False), AfterValidator(as_stored)]
 
 
 class PendingOut(BaseModel):
@@ -209,9 +209,10 @@ def change_rule(
     periods, capital = _read_periods_and_capital(session, uid, price_reader, now)
     rule = Rule(bounds.snap(body.value), body.mode)
     state = risk_rules.change_rule(session, uid, kind, rule, now)
-    if kind in loss_block.BLOCKED_UNTIL_COLUMNS and loss_block.record_blocks(
-        session, uid, price_reader, now
-    ):
+    if kind in loss_block.BLOCKED_UNTIL_COLUMNS:
+        loss_block.record_blocks(session, uid, price_reader, now)
+        # Relu meme si rien n'est note : le prix a pu remonter depuis la premiere lecture, et
+        # la reponse annoncerait un blocage qui n'existe pas.
         periods, capital = _read_periods_and_capital(session, uid, price_reader, now)
     session.commit()
     return _rule_out(kind, state, periods, capital, now)
