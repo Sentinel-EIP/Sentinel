@@ -22,28 +22,37 @@ interface AuthState {
   markSessionEnded: () => void;
 }
 
-// Une verification de session lente ne doit pas effacer une connexion faite entre-temps :
-// chaque connexion ou deconnexion perime les verifications deja parties.
-let userChanges = 0;
+// Une verification de session lente ne doit pas effacer ce qu'on a appris entre-temps, par une
+// connexion, une deconnexion ou une verification partie apres elle. Chaque depart prend un
+// numero ; une reponse plus ancienne que la derniere retenue est ignoree.
+let lastStarted = 0;
+let lastKept = 0;
 
 export const useAuth = create<AuthState>((set, get) => {
   const changeUser = (user: User | null) => {
-    userChanges += 1;
+    lastKept = ++lastStarted;
     set({ user, sessionUnverified: false });
+  };
+  // L'API repond de nouveau : « Sentinel ne repond pas » serait devenu faux.
+  const recheckAfterOutage = (error: unknown) => {
+    if (get().sessionUnverified && error instanceof ApiError && error.status !== 0) void get().verifySession();
   };
   return {
     user: null,
     sessionUnverified: false,
     verifySession: async () => {
-      const changesAtStart = userChanges;
+      const number = ++lastStarted;
       try {
         const user = await apiFetch<User>("/users/me");
-        if (changesAtStart === userChanges) set({ user, sessionUnverified: false });
+        if (number < lastKept) return;
+        lastKept = number;
+        set({ user, sessionUnverified: false });
       } catch (error) {
-        if (changesAtStart !== userChanges) return;
+        if (number < lastKept) return;
         // Seule une 401 dit que la session est terminee. Coupure, panne ou trop de
         // requetes : on garde l'utilisateur affiche.
         if (error instanceof ApiError && error.status === 401) {
+          lastKept = number;
           set({ user: null, sessionUnverified: false });
         } else {
           set({ sessionUnverified: true });
@@ -54,13 +63,17 @@ export const useAuth = create<AuthState>((set, get) => {
       try {
         changeUser(await apiFetch<User>("/auth/login", { method: "POST", body: { email, password } }));
       } catch (error) {
-        // L'API repond de nouveau : « Sentinel ne repond pas » serait devenu faux.
-        if (get().sessionUnverified && error instanceof ApiError && error.status === 401) void get().verifySession();
+        recheckAfterOutage(error);
         throw error;
       }
     },
     register: async (token, password) => {
-      changeUser(await apiFetch<User>("/auth/register", { method: "POST", body: { token, password } }));
+      try {
+        changeUser(await apiFetch<User>("/auth/register", { method: "POST", body: { token, password } }));
+      } catch (error) {
+        recheckAfterOutage(error);
+        throw error;
+      }
     },
     // Leve une ApiError si l'API n'a pas ferme la session : le cookie est httpOnly,
     // le navigateur ne peut pas l'effacer seul. Afficher « deconnecte » serait faux.

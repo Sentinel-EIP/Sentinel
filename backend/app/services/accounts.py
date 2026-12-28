@@ -37,6 +37,26 @@ def find_user(session: Session, email: str) -> User | None:
     return session.exec(select(User).where(User.email == normalize_email(email))).first()
 
 
+def lock_unchanged(session: Session, user: User) -> bool:
+    """Reserve le compte jusqu'au commit. Faux si, depuis sa lecture, son mot de passe a
+    change, ou s'il a ete desactive ou supprime.
+
+    A appeler apres argon2, qui dure des dizaines de millisecondes : pendant ce temps, une
+    autre requete a pu changer le mot de passe. Ecrire sans relire effacerait ce changement,
+    ou ouvrirait une session avec l'ancien mot de passe. Meme verrou que le gilet
+    (portfolio.lock_user) : il ne doit pas etre tenu pendant le calcul."""
+    query = select(User.password_hash, User.is_active).where(User.id == user.id)
+    row = session.exec(query.with_for_update(key_share=True)).first()
+    return row is not None and row[0] == user.password_hash and row[1]
+
+
+def still_exists(session: Session, user: User) -> bool:
+    """Le compte existe encore, et existera jusqu'au commit (FOR KEY SHARE : n'attend que
+    sa suppression)."""
+    query = select(User.id).where(User.id == user.id)
+    return session.exec(query.with_for_update(read=True, key_share=True)).first() is not None
+
+
 def link(path: str, token: str) -> str:
     """Lien vers le front. Le jeton est dans le fragment (#) : le navigateur ne
     l'envoie jamais au serveur, il n'apparait donc dans aucun journal HTTP."""
@@ -70,11 +90,11 @@ def invitation_status(invitation: Invitation) -> str:
     return "pending"
 
 
-def find_invitation(session: Session, token: str) -> Invitation | None:
-    """L'invitation de ce jeton, quel que soit son etat."""
-    return session.exec(
-        select(Invitation).where(Invitation.token_hash == token_hash(token))
-    ).first()
+def find_invitation(session: Session, token: str, lock: bool = False) -> Invitation | None:
+    """L'invitation de ce jeton, quel que soit son etat. `lock` : personne ne la revoque ni
+    ne l'utilise avant le commit."""
+    query = select(Invitation).where(Invitation.token_hash == token_hash(token))
+    return session.exec(query.with_for_update() if lock else query).first()
 
 
 def find_valid_invitation(session: Session, token: str) -> Invitation | None:
@@ -169,12 +189,30 @@ def set_active(session: Session, user: User, active: bool) -> None:
     session.add(user)
     if not active:
         close_all_sessions(session, user.id)
+        _revoke_admin_invitations(session, user.id)
+
+
+def _revoke_admin_invitations(session: Session, user_id: int) -> None:
+    """Un administrateur ecarte ne doit pas revenir par une invitation d'administrateur
+    qu'il s'etait preparee. Celles des testeurs restent valables."""
+    session.execute(
+        update(Invitation)
+        .where(
+            col(Invitation.created_by) == user_id,
+            col(Invitation.is_admin),
+            col(Invitation.used_at).is_(None),
+            col(Invitation.revoked_at).is_(None),
+        )
+        .values(revoked_at=utcnow())
+    )
 
 
 def delete_user(session: Session, user: User) -> None:
     """Supprime le compte et les invitations de son email. La base fait le
     reste : sessions et liens supprimes (CASCADE), journal d'actions et
     resultats d'analyse detaches du compte (SET NULL)."""
+    assert user.id is not None  # noqa: S101 - affine le type pour mypy, jamais faux
+    _revoke_admin_invitations(session, user.id)  # avant : la suppression en efface l'auteur
     session.execute(delete(Invitation).where(col(Invitation.email) == user.email))
     session.delete(user)
 

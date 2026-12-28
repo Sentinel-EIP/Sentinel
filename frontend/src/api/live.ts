@@ -22,6 +22,8 @@ export interface LiveHandlers {
   onPrice: (price: LivePrice) => void;
   onStatus: (status: FeedStatus) => void;
   onUnauthorized: () => void;
+  // Les symboles suivis, apres chaque demande ou quand un actif est retire du suivi.
+  onSubscriptions?: (symbols: string[]) => void;
 }
 
 export const CLOSE_UNAUTHORIZED = 4401;
@@ -101,6 +103,8 @@ export class LiveFeed {
         this.handlers.onPrice({ symbol, price, ts, source, open_24h });
       } else if (message.type === "status") {
         this.handlers.onStatus(message.feed);
+      } else if (message.type === "subscriptions") {
+        this.handlers.onSubscriptions?.(message.symbols);
       } else if (message.type === "error") {
         console.warn(`Prix en direct : ${message.code} (${message.message})`);
       }
@@ -111,6 +115,7 @@ export class LiveFeed {
       if (this.stopped) return;
       if (event.code === CLOSE_UNAUTHORIZED) {
         this.stopped = true;
+        this.handlers.onStatus("offline"); // plus de prix pendant la verification de la session
         this.handlers.onUnauthorized();
         return;
       }

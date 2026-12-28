@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 
+from app.api.routes import portfolio as portfolio_routes
 from tests.gilet_outils import (
     BTC,
     ETH,
@@ -42,6 +43,13 @@ def test_compte_neuf(trader: TestClient) -> None:
 def test_capital_hors_bornes_refuse(trader: TestClient, capital: float) -> None:
     r = trader.put("/portfolio/account", json={"capital": capital})
     assert error_code(r) == (422, "validation_error")
+
+
+def test_le_capital_est_arrondi_comme_en_base(trader: TestClient, engine: Engine) -> None:
+    """Un ecart que la base ne garde pas n'est pas une hausse qui attendrait minuit."""
+    seed_position(engine, exit_price=1_000)
+    account = trader.put("/portfolio/account", json={"capital": 10_000.000000001}).json()
+    assert (account["capital"], account["pending"]) == (10_000, None)
 
 
 def test_changer_de_capital_refuse_position_ouverte(trader: TestClient) -> None:
@@ -81,6 +89,23 @@ def test_jamais_un_faux_compte_sans_prix(
     seed_position(engine, symbol="SOLUSDC")
     assert error_code(trader.get("/portfolio/account")) == (503, "price_unavailable")
     assert error_code(trader.get("/risk/rules")) == (503, "price_unavailable")
+
+
+def test_une_position_ouverte_pendant_la_lecture_du_compte(
+    trader: TestClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Prise dans un autre onglet, elle n'a pas de prix dans cette lecture : pas de 503."""
+    read_prices = portfolio_routes.last_known_prices
+
+    def then_open(*args: Any) -> Any:
+        found = read_prices(*args)
+        monkeypatch.undo()
+        seed_position(engine, symbol=ETH, entry_price=100, stop_price=90)
+        return found
+
+    monkeypatch.setattr(portfolio_routes, "last_known_prices", then_open)
+    assert trader.get("/portfolio/account").status_code == 200
+    assert trader.get("/portfolio/account").json()["today"]["open_positions"] == 1
 
 
 # --- Ouvrir -------------------------------------------------------------------

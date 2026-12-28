@@ -32,12 +32,15 @@ def _fits_once_normalized(email: str) -> str:
 
 
 # Ni caractere de controle (PostgreSQL refuse l'octet nul, un en-tete d'email refuse les
-# autres), ni crochets : aucune adresse reelle de testeur n'en a.
+# autres), ni ponctuation d'en-tete : aucune adresse reelle de testeur n'en a. Une adresse
+# mal collee (« Bob <bob@example.com> ») recevrait bien l'email, mais creerait un compte
+# auquel bob@example.com ne peut pas se connecter.
+_NOT_IN_EMAIL = r"@\s\x00-\x1f\x7f\[\]<>(),:;\"\\"
 Email = Annotated[
     str,
     Field(
         max_length=EMAIL_MAX,
-        pattern=r"^[^@\s\x00-\x1f\x7f\[\]]+@[^@\s\x00-\x1f\x7f\[\]]+\.[^@\s\x00-\x1f\x7f\[\]]+$",
+        pattern=rf"^[^{_NOT_IN_EMAIL}]+@[^{_NOT_IN_EMAIL}]+\.[^{_NOT_IN_EMAIL}.]+$",
         examples=["alice@example.com"],
     ),
     AfterValidator(_fits_once_normalized),
@@ -105,14 +108,17 @@ def replace_session(response: Response, session: Session, user: User, token: str
 def login(body: LoginIn, response: Response, session: SessionDep, token: SessionToken) -> User:
     user = accounts.find_user(session, body.email)
     valid = verify_password(body.password, user.password_hash if user else None)
-    if user is None or not valid or not user.is_active:
+    # Hash fait avec d'anciens reglages argon2 : refait avec les actuels.
+    outdated = user is not None and valid and needs_rehash(user.password_hash)
+    new_hash = hash_password(body.password) if outdated else None
+    if user is None or not valid or not accounts.lock_unchanged(session, user):
         # Meme reponse que le compte existe ou non.
-        audit.record(session, "login_failed", user.id if user else None)
+        known = user is not None and accounts.still_exists(session, user)
+        audit.record(session, "login_failed", user.id if user and known else None)
         session.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Identifiants invalides")
-    if needs_rehash(user.password_hash):
-        # Hash fait avec d'anciens reglages argon2 : refait avec les actuels.
-        user.password_hash = hash_password(body.password)
+    if new_hash is not None:
+        user.password_hash = new_hash
         session.add(user)
     replace_session(response, session, user, token)
     audit.record(session, "login", user.id)
@@ -144,7 +150,7 @@ def register(
     """Cree le compte de l'invitation (email impose par elle), puis connecte.
     Invitation deja utilisee et compte present (formulaire renvoye apres une
     inscription reussie) : 409 comme un compte existant, pas 404."""
-    invitation = accounts.find_invitation(session, body.token)
+    invitation = accounts.find_invitation(session, body.token, lock=True)
     if invitation is None or accounts.invitation_status(invitation) in ("revoked", "expired"):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Invitation invalide ou expiree")
     if accounts.find_user(session, invitation.email):
@@ -181,7 +187,8 @@ def forgot_password(body: ForgotIn, background: BackgroundTasks, session: Sessio
     Reponse identique dans tous les cas : elle ne revele pas quels emails ont un
     compte, ni si la limite est atteinte."""
     user = accounts.find_user(session, body.email)
-    if user is not None and user.is_active:
+    # Verrou avant de compter : dix demandes au meme instant n'envoient pas dix emails.
+    if user is not None and accounts.lock_unchanged(session, user):
         assert user.id is not None  # noqa: S101 - affine le type pour mypy, jamais faux
         if accounts.reset_limit_reached(session, user.id):
             return SENT
@@ -199,12 +206,18 @@ def forgot_password(body: ForgotIn, background: BackgroundTasks, session: Sessio
 def reset_password(body: ResetIn, session: SessionDep) -> None:
     """Nouveau mot de passe. Ferme toutes les sessions du compte et rend
     inutilisables ses autres liens de reinitialisation."""
+    invalid = HTTPException(status.HTTP_404_NOT_FOUND, "Lien invalide ou expire")
     reset = accounts.find_valid_password_reset(session, body.token)
     user = session.get(User, reset.user_id) if reset else None
-    if reset is None or user is None or not user.is_active:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Lien invalide ou expire")
+    if user is None or not user.is_active:
+        raise invalid
     assert user.id is not None  # noqa: S101 - affine le type pour mypy, jamais faux
-    user.password_hash = hash_password(body.password)
+    new_hash = hash_password(body.password)
+    # Le meme lien, ouvert deux fois en meme temps, ne sert qu'une fois : le premier change le
+    # mot de passe, et le second le voit ici.
+    if not accounts.lock_unchanged(session, user):
+        raise invalid
+    user.password_hash = new_hash
     session.add(user)
     accounts.close_password_resets(session, user.id)
     accounts.close_all_sessions(session, user.id)

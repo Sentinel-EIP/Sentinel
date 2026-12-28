@@ -60,6 +60,16 @@ def test_octet_nul_refuse_dans_un_email(
         "a\x1cb@x.fr",  # caractere de controle : refuse par un en-tete d'email
         "a\x7fb@x.fr",
         "a@[.x",
+        # Mal collees : l'email partirait a bob, mais bob@example.com ne pourrait pas se
+        # connecter au compte cree.
+        "<bob@example.com>",
+        "Bob<bob@example.com>",
+        "bob@example.com,",
+        "bob@example.com;",
+        "mailto:bob@example.com",
+        '"bob"@example.com',
+        "bob@example.com.",
+        "alice@example.com,bob@example.com",
         # 212 caracteres, mais 412 une fois en minuscules : la colonne en tient 254.
         "\u0130" * 200 + "@example.com",
     ],
@@ -94,6 +104,8 @@ def test_une_adresse_que_l_email_ne_sait_pas_ecrire_ne_fait_pas_tomber_l_envoi(
     monkeypatch.setattr(smtplib, "SMTP", no_network)
     assert email.send("a@[.x", "Sujet", "Texte") is False
     assert email.send("a\nb@x.fr", "Sujet", "Texte") is False
+    assert email.send("bob@example.com,<", "Sujet", "Texte") is False  # IndexError
+    assert email.send("(\u00e9~)..@\xad.+", "Sujet", "Texte") is False  # TypeError
 
 
 def test_type_d_analyse_illisible(client: TestClient, logged_in_as_alice: dict[str, str]) -> None:

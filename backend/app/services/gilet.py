@@ -33,7 +33,9 @@ from app.services.risk_rules import current_rules
 
 # Montant maximal qu'une colonne Numeric(20, 8) peut garder : sans cette borne, le
 # journal d'une position demesuree echouait en 500.
-MAX_AMOUNT = 1e12
+# PostgreSQL ne garde que 15 chiffres d'un nombre a virgule : juste sous 1 000 milliards, il
+# arrondirait a 1 000 milliards, trop grand pour la colonne. D'ou l'unite de marge.
+MAX_AMOUNT = 1e12 - 1
 
 REFUSAL_MESSAGES = {
     Decision.BLOCK: "Position bloquee par vos limites",

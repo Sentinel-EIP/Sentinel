@@ -63,6 +63,7 @@ français, mais ne sert pas à la logique.
 
 | Statut | `code` | Quand |
 |---|---|---|
+| 400 | `bad_request` | mot de passe actuel faux, au changement de mot de passe |
 | 401 | `unauthorized` | pas de session, session terminée, identifiants faux |
 | 403 | `forbidden` | origine refusée, route admin sans être admin |
 | 404 | `not_found` | ressource inconnue, **ou qui appartient à un autre utilisateur** |
@@ -119,6 +120,9 @@ Messages du serveur :
 { "type": "error", "code": "unknown_symbol", "message": "..." }
 ```
 
+- `subscriptions` après chaque demande, et quand un actif est retiré du suivi ou remis : les
+  symboles dont les prix arrivent. Un symbole qui n'y est plus n'a plus de prix en direct ;
+  remis, ses prix reprennent sans nouvelle demande.
 - `status` à l'ouverture puis à chaque changement ; `unavailable` : le flux du
   fournisseur est coupé, les prix affichés vieillissent (afficher l'état
   « périmé », règle produit 4).
@@ -521,6 +525,8 @@ changement de stop. On ne peut plus en ouvrir (404).
   - La perte compte dans la perte du jour et peut déclencher le blocage (5.2).
   - Prix en direct coupé ou actif retiré du suivi : rien ne se ferme tout seul. Au retour des
     prix, la position se ferme au prix du moment si le niveau est encore dépassé.
+  - Plusieurs positions touchées à la même seconde : celles en perte se ferment d'abord. Un
+    gain pris au même prix n'efface donc pas une limite de perte atteinte (5.1).
   - Un stop ou un objectif placé **à l'ouverture** du mauvais côté du prix d'entrée est ignoré :
     il serait atteint aussitôt. Changé depuis, il a été comparé au prix du moment : il ferme la
     position, même au-delà du prix d'entrée. Un achat à 1 000 dont le stop est remonté à 1 100

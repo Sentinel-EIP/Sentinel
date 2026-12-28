@@ -72,6 +72,27 @@ def test_un_blocage_annonce_en_retirant_son_stop_tient(
     assert daily_blocks_recorded(engine) == [True]
 
 
+def test_durcir_sa_limite_n_annonce_que_ce_qui_est_retenu(
+    trader: TestClient, engine: Engine, feed: FakeFeed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Perte de 2 % a la premiere lecture, prix remonte a la suivante : rien n'est retenu, la
+    reponse ne doit pas annoncer un blocage."""
+    seed_position(engine, quantity=4, stop_price=None)
+    feed.set_price(BTC, 950)
+    last_known = PriceReader.last_known
+
+    def then_up(self: PriceReader, symbols: Iterable[str]) -> Any:
+        found = last_known(self, symbols)
+        feed.set_price(BTC, 1_000)
+        return found
+
+    monkeypatch.setattr(PriceReader, "last_known", then_up)
+    rule = {"value": 2, "mode": "block"}
+    answer = trader.put("/risk/rules/max_daily_loss_pct", json=rule).json()
+    assert daily_blocks_recorded(engine) == [False]
+    assert (answer["blocking"], answer["blocked_until"]) == (False, None)
+
+
 def test_une_chute_qui_touche_plusieurs_traders_les_retient_tous(
     trader: TestClient, engine: Engine, feed: FakeFeed
 ) -> None:

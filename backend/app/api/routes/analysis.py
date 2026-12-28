@@ -9,9 +9,11 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import col, select
 
 from app.api.deps import CurrentUser, SessionDep
+from app.core.errors import ApiError
 from app.core.logging import log
 from app.models import AiResult
 from app.models.base import as_utc
@@ -92,29 +94,17 @@ def run_volatility(body: VolatilityRequest, user: CurrentUser, session: SessionD
             status.HTTP_503_SERVICE_UNAVAILABLE, "Service d'analyse indisponible"
         ) from exc
     except ml_client.MLRejectedError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+        detail = {"loc": ["body"], "message": str(exc), "type": "rejected"}
+        raise ApiError(422, "validation_error", str(exc), [detail]) from exc
 
     result = AiResult(
         kind="volatility_cone",
         symbol=body.symbol,
-        model_version=cone["model_version"],
-        confidence=cone["confidence"],
-        reliability=cone["reliability"],
-        explanation=cone["explanation"],
-        value={
-            key: cone[key]
-            for key in (
-                "reference_price",
-                "lower",
-                "upper",
-                "volatility",
-                "horizon_hours",
-                "effective_horizon_hours",
-                "backtest_size",
-                "sample_size",
-                "note",
-            )
-        }
+        model_version=cone.model_version,
+        confidence=cone.confidence,
+        reliability=cone.reliability,
+        explanation=cone.explanation,
+        value=cone.model_dump(exclude={"model_version", "confidence", "reliability", "explanation"})
         | {"timeframe": body.timeframe, "as_of": as_of.isoformat()},
         requested_by=user_id,
     )
@@ -122,7 +112,10 @@ def run_volatility(body: VolatilityRequest, user: CurrentUser, session: SessionD
     audit.record(
         session, "volatility_analysis", user_id, symbol=body.symbol, timeframe=body.timeframe
     )
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError as exc:  # compte supprime pendant l'analyse
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session terminee") from exc
     session.refresh(result)
     return result
 
