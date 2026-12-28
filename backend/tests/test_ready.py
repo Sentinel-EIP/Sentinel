@@ -1,6 +1,8 @@
 """/health/ready : 200 si tout repond, 503 sinon, sans detail d'erreur."""
 
 import asyncio
+from threading import Event
+from time import monotonic
 from typing import Any
 
 import httpx
@@ -80,6 +82,21 @@ def test_ready(
     assert response.status_code == code
     assert response.json()["checks"] == checks
     assert "secret" not in response.text
+
+
+def test_une_base_figee_ne_bloque_pas_la_sonde(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Deja connectee, une base figee ne repond jamais : 503, pas une attente sans fin."""
+    thawed = Event()
+    monkeypatch.setattr(health, "DATABASE_TIMEOUT", 0.05)
+    monkeypatch.setattr(health, "_check_database", lambda: thawed.wait(5))
+    monkeypatch.setattr(health, "_check_redis", redis_ok)
+    monkeypatch.setattr(health.httpx, "AsyncClient", fake_ml(200))
+    started = monotonic()
+    response = client.get("/health/ready")
+    waited = monotonic() - started
+    thawed.set()
+    assert (response.status_code, response.json()["checks"]["database"]) == (503, "error")
+    assert waited < 3
 
 
 def test_check_redis_echoue_si_redis_injoignable(monkeypatch: pytest.MonkeyPatch) -> None:
