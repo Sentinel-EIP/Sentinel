@@ -20,7 +20,8 @@ from app.risk.check import Side
 PROTOCOL_VERSION = 1
 POLL_INTERVAL_MS = 1000
 # Bornes d'un message : ensemble, elles tiennent dans les 256 Ko de nginx.
-MAX_POSITIONS, MAX_CLOSURES, MAX_SYMBOLS, MAX_RESULTS = 300, 100, 200, 20
+MAX_POSITIONS, MAX_CLOSURES, MAX_SYMBOLS, MAX_RESULTS = 300, 100, 500, 20
+MIN_PRICE, MAX_PRICE = 1e-8, 1e9
 
 
 def _as_stored(value: float) -> float:
@@ -28,9 +29,19 @@ def _as_stored(value: float) -> float:
 
 
 Ticket = Annotated[int, Field(ge=1, le=2**63 - 1)]
-BrokerSymbol = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._#-]{1,32}$")]
-Price = Annotated[float, Field(ge=1e-8, le=1e9, allow_inf_nan=False), AfterValidator(_as_stored)]
-Quantity = Annotated[float, Field(ge=1e-8, le=1e9, allow_inf_nan=False), AfterValidator(_as_stored)]
+# Chaque courtier choisit ses noms : « EURUSD+ », « S&P500 », « Volatility 75 Index »...
+BrokerSymbol = Annotated[
+    str, StringConstraints(min_length=1, max_length=64, pattern=r"^[^\x00-\x1f\x7f]+$")
+]
+Price = Annotated[
+    float, Field(ge=MIN_PRICE, le=MAX_PRICE, allow_inf_nan=False), AfterValidator(_as_stored)
+]
+Quantity = Annotated[
+    float, Field(ge=1e-8, le=1e11, allow_inf_nan=False), AfterValidator(_as_stored)
+]
+# Un nombre fini, bon ou mauvais : la ligne est ignoree s'il ne peut pas servir.
+AnyNumber = Annotated[float, Field(allow_inf_nan=False)]
+Currency = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9]{2,8}$")]
 # Solde, gain ou perte : negatif possible (un compte peut finir a decouvert).
 Money = Annotated[float, Field(ge=-1e11, le=1e11, allow_inf_nan=False), AfterValidator(_as_stored)]
 
@@ -73,7 +84,7 @@ class PairOut(BaseModel):
 
 class AccountIn(StrictModel):
     mode: Literal["real"]  # « passe par MT5 » : `account_type` dit si l'argent est reel
-    currency: str = Field(pattern=r"^[A-Z]{3,5}$")
+    currency: Currency
     balance: Money
     equity: Money
     ts: AwareDatetime
@@ -85,7 +96,7 @@ class AccountIn(StrictModel):
 
 class _PositionIn(StrictModel):
     position_id: Ticket
-    symbol: str = Field(max_length=32)  # non utilise : la correspondance part de broker_symbol
+    symbol: str = Field(max_length=64)  # non utilise : la correspondance part de broker_symbol
     broker_symbol: BrokerSymbol
     side: Side
     quantity: Quantity
@@ -117,22 +128,31 @@ class ClosedPositionIn(_PositionIn):
 
 class QuoteIn(StrictModel):
     broker_symbol: BrokerSymbol
-    bid: Price
-    ask: Price
+    bid: AnyNumber
+    ask: AnyNumber
     # Ce que vaut 1 unite de la devise de cotation, en devise du compte.
-    account_rate: Annotated[float, Field(gt=0, le=1e9, allow_inf_nan=False)]
+    account_rate: AnyNumber
     ts: AwareDatetime
+
+    def usable(self) -> bool:
+        """MT5 donne 0 tant qu'un actif n'a pas recu de prix."""
+        prices = (self.bid, self.ask)
+        return all(MIN_PRICE <= p <= MAX_PRICE for p in prices) and 0 < self.account_rate <= 1e9
 
 
 class SymbolIn(StrictModel):
     """Volumes en lots, tels que MT5 les donne."""
 
     broker_symbol: BrokerSymbol
-    contract_size: Annotated[float, Field(gt=0, le=1e9, allow_inf_nan=False)]
-    volume_min: Annotated[float, Field(gt=0, le=1e9, allow_inf_nan=False)]
-    volume_max: Annotated[float, Field(gt=0, le=1e9, allow_inf_nan=False)]
-    volume_step: Annotated[float, Field(gt=0, le=1e9, allow_inf_nan=False)]
-    digits: int = Field(ge=0, le=12)
+    contract_size: AnyNumber
+    volume_min: AnyNumber
+    volume_max: AnyNumber
+    volume_step: AnyNumber
+    digits: int
+
+    def usable(self) -> bool:
+        volumes = (self.contract_size, self.volume_min, self.volume_max, self.volume_step)
+        return all(0 < v <= 1e9 for v in volumes) and 0 <= self.digits <= 12
 
 
 def _first_characters(text: str | None) -> str | None:
@@ -212,6 +232,10 @@ class SyncIn(BridgeIn):
         positions = (*self.positions, *self.closed_positions)
         if any(p.currency != self.account.currency for p in positions):
             raise ValueError("`currency` d'une position est la devise du compte")
+        # Un seul actif sans prix ne doit pas couper tout le pont. Une position sur cet actif
+        # reste, elle, et sans son prix aucun verdict n'est rendu.
+        self.quotes = [q for q in self.quotes if q.usable()]
+        self.symbols = self.symbols and [s for s in self.symbols if s.usable()]
         return self
 
 

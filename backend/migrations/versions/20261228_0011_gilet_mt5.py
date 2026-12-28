@@ -21,7 +21,7 @@ depends_on: str | Sequence[str] | None = None
 
 TABLE = "mt5_accounts"
 DATES = ("day_start", "week_start", "loss_blocked_until", "weekly_loss_blocked_until")
-AMOUNTS = ("day_capital", "week_capital")
+AMOUNTS = ("day_capital", "week_capital", "funding")
 
 
 def upgrade() -> None:

@@ -40,9 +40,11 @@ def _create_positions() -> None:
         sa.Column("id", sa.Integer(), primary_key=True),
         _account(),
         sa.Column("position_id", sa.BigInteger(), nullable=False),
-        sa.Column("broker_symbol", sa.String(32), nullable=False),
+        sa.Column("broker_symbol", sa.String(64), nullable=False),
         sa.Column("side", sa.String(5), nullable=False),
         _amount("quantity"),
+        _amount("total_quantity"),
+        _amount("closed_quantity"),
         _amount("entry_price"),
         _amount("stop_price", nullable=True),
         _amount("target_price", nullable=True),
@@ -57,8 +59,8 @@ def _create_positions() -> None:
         sa.CheckConstraint("side IN ('long', 'short')", name="ck_mt5_positions_side"),
         sa.CheckConstraint("status IN ('open', 'closed')", name="ck_mt5_positions_status"),
         sa.CheckConstraint(
-            "quantity > 0 AND entry_price > 0 AND stop_price > 0 "
-            "AND target_price > 0 AND exit_price > 0",
+            "quantity > 0 AND entry_price > 0 AND stop_price > 0 AND target_price > 0 "
+            "AND exit_price > 0 AND total_quantity > 0 AND closed_quantity >= 0",
             name="ck_mt5_positions_positive",
         ),
         sa.CheckConstraint(
@@ -128,7 +130,7 @@ def upgrade() -> None:
             "user_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False
         ),
         sa.Column("account_ref", sa.String(64), nullable=False),
-        sa.Column("currency", sa.String(5), nullable=False),
+        sa.Column("currency", sa.String(8), nullable=False),
         _ts("history_since"),
         _ts("created_at"),
         sa.UniqueConstraint("user_id", "account_ref", name="uq_mt5_accounts_user_ref"),

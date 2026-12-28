@@ -9,6 +9,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+import app.broker.sync
 import tests.faux_ea
 from app.api.routes import bridge, mt5, mt5_gilet, mt5_orders
 from tests.faux_ea import BTCUSD, FakeEA
@@ -78,5 +79,5 @@ class Clock(datetime):
 def travel(monkeypatch: pytest.MonkeyPatch, now: datetime) -> None:
     """Regle l'heure du serveur et du faux MetaTrader."""
     Clock.current = now
-    for module in (bridge, mt5, mt5_gilet, mt5_orders, tests.faux_ea):
+    for module in (bridge, mt5, mt5_gilet, mt5_orders, app.broker.sync, tests.faux_ea):
         monkeypatch.setattr(module, "datetime", Clock)

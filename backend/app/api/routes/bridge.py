@@ -50,4 +50,4 @@ def pair(body: PairIn, session: SessionDep, redis: RedisDep) -> PairOut:
 @router.post("/sync", response_model=SyncOut)
 def sync(bridge: CurrentBridge, body: SyncIn, session: SessionDep, redis: RedisDep) -> SyncOut:
     """Un cycle : l'EA envoie l'etat du compte, chaque seconde."""
-    return run_sync(session, redis, bridge, body, datetime.now(UTC))
+    return run_sync(session, redis, bridge, body)

@@ -40,7 +40,7 @@ def _request_columns() -> list[sa.Column[Any]]:
         sa.Column("client_order_id", sa.Uuid(), nullable=False),
         sa.Column("bridge_order_id", sa.String(20), nullable=False, unique=True),
         sa.Column("symbol", sa.String(20), nullable=False),
-        sa.Column("broker_symbol", sa.String(32), nullable=False),
+        sa.Column("broker_symbol", sa.String(64), nullable=False),
         sa.Column("side", sa.String(5), nullable=False),
         _amount("quantity"),
         _amount("stop_price", nullable=True),
