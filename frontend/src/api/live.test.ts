@@ -179,6 +179,23 @@ describe("useLivePrices", () => {
     expect(useLivePrices.getState().feedStatus).toBe("offline");
   });
 
+  it("garde le prix le plus recent d'une meme seconde", () => {
+    const release = useLivePrices.getState().watch(["BTCEUR"]);
+    last().push({ type: "price", ...price("BTCEUR", 90000, "2026-12-03T18:00:00Z") });
+    last().push({ type: "price", ...price("BTCEUR", 91000, "2026-12-03T18:00:00.900000Z") });
+    expect(useLivePrices.getState().prices.BTCEUR.price).toBe(91000);
+    release();
+  });
+
+  it("n'affiche plus le prix d'un actif retire du suivi", () => {
+    const release = useLivePrices.getState().watch(["BTCEUR", "ETHEUR"]);
+    last().push({ type: "price", ...price("BTCEUR", 90000) });
+    last().push({ type: "price", ...price("ETHEUR", 2000) });
+    last().push({ type: "subscriptions", symbols: ["ETHEUR"] });
+    expect(Object.keys(useLivePrices.getState().prices)).toEqual(["ETHEUR"]);
+    release();
+  });
+
   it("compte les abonnes par symbole", () => {
     const { watch } = useLivePrices.getState();
     const releaseA = watch(["BTCEUR", "ETHEUR"]);
@@ -215,6 +232,15 @@ describe("useLivePrices", () => {
       await settle();
       expect(useAuth.getState().user).toBeNull();
       expect(FakeSocket.all).toHaveLength(1); // pas de reconnexion
+      release();
+    });
+
+    it("ne dit plus « en direct » pendant la verification de la session", () => {
+      vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {}))); // l'API ne repond pas
+      const release = useLivePrices.getState().watch(["BTCEUR"]);
+      last().push({ type: "status", feed: "live" });
+      last().serverClose(4401);
+      expect(useLivePrices.getState().feedStatus).toBe("offline");
       release();
     });
 
