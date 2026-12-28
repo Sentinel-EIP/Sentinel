@@ -45,7 +45,7 @@ Voir [CONTRIBUTING.md](CONTRIBUTING.md) pour les commandes et conventions.
 
 ## API
 
-Toutes les routes, sauf `/health*` et `/auth/*`, exigent une session : un
+Toutes les routes, sauf `/health*`, `/auth/*` et `/bridge/*`, exigent une session : un
 cookie httpOnly pose par `/auth/login` ou `/auth/register`. Les routes `/admin/*`
 sont reservees aux administrateurs. Une requete qui modifie quelque chose doit
 venir de l'application (`APP_URL` ou `API_CORS_ORIGINS`).
@@ -71,6 +71,10 @@ venir de l'application (`APP_URL` ou `API_CORS_ORIGINS`).
 | `GET` et `PUT /portfolio/account` | compte simule : capital declare, gains, journee  |
 | `GET` et `POST /portfolio/positions`, `POST /portfolio/positions/{id}/close` | positions simulees : lister, ouvrir, fermer |
 | `WS /ws/prices`               | prix en direct des actifs suivis (protocole : `backend/app/api/routes/live.py`) |
+| `POST /mt5/pairing-code`, `GET` et `DELETE /mt5/bridge` | relier un MetaTrader 5, etat du pont et du compte, deconnecter |
+| `GET /mt5/positions`, `/mt5/symbols`, `/mt5/limits` | compte MetaTrader : positions, actifs, limites du gilet |
+| `POST /mt5/check`, `POST /mt5/orders`, `GET /mt5/orders`, `/mt5/orders/{client_order_id}` | controler puis envoyer un ordre (coupe par defaut : `MT5_ORDERS_ENABLED`) |
+| `POST /bridge/pair`, `/bridge/sync` | reserve a l'Expert Advisor « Sentinel Bridge » (`docs/PONT-MT5.md`) |
 
 Services : `api`, `worker` (collecte, jobs), `scheduler` (planification),
 `feed` (prix en direct, une connexion au flux Binance), `ml` (modeles), `db` (PostgreSQL + TimescaleDB), `backup` (sauvegarde nocturne
