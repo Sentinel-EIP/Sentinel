@@ -77,6 +77,9 @@ une seule fois : envoye, il passe dans `stage-cloud/sent/` (garde 2 jours pour
 une restauration rapide). Une archive dont l'envoi a echoue repart au passage
 suivant ; au-dela de 2 jours sans envoi, le script le signale en echec.
 
+Une archive de plus de 30 jours n'est purgee que si une plus recente du meme type
+est deja envoyee : si le dump echoue pendant un mois, la derniere bonne reste.
+
 Arborescence distante :
 
 ```
