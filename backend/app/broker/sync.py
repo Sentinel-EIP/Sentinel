@@ -7,9 +7,10 @@ from fastapi import HTTPException, status
 from redis import Redis
 from sqlmodel import Session
 
-from app.broker import accounts, live, positions
+from app.broker import accounts, gilet, live, positions
 from app.broker.messages import MAX_CLOSURES, SyncIn, SyncOut
 from app.core.errors import ApiError, invalid_field
+from app.core.logging import log
 from app.models import Mt5Bridge
 from app.services.portfolio import lock_user
 
@@ -34,6 +35,10 @@ def sync(session: Session, redis: Redis, bridge: Mt5Bridge, body: SyncIn) -> Syn
     account = accounts.account_of_bridge(session, bridge, body.account, now)
     since = positions.wanted_since(session, account)
     reading = positions.record(session, accounts.account_id_of(account), body, now)
+    quotes = {q.broker_symbol: q for q in body.quotes}
+    complete = reading.settled and _history_complete(body, since)
+    if gilet.watch(session, account, body.account.balance, quotes, reading, complete, now):
+        log.info("mt5.loss_blocked", user_id=user_id)
     state = live.LiveState(
         received_at=now,
         sent_at=body.account.ts,
@@ -44,8 +49,8 @@ def sync(session: Session, redis: Redis, bridge: Mt5Bridge, body: SyncIn) -> Syn
         currency=body.account.currency,
         balance=body.account.balance,
         equity=body.account.equity,
-        history_complete=reading.settled and _history_complete(body, since),
-        quotes={q.broker_symbol: q for q in body.quotes},
+        history_complete=complete,
+        quotes=quotes,
     )
     if body.symbols is not None:
         live.save_symbols(redis, user_id, body.symbols)

@@ -9,6 +9,8 @@ from sqlalchemy import Engine
 
 from tests.gilet_outils import BTC, error_code, seed_position
 
+# Les demandes du trader, et les messages de MetaTrader.
+STRICT = ("/risk", "/portfolio", "/mt5", "/bridge")
 # Sans stop, toute la position est a risque : l'ouvrir demande une confirmation.
 ORDER = {
     "symbol": BTC,
@@ -70,7 +72,7 @@ def test_toutes_les_demandes_du_gilet_refusent_un_champ_inconnu(client: TestClie
     lenient = []
     for path, operations in spec["paths"].items():
         for method, operation in operations.items():
-            if path.startswith(("/risk", "/portfolio")) and "requestBody" in operation:
+            if path.startswith(STRICT) and "requestBody" in operation:
                 body = operation["requestBody"]["content"]["application/json"]["schema"]
                 # Un corps facultatif s'ecrit anyOf : le modele, ou null.
                 [ref] = [s["$ref"] for s in body.get("anyOf", [body]) if "$ref" in s]

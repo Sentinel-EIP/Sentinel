@@ -785,3 +785,68 @@ listes, ni le capital, ni les pertes.
 - Un stop déplacé dans MetaTrader apparaît à la seconde suivante. L'ancien est gardé pour
   l'analyse du comportement.
 - On ferme et on modifie une position dans MetaTrader, pas depuis Sentinel.
+
+### 8.4 Le gilet sur MT5 : `GET /mt5/limits`
+
+Les **limites sont celles du trader**, réglées une seule fois pour la simulation et pour MT5
+(`PUT /risk/rules/{kind}`, partie 5.2). Les **pertes sont comptées à part** : perdre 2 % en
+simulation et 2 % sur MT5 n'atteint pas une limite de 3 %.
+
+```json
+{
+  "capital": 10000.0, "currency": "USD", "history_complete": true,
+  "today": { "date": "2027-01-15", "trades": 3, "loss_pct": 0.8, "open_positions": 1 },
+  "week": { "start": "2027-01-11", "loss_pct": 2.1 },
+  "rules": [ { "kind": "max_daily_loss_pct", "value": 3, "mode": "block", "reached": false,
+               "blocking": false, "blocked_until": null, "pending": null } ]
+}
+```
+
+`rules` a le format de `GET /risk/rules`, avec l'état de MT5. Les règles de calcul sont celles
+de la partie 5.2. Ce qui change :
+
+- **`capital` est le solde du compte au début de la journée**, à Paris. Rien à déclarer.
+  Perdre ne réduit pas cette base : 300 $ perdus sur 10 000 $ font 3 %, pas 3,09 %. La limite
+  de la semaine se calcule sur le solde du lundi.
+- **Un dépôt attend le lendemain** (le lundi suivant pour la semaine) : sinon, verser de
+  l'argent effacerait une limite touchée. Un retrait compte tout de suite. C'est la règle du
+  capital simulé. Un dépôt fait pendant que MetaTrader était fermé attend aussi, si le compte
+  perd déjà au premier message du jour : son heure est inconnue.
+- **`history_complete` à `false` : une fermeture récente n'est pas encore arrivée.** Les
+  pertes affichées sont alors un minimum : le dire dans l'interface (« pertes en cours de
+  calcul »). Une limite déjà atteinte par les pertes connues bloque sans attendre la suite.
+- **Les prix sont ceux du courtier**, et tous les montants sont dans la devise du compte.
+  Marché fermé (le week-end pour l'euro), une position ouverte est comptée au dernier prix
+  connu : sinon, l'euro empêcherait de trader le bitcoin tout le week-end.
+- **Tous les trades du compte comptent**, même pris directement dans MetaTrader. Une
+  fermeture partielle à perte compte tout de suite.
+- **Un blocage est retenu à chaque message de MetaTrader**, même si personne n'a ouvert
+  Sentinel, et tient jusqu'à minuit (ou lundi). MetaTrader fermé, Sentinel ne voit rien : les
+  pertes déjà réalisées sont rattrapées à la reconnexion, une perte passagère non.
+- **Relier un autre compte MT5 ne lève pas un blocage.** Ses pertes, elles, se comptent à part.
+- **Sentinel ne bloque que les ordres envoyés depuis Sentinel.** Rien n'empêche le trader
+  d'en passer un directement dans MetaTrader : le dire dans l'interface.
+
+404 : aucun message reçu depuis une journée. 503 `price_unavailable` : MetaTrader n'a pas
+envoyé le prix d'une position ouverte.
+
+### 8.5 Contrôler un ordre : `POST /mt5/check`
+
+Pendant que le trader prépare son ordre. N'envoie rien.
+
+```json
+{ "broker_symbol": "BTCUSD.m", "side": "long", "quantity": 0.05,
+  "stop_price": 88000, "target_price": 98000 }
+```
+
+La réponse est celle de `POST /risk/check` : le contrôle (5.3) et l'évaluation (5.8), en
+devise du compte. `entry_price` est le prix du courtier : celui d'achat pour `long`, celui de
+vente pour `short`. `quantity` est en unités de l'actif, jamais en lots.
+
+| Statut | `code` | Quand |
+|---|---|---|
+| 404 | `not_found` | Sentinel ne suit pas cet actif |
+| 409 | `mt5_disconnected` | rien de relié, ou plus de 10 secondes sans nouvelles |
+| 409 | `mt5_syncing` | les pertes de la semaine ne sont pas encore toutes connues : réessayer |
+| 409 | `conflict` | le compte MT5 est vide |
+| 503 | `price_unavailable` | le courtier n'a pas de prix de moins de 60 s : marché fermé, ou actif absent de la fenêtre « Observation du marché » |

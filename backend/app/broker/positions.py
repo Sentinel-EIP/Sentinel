@@ -194,6 +194,13 @@ def _close(session: Session, account_id: int, rows: Sequence[Mt5Position]) -> No
         session.add(row)
 
 
+def list_open(session: Session, account_id: int) -> Sequence[Mt5Position]:
+    query = select(Mt5Position).where(
+        Mt5Position.account_id == account_id, Mt5Position.status == "open"
+    )
+    return session.exec(query).all()
+
+
 def list_positions(
     session: Session, account_id: int, status: str | None, limit: int
 ) -> Sequence[Mt5Position]:

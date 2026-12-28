@@ -140,7 +140,7 @@ class JournalOut(BaseModel):
     acknowledged_warnings: bool
 
 
-def _rule_out(
+def rule_out(
     kind: LimitKind, state: RuleState, periods: PeriodState, capital: float, now: datetime
 ) -> RuleOut:
     rule, pending = state.current, state.pending
@@ -185,7 +185,7 @@ def rules(user: CurrentUser, session: SessionDep, price_reader: PriceReaderDep) 
         session.commit()
         # Relu meme si rien n'est note : une position a pu se fermer pendant la lecture.
         periods, capital = _read_periods_and_capital(session, uid, price_reader, now)
-    return [_rule_out(kind, state, periods, capital, now) for kind, state in states.items()]
+    return [rule_out(kind, state, periods, capital, now) for kind, state in states.items()]
 
 
 @router.put("/rules/{kind}", response_model=RuleOut)
@@ -214,7 +214,7 @@ def change_rule(
     ):
         periods, capital = _read_periods_and_capital(session, uid, price_reader, now)
     session.commit()
-    return _rule_out(kind, state, periods, capital, now)
+    return rule_out(kind, state, periods, capital, now)
 
 
 @router.post("/check", response_model=EvaluatedCheckOut)

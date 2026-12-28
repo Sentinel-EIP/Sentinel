@@ -40,6 +40,16 @@ class Mt5Account(SQLModel, table=True):
     currency: str = Field(max_length=8)
     # Les fermetures sont connues depuis cette heure : le lundi du premier contact.
     history_since: datetime = Field(sa_column=_ts())
+    # Solde au debut du jour et de la semaine en cours : la base des limites en %.
+    day_start: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
+    day_capital: float | None = Field(default=None, sa_column=_amount(nullable=True))
+    week_start: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
+    week_capital: float | None = Field(default=None, sa_column=_amount(nullable=True))
+    # Le solde, sans aucun resultat de trade : il ne bouge que par un depot ou un retrait.
+    funding: float | None = Field(default=None, sa_column=_amount(nullable=True))
+    # Blocage par la perte, deja constate : il tient jusqu'a cette heure (PaperAccount).
+    loss_blocked_until: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
+    weekly_loss_blocked_until: datetime | None = Field(default=None, sa_column=_ts(nullable=True))
     created_at: datetime = Field(default_factory=utcnow, sa_column=_ts())
 
 
