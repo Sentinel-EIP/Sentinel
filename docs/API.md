@@ -507,8 +507,8 @@ changement de stop. On ne peut plus en ouvrir (404).
 - `close_reason` : `manual` (le trader a fermé), `stop_loss` ou `take_profit` (fermeture
   automatique, ci-dessous). `stop_out` est prêt en base (contrat v0.2 de Sentinel-Lab).
 
-- `mode` : `simulation` pour toute la bêta ; `real` viendra avec le pont MT5
-  (#179).
+- `mode` : toujours `simulation` ici. Les positions MT5 ont leur propre route
+  (`GET /mt5/positions`, partie 8.3).
 - **Correspondance avec la `Position` du contrat v0.2** de Sentinel-Lab (#138) : mêmes
   noms, sauf `id` ici et `position_id` là-bas. Pour une position **ouverte**, le contrat
   veut `pnl` à `null` (l'API y met le gain latent). Il demande aussi `currency`, que
@@ -717,15 +717,11 @@ n'appelle jamais `/bridge/*`.
 | Route | Rôle |
 |---|---|
 | `POST /mt5/pairing-code` | un code à saisir dans MetaTrader : **201** |
-| `GET /mt5/bridge` | un MetaTrader est-il relié ? |
+| `GET /mt5/bridge` | l'état du pont et du compte (8.2) |
 | `DELETE /mt5/bridge` | déconnecter MetaTrader : **204**, même si rien n'était relié |
 
 ```json
 { "code": "K7QF-2M9X", "expires_at": "2027-01-15T14:40:00Z" }
-```
-
-```json
-{ "paired": true, "paired_at": "2027-01-15T14:31:12Z" }
 ```
 
 - Le code vaut 10 minutes et sert une seule fois. En demander un autre annule le précédent.
@@ -737,3 +733,54 @@ n'appelle jamais `/bridge/*`.
 - Le jeton du pont ne passe jamais par le front.
 - Relier et déconnecter vont dans le journal d'actions (`GET /users/me/activity`) :
   `mt5_paired`, `mt5_revoked`.
+
+### 8.2 L'état du compte : `GET /mt5/bridge`
+
+```json
+{
+  "paired": true, "paired_at": "2027-01-15T14:31:12Z",
+  "connected": true, "last_seen_at": "2027-01-15T14:35:07Z", "history_complete": true,
+  "account": { "account_type": "demo", "margin_mode": "hedging", "trade_allowed": true,
+               "currency": "USD", "balance": 10000.0, "equity": 9985.2 }
+}
+```
+
+- MetaTrader parle chaque seconde. Le front relit cette route pour suivre le compte en
+  direct ; il n'y a pas de message WebSocket pour l'instant.
+- `connected` : `false` après plus de 10 secondes sans nouvelles. Afficher « MT5
+  déconnecté » ; `account` garde le dernier état connu pendant une journée.
+- `history_complete` : `false` pendant les premières secondes, tant que les pertes de la
+  semaine ne sont pas toutes arrivées.
+- `account` : `null` si rien n'est relié. Les montants sont dans la devise du compte, qui
+  n'est pas forcément le dollar. `balance` : positions fermées seulement ; `equity` : avec
+  les gains et pertes en cours.
+- **Changer de compte MT5 demande un nouvel appairage.** Relier de nouveau le même compte
+  garde son historique : cela ne remet pas la perte du jour à zéro.
+
+### 8.3 Les positions MT5 : `GET /mt5/positions?status=open|closed&limit`
+
+Toutes celles du compte, prises depuis Sentinel ou directement dans MetaTrader, les plus
+récentes d'abord. **Elles ne se mélangent jamais aux positions simulées** (partie 5) : ni les
+listes, ni le capital, ni les pertes.
+
+```json
+[
+  { "position_id": 501234567, "broker_symbol": "BTCUSD.m", "symbol": "BTCUSDC",
+    "side": "long", "quantity": 0.05, "entry_price": 91234.5,
+    "stop_price": 88000.0, "target_price": 98000.0, "from_sentinel": true,
+    "status": "open", "opened_at": "2027-01-15T14:02:11Z",
+    "current_price": 91230.1, "pnl": -0.22, "currency": "USD",
+    "closed_at": null, "exit_price": null, "close_reason": null }
+]
+```
+
+- `symbol` : l'actif de Sentinel, `null` s'il ne le suit pas (`EURUSD`).
+- `quantity` : en unités de l'actif, jamais en lots. Position ouverte : ce qui reste après
+  une fermeture partielle. Fermée : tout ce qui a été fermé.
+- `current_price` : le prix du **courtier** auquel elle se fermerait (celui de vente pour un
+  achat). Il diffère un peu de celui de Binance.
+- `pnl` : dans la devise du compte. Latent si elle est ouverte ; fermée, c'est le résultat
+  donné par le courtier, frais déduits.
+- Un stop déplacé dans MetaTrader apparaît à la seconde suivante. L'ancien est gardé pour
+  l'analyse du comportement.
+- On ferme et on modifie une position dans MetaTrader, pas depuis Sentinel.

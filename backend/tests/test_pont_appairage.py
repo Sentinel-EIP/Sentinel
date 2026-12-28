@@ -56,7 +56,8 @@ def actions(engine: Engine) -> list[str]:
 
 
 def test_du_code_au_jeton(alice: TestClient, engine: Engine) -> None:
-    assert alice.get("/mt5/bridge").json() == {"paired": False, "paired_at": None}
+    state = alice.get("/mt5/bridge").json()
+    assert (state["paired"], state["paired_at"]) == (False, None)
     before = datetime.now(UTC)
     shown = alice.post("/mt5/pairing-code").json()
     # Lisible et sans caractere ambigu : il est recopie a la main.
