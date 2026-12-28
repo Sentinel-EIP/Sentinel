@@ -7,7 +7,7 @@ Niveaux (design system v1.2, CONTRIBUTING regles 3 et 4) :
                jamais declenche par l'absence de variation du prix.
 
 Seuils fixes dans le code pour l'instant. Quand ils deviendront reglables :
-durcir est immediat, assouplir attend 24 h (CONTRIBUTING, regle 6).
+durcir est immediat, assouplir attend le minuit suivant (docs/API.md, 5.2).
 """
 
 from dataclasses import dataclass, field

@@ -68,7 +68,7 @@ class VolatilityConeRequest(BaseModel):
     # retombe pas en silence sur sa valeur par defaut (interval_hours=1).
     model_config = ConfigDict(extra="forbid")
 
-    symbol: str = Field(examples=["BTCEUR"])
+    symbol: str = Field(examples=["BTCUSDC"])
     horizon_hours: int = Field(default=4, ge=1, le=168)
     # Prix de cloture, du plus ancien au plus recent, a pas regulier.
     closes: list[float] = Field(min_length=MIN_RETURNS + 1, max_length=5000)

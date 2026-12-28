@@ -69,7 +69,7 @@ venir de l'application (`APP_URL` ou `API_CORS_ORIGINS`).
 | `POST /risk/check`, `GET /risk/checks` | controle d'une position avant de la prendre, journal des controles |
 | `GET /risk/behavior`          | surtrading, trading de revanche, positions trop grosses, sur 7 jours |
 | `GET` et `PUT /portfolio/account` | compte simule : capital declare, gains, journee  |
-| `GET` et `POST /portfolio/positions`, `POST /portfolio/positions/{id}/close` | positions simulees : lister, ouvrir, fermer |
+| `GET` et `POST /portfolio/positions`, `PATCH /portfolio/positions/{id}`, `POST /portfolio/positions/{id}/close` | positions simulees : lister, ouvrir, changer le stop ou l'objectif, fermer |
 | `WS /ws/prices`               | prix en direct des actifs suivis (protocole : `backend/app/api/routes/live.py`) |
 
 Services : `api`, `worker` (collecte, jobs), `scheduler` (planification),
