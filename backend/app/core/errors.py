@@ -16,6 +16,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from redis.exceptions import RedisError
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -143,9 +144,26 @@ async def database_unavailable(request: Request, exc: Exception) -> JSONResponse
     )
 
 
+async def redis_unavailable(request: Request, exc: Exception) -> JSONResponse:
+    """Redis arrete ou injoignable : passager, comme une base arretee."""
+    log.warning(
+        "api.redis_unavailable",
+        method=request.method,
+        path=request.url.path,
+        error=type(exc).__name__,
+    )
+    return error_response(
+        503,
+        "service_unavailable",
+        "Service momentanement indisponible, reessayez dans un instant",
+        headers={"Retry-After": "5"},
+    )
+
+
 def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(StarletteHTTPException, http_error)
     app.add_exception_handler(RequestValidationError, validation_error)
     app.add_exception_handler(OperationalError, database_unavailable)
     app.add_exception_handler(PoolTimeoutError, database_unavailable)
+    app.add_exception_handler(RedisError, redis_unavailable)
     app.add_exception_handler(Exception, unexpected_error)

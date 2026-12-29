@@ -11,11 +11,13 @@ from app.api.routes import (
     analysis,
     auth,
     behavior,
+    bridge,
     gilet,
     health,
     live,
     market,
     market_risk,
+    mt5,
     portfolio,
     users,
 )
@@ -94,6 +96,8 @@ app.include_router(gilet.router)
 app.include_router(behavior.router)
 app.include_router(portfolio.router)
 app.include_router(live.router)
+app.include_router(mt5.router)
+app.include_router(bridge.router)
 
 # /metrics : scrape interne par Prometheus (api:8000/metrics), jamais expose par
 # le proxy (infra/nginx/nginx.conf). Sous gunicorn, les compteurs des workers
