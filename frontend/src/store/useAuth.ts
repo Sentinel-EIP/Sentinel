@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import { ApiError, apiFetch } from "../api/client";
+import { ApiError, apiFetch, onSessionRefused } from "../api/client";
 
 // La session vit dans un cookie httpOnly gere par l'API : rien n'est stocke
 // cote navigateur. Au chargement, /users/me dit si la session est encore valide.
@@ -84,3 +84,7 @@ export const useAuth = create<AuthState>((set, get) => {
     markSessionEnded: () => changeUser(null),
   };
 });
+
+// Verifier avant de deconnecter : la 401 peut etre celle d'une demande partie avant une
+// reconnexion, alors que le cookie d'aujourd'hui est valide.
+onSessionRefused(() => void useAuth.getState().verifySession());
