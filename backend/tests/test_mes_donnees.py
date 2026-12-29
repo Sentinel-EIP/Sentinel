@@ -207,25 +207,32 @@ def test_l_export_est_au_journal(trader: TestClient) -> None:
     assert trader.get("/users/me/activity").json()[0]["action"] == "data_exported"
 
 
+def linked_to_an_account() -> set[str]:
+    """Les tables reliees a `users` par une cle, directement ou par une autre table."""
+    linked = {"users"}
+    while True:
+        more = {
+            table.name
+            for table in SQLModel.metadata.tables.values()
+            for key in table.foreign_keys
+            if key.column.table.name in linked
+        }
+        if more <= linked:
+            return linked - {"users"}
+        linked |= more
+
+
 def test_aucune_table_oubliee() -> None:
-    """Une table ajoutee avec une cle vers `users` doit etre exportee, ou ecartee avec une
-    raison ecrite dans personal_data.NOT_EXPORTED."""
-    linked = {
-        table.name
-        for table in SQLModel.metadata.tables.values()
-        for key in table.foreign_keys
-        if key.column.table.name == "users"
-    }
-    exported = {str(column.class_.__tablename__) for column in personal_data.EXPORTED}
-    assert linked - exported - set(personal_data.NOT_EXPORTED) == set()
+    """Une table ajoutee et reliee a un compte doit etre exportee, ou ecartee avec une raison
+    ecrite dans personal_data.NOT_EXPORTED."""
+    exported = {str(model.__tablename__) for model in personal_data.EXPORTED}
+    assert linked_to_an_account() - exported - set(personal_data.NOT_EXPORTED) == set()
 
 
 def test_aucun_champ_secret_exporte() -> None:
     """Le nom d'une colonne suffit a la reperer : une empreinte ajoutee plus tard ne part pas."""
-    for owner in personal_data.EXPORTED:
-        fields = set(owner.class_.model_fields) - personal_data.HIDDEN
-        suspects = [
-            f for f in fields if any(w in f for w in ("hash", "token", "secret", "password"))
-        ]
-        assert suspects == [], owner.class_.__tablename__
-    assert "password_hash" in personal_data.HIDDEN  # le compte lui-meme n'est pas dans EXPORTED
+    models: list[type[SQLModel]] = [User, Invitation, *personal_data.EXPORTED]
+    for model in models:
+        fields = set(model.model_fields) - personal_data.HIDDEN
+        words = ("hash", "token", "secret", "password")
+        assert [f for f in fields if any(w in f for w in words)] == [], model.__tablename__

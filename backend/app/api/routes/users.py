@@ -82,8 +82,9 @@ def my_activity(
 def export_my_data(user: CurrentUser, session: SessionDep, response: Response) -> dict[str, Any]:
     """Toutes les donnees du compte, dans un fichier JSON a telecharger : `account`, puis une
     liste par table. Sans mot de passe, ni empreinte, ni donnee d'un autre."""
-    data = personal_data.export(session, user)
-    audit.record(session, "data_exported", user_id_of(user))
+    user_id = user_id_of(user)
+    data = personal_data.export(session, user, user_id)
+    audit.record(session, "data_exported", user_id)
     session.commit()
     response.headers["Content-Disposition"] = 'attachment; filename="sentinel-mes-donnees.json"'
     response.headers["Cache-Control"] = "no-store"  # poste partage : rien dans le cache
