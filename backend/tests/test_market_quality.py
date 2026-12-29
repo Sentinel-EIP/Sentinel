@@ -1,6 +1,7 @@
 """Donnees de marche : controle qualite, trous de l'historique, echecs de collecte,
 table des actifs suivis."""
 
+import math
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -55,6 +56,16 @@ def candle(
 )
 def test_bougie_invalide(bad: Candle, reason: str) -> None:
     assert market.rejection_reason(bad) == reason
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+@pytest.mark.parametrize("field", ["open", "high", "low", "close", "volume"])
+def test_bougie_avec_une_valeur_non_finie(field: str, value: float) -> None:
+    """NaN rend toute comparaison fausse, et l'infini passe pour un tres grand prix : sans
+    controle a part, volume et plus haut entraient en base, puis dans tous les calculs (#371)."""
+    bad = candle()
+    setattr(bad, field, value)
+    assert market.rejection_reason(bad) == "valeur_non_finie"
 
 
 def test_bougie_valide() -> None:

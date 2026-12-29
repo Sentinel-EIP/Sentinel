@@ -29,12 +29,13 @@ class Price(BaseModel):
     """Prix normalise, quel que soit le fournisseur."""
 
     symbol: str
-    price: float = Field(gt=0)
+    # Jamais infini : ecrit `null` en JSON, il rendrait illisible toute la liste de la seconde.
+    price: float = Field(gt=0, allow_inf_nan=False)
     ts: AwareDatetime  # heure du prix chez le fournisseur, UTC
     source: str  # nom du fournisseur, comme Asset.source
     # Prix d'il y a 24 h (fenetre glissante), si le fournisseur le donne : le
     # front en tire la variation sur 24 h.
-    open_24h: float | None = Field(default=None, gt=0)
+    open_24h: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
 _PRICES = TypeAdapter(list[Price])
