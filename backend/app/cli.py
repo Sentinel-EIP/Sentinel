@@ -4,6 +4,9 @@
     python -m app.cli desactiver <email>
     python -m app.cli reactiver <email>
     python -m app.cli role <email> admin|testeur
+    python -m app.cli actifs
+    python -m app.cli suivre <symbole> [--nom <nom>]
+    python -m app.cli arreter <symbole> [--forcer]
 
 inviter affiche le lien d'invitation (et l'envoie par email si SMTP est
 configure). Sert notamment a creer les premiers admins, avant qu'un admin
@@ -16,17 +19,24 @@ dans l'application (/admin/users/{id}/deactivate et /reactivate).
 role donne ou retire le role administrateur. Pas de route pour cela : changer
 les droits reste une action d'exploitation, faite sur le serveur. Le role est
 relu a chaque requete : le changement vaut tout de suite, sans deconnexion.
+
+suivre ajoute une paire de Binance cotee en USDC (ex. LTCUSDC), ou reprend une paire
+arretee ; arreter en coupe la collecte et les prix en direct. Pris en compte sans
+redemarrage : une minute pour les prix, un quart d'heure pour les bougies. arreter refuse
+s'il reste des positions ouvertes : leur stop ne se declencherait plus.
 """
 
 import argparse
 
+import httpx
 from pydantic import TypeAdapter, ValidationError
 from sqlmodel import Session
 
 from app.api.routes.auth import Email
 from app.core.config import get_settings
 from app.db.session import engine
-from app.services import accounts, audit, email
+from app.services import accounts, assets, audit, email
+from app.services.market import Symbol
 
 
 def inviter(address: str, is_admin: bool) -> str:
@@ -75,6 +85,47 @@ def changer_role(address: str, is_admin: bool) -> None:
         print(f"Compte {user.email} : {'admin' if is_admin else 'testeur'}")
 
 
+def binance_client() -> httpx.Client:
+    return httpx.Client(base_url=get_settings().BINANCE_BASE_URL, timeout=10)
+
+
+def _symbole(text: str) -> str:
+    try:
+        return TypeAdapter(Symbol).validate_python(text.upper())
+    except ValidationError:
+        raise SystemExit(f"Symbole invalide : {text!r} (exemple : LTCUSDC)") from None
+
+
+def suivre(text: str, name: str | None) -> None:
+    symbol = _symbole(text)
+    with Session(engine) as session, binance_client() as client:
+        try:
+            changed = assets.follow(session, client, symbol, name)
+        except assets.AssetRefusedError as exc:
+            raise SystemExit(str(exc)) from None
+        session.commit()
+    if changed:
+        print(f"{symbol} suivi : prix dans la minute, bougies au quart d'heure suivant")
+    else:
+        print(f"{symbol} est deja suivi")
+
+
+def arreter(text: str, force: bool) -> None:
+    symbol = _symbole(text)
+    with Session(engine) as session:
+        try:
+            assets.unfollow(session, symbol, force)
+        except assets.AssetRefusedError as exc:
+            raise SystemExit(str(exc)) from None
+        session.commit()
+    print(f"{symbol} n'est plus suivi ; ses bougies restent en base")
+
+
+def lister_actifs() -> None:
+    with Session(engine) as session:
+        print("\n".join(assets.listing(session)) or "Aucun actif")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -88,11 +139,24 @@ def main(argv: list[str] | None = None) -> None:
     role = commands.add_parser("role", help="donne ou retire le role administrateur")
     role.add_argument("email")
     role.add_argument("role", choices=["admin", "testeur"])
+    commands.add_parser("actifs", help="liste les actifs suivis et arretes")
+    follow = commands.add_parser("suivre", help="suit un actif de plus")
+    follow.add_argument("symbole")
+    follow.add_argument("--nom", help="nom affiche, ex. Litecoin")
+    unfollow = commands.add_parser("arreter", help="arrete de suivre un actif")
+    unfollow.add_argument("symbole")
+    unfollow.add_argument("--forcer", action="store_true", help="meme avec des positions ouvertes")
     args = parser.parse_args(argv)
     if args.command == "inviter":
         inviter(args.email, args.admin)
     elif args.command == "role":
         changer_role(args.email, args.role == "admin")
+    elif args.command == "actifs":
+        lister_actifs()
+    elif args.command == "suivre":
+        suivre(args.symbole, args.nom)
+    elif args.command == "arreter":
+        arreter(args.symbole, args.forcer)
     else:
         changer_acces(args.email, args.command == "reactiver")
 

@@ -41,6 +41,14 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml \
 puis ouvrir le lien affiche. Les emails du dev sont visibles sur
 http://localhost:8025 (Mailpit). Les bougies BTCUSDC et ETHUSDC arrivent dans la
 minute (collecte au demarrage du worker, puis tous les quarts d'heure).
+
+Suivre un actif de plus (paire Binance cotee en USDC), sans toucher a la base ni redemarrer :
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml \
+  exec api python -m app.cli suivre LTCUSDC --nom Litecoin   # aussi : actifs, arreter
+```
+
 Voir [CONTRIBUTING.md](CONTRIBUTING.md) pour les commandes et conventions.
 
 ## API
