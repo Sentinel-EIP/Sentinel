@@ -59,6 +59,16 @@ def test_parse_message_invalide(raw: str) -> None:
     assert parse_message(raw) is None
 
 
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity"])
+@pytest.mark.parametrize("field", ["c", "o"])
+def test_parse_message_valeur_non_finie(field: str, value: str) -> None:
+    """Un prix infini serait ecrit `null` dans Redis : toute la liste de la seconde devenait
+    illisible, et les autres actifs perdaient aussi leur prix."""
+    data = {"e": "24hrMiniTicker", "E": 1764784800000, "s": "BTCUSDC", "c": "91000", "o": "90000"}
+    assert parse_message(json.dumps({"data": data})) is not None
+    assert parse_message(json.dumps({"data": data | {field: value}})) is None
+
+
 def test_parse_message_autre_evenement() -> None:
     assert parse_message(json.dumps({"data": {"e": "trade", "s": "BTCEUR"}})) is None
 

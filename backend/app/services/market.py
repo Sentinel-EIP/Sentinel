@@ -6,6 +6,7 @@ deja presente. Seules les bougies cloturees et valides sont gardees. Un passage
 recollecte aussi les trous au milieu de l'historique (MAX_GAPS au plus).
 """
 
+import math
 import time
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -100,6 +101,9 @@ def rejection_reason(candle: Candle) -> str | None:
     Aucun rejet sur l'ecart de prix avec la bougie precedente : un vrai krach
     doit rester visible dans un outil de risque."""
     c = candle
+    # D'abord : avec NaN, les comparaisons qui suivent sont toutes fausses.
+    if not all(map(math.isfinite, (c.open, c.high, c.low, c.close, c.volume))):
+        return "valeur_non_finie"
     if min(c.open, c.high, c.low, c.close) <= 0:
         return "prix_negatif_ou_nul"
     if c.volume < 0:
