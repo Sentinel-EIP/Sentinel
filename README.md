@@ -60,6 +60,8 @@ venir de l'application (`APP_URL` ou `API_CORS_ORIGINS`).
 | `POST /admin/users/{id}/deactivate`, `/reactivate`, `DELETE /admin/users/{id}` | couper ou rendre l'acces d'un compte, le supprimer |
 | `GET /users/me`, `/users/me/activity` | compte et journal d'actions               |
 | `POST /users/me/password`     | changer de mot de passe (ferme toutes les sessions, en ouvre une nouvelle) |
+| `GET /users/me/export`        | télécharger toutes ses données (JSON) |
+| `POST /users/me/delete`       | supprimer son compte et ses données (mot de passe exigé) |
 | `GET /market/assets`, `/market/assets/{symbol}` | actifs suivis, dernier prix, historique disponible |
 | `GET /market/symbols`, `/market/candles` | historique de marche (TimescaleDB)     |
 | `POST /analysis/volatility`   | cone de volatilite (service ML), enregistre       |

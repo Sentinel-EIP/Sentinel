@@ -166,6 +166,12 @@ jobs:
               -X POST http://127.0.0.1:8080/api/users/me/password%0a)
           done
           echo "mot de passe avec %0a, apres 25 essais -> $code"; test "$code" = 429
+          # La suppression de son compte verifie aussi le mot de passe : meme limite.
+          for _ in $(seq 25); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.4' \
+              -X POST http://127.0.0.1:8080/api/users/me/delete)
+          done
+          echo "suppression du compte, apres 25 essais -> $code"; test "$code" = 429
       - name: Sauvegarde de la base et ping de surveillance
         run: |
           # Sauvegarde reelle (backup sans aucune capacite). Cible du ping : le
