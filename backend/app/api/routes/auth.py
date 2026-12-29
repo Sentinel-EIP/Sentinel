@@ -13,7 +13,12 @@ from pydantic import AfterValidator, BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
-from app.api.deps import SESSION_COOKIE, SessionDep, SessionToken, open_session_with_cookie
+from app.api.deps import (
+    SessionDep,
+    SessionToken,
+    forget_session_cookie,
+    open_session_with_cookie,
+)
 from app.core.config import get_settings
 from app.core.security import hash_password, needs_rehash, verify_password
 from app.models import User
@@ -131,7 +136,7 @@ def logout(response: Response, session: SessionDep, token: SessionToken) -> None
     if token:
         accounts.close_session(session, token)
         session.commit()
-    response.delete_cookie(SESSION_COOKIE, secure=get_settings().cookie_secure, httponly=True)
+    forget_session_cookie(response)
 
 
 @router.post("/invitation", response_model=InvitationInfo)

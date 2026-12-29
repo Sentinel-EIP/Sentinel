@@ -1,4 +1,5 @@
-"""Compte de l'utilisateur connecte : profil, mot de passe, journal d'actions."""
+"""Compte de l'utilisateur connecte : profil, mot de passe, journal d'actions, export de ses
+donnees et suppression."""
 
 from datetime import datetime
 from typing import Any
@@ -7,11 +8,17 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlmodel import col, select
 
-from app.api.deps import CurrentUser, SessionDep, open_session_with_cookie
+from app.api.deps import (
+    CurrentUser,
+    SessionDep,
+    forget_session_cookie,
+    open_session_with_cookie,
+    user_id_of,
+)
 from app.api.routes.auth import Password, UserPublic
 from app.core.security import hash_password, verify_password
 from app.models import AuditLog, User
-from app.services import accounts, audit
+from app.services import accounts, audit, personal_data
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -69,3 +76,44 @@ def my_activity(
         .limit(limit)
     )
     return list(session.exec(query))
+
+
+@router.get("/me/export")
+def export_my_data(user: CurrentUser, session: SessionDep, response: Response) -> dict[str, Any]:
+    """Toutes les donnees du compte, dans un fichier JSON a telecharger : `account`, puis une
+    liste par table. Sans mot de passe, ni empreinte, ni donnee d'un autre."""
+    data = personal_data.export(session, user)
+    audit.record(session, "data_exported", user_id_of(user))
+    session.commit()
+    response.headers["Content-Disposition"] = 'attachment; filename="sentinel-mes-donnees.json"'
+    response.headers["Cache-Control"] = "no-store"  # poste partage : rien dans le cache
+    return data
+
+
+class AccountDeletion(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+
+
+@router.post("/me/delete", status_code=status.HTTP_204_NO_CONTENT)
+def delete_my_account(
+    body: AccountDeletion, user: CurrentUser, session: SessionDep, response: Response
+) -> None:
+    """Supprime le compte et ses donnees, definitivement. Le mot de passe est exige : une
+    session laissee ouverte ne suffit pas. Refuse (409) a un administrateur, comme dans
+    /admin : il en reste toujours au moins un."""
+    user_id = user_id_of(user)
+    if not verify_password(body.current_password, user.password_hash):
+        audit.record(session, "account_deletion_failed", user_id)
+        session.commit()
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Mot de passe actuel incorrect")
+    if not accounts.lock_unchanged(session, user):  # mot de passe change ou compte ferme
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session terminee")
+    session.refresh(user)  # le role a pu changer pendant le calcul
+    if user.is_admin:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Un autre administrateur doit supprimer votre compte"
+        )
+    accounts.delete_user(session, user)
+    audit.record(session, "account_deleted", None, target_user_id=user_id)
+    session.commit()
+    forget_session_cookie(response)

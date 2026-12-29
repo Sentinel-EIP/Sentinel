@@ -63,13 +63,13 @@ français, mais ne sert pas à la logique.
 
 | Statut | `code` | Quand |
 |---|---|---|
-| 400 | `bad_request` | mot de passe actuel faux, au changement de mot de passe ; unité de temps non collectée, sur `GET /alerts` |
+| 400 | `bad_request` | mot de passe actuel faux, au changement de mot de passe ou à la suppression du compte ; unité de temps non collectée, sur `GET /alerts` |
 | 401 | `unauthorized` | pas de session, session terminée, identifiants faux |
 | 403 | `forbidden` | origine refusée, route admin sans être admin |
 | 404 | `not_found` | ressource inconnue, **ou qui appartient à un autre utilisateur** |
 | 409 | `conflict` | e-mail déjà utilisé, invitation déjà utilisée, action d'un admin sur son propre compte, historique trop court ou périmé pour une analyse, capital pas encore déclaré, capital changé avec une position ouverte, position déjà fermée, stop déjà touché |
 | 422 | `validation_error` | paramètres invalides, avec `details` : `[{ "loc": [...], "message": "...", "type": "..." }]` |
-| 429 | — | trop de tentatives sur `/auth/*` ou sur le changement de mot de passe (10 par minute et par adresse IP, avec une marge de 10 d’un coup), réponse du proxy |
+| 429 | — | trop de tentatives sur `/auth/*`, sur le changement de mot de passe ou sur la suppression du compte (10 par minute et par adresse IP, avec une marge de 10 d’un coup), réponse du proxy |
 | 409 | `risk_blocked`, `risk_warning` | refus du gilet, avec le contrôle complet dans `details` (partie 5.4) |
 | 503 | `service_unavailable` | service d'analyse injoignable ou déjà occupé, base de données injoignable : réessayer plus tard |
 | 503 | `price_unavailable` | pas de prix du moment (partie 5.3) |
@@ -90,6 +90,8 @@ Toutes demandent une session, sauf `/health*` et `/auth/*`. Les routes
 | `GET /users/me` | le compte connecté |
 | `POST /users/me/password` | changer son mot de passe (les autres sessions sont fermées) |
 | `GET /users/me/activity?limit` | son journal d'actions (connexions, changements de mot de passe…) |
+| `GET /users/me/export` | toutes ses données, dans un fichier JSON à télécharger (partie 5.6) |
+| `POST /users/me/delete` | supprimer son compte, définitivement (partie 5.6) |
 | `GET/POST /admin/invitations`, `DELETE /admin/invitations/{id}` | inviter des testeurs |
 | `GET /admin/users`, `POST /admin/users/{id}/deactivate`, `…/reactivate`, `DELETE /admin/users/{id}`, `POST /admin/users/{id}/password-reset` | gérer les comptes |
 | `GET /market/symbols` | symboles et unités de temps collectés, première et dernière bougie, trous, données périmées |
@@ -561,7 +563,20 @@ trades, et la matière de l'analyse du comportement (#197).
 - Chaque route ne lit et n'écrit que les données de l'utilisateur connecté.
   L'identifiant d'une donnée d'un autre utilisateur répond **404**, jamais 403 :
   on ne confirme pas qu'elle existe.
-- Supprimer un compte supprime ses données personnelles.
+- Supprimer un compte supprime ses données personnelles. Le journal d'actions et les résultats
+  d'analyse restent, sans lien avec le compte.
+
+**Télécharger ses données.** `GET /users/me/export` répond un fichier
+(`Content-Disposition: attachment`) : un simple lien `<a href="/api/users/me/export">` suffit.
+Le JSON contient `account`, `invitations`, puis une liste par table : `user_sessions`,
+`audit_logs`, `paper_accounts`, `risk_rules`, `positions`, `position_changes`, `risk_checks`,
+`ai_results`. Il est fait pour le trader, pas pour un écran : ses champs suivent la base et
+peuvent changer.
+
+**Supprimer son compte.** `POST /users/me/delete` avec `{ "current_password": "…" }` : 204, et le
+cookie est effacé. Demander une confirmation avant : **rien ne se récupère**, les positions
+simulées non plus. Refus : 400 mot de passe faux ; 409 `conflict` pour un administrateur (un
+autre administrateur doit le faire) ; 429 au-delà de 10 essais par minute.
 
 ### 5.7 L'analyse du comportement : `GET /risk/behavior` (#337)
 

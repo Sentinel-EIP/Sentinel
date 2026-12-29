@@ -62,3 +62,8 @@ def open_session_with_cookie(response: Response, session: Session, user: User) -
         secure=settings.cookie_secure,
         samesite="lax",
     )
+
+
+def forget_session_cookie(response: Response) -> None:
+    """Demande au navigateur d'oublier son cookie. La session en base est a fermer a part."""
+    response.delete_cookie(SESSION_COOKIE, secure=get_settings().cookie_secure, httponly=True)

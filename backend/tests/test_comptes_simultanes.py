@@ -109,6 +109,29 @@ def test_changer_le_mot_de_passe_n_annule_pas_une_reinitialisation(
     assert (log_in(browser(), OTHER), log_in(browser(), NEW)) == (401, 200)
 
 
+def test_supprimer_son_compte_s_arrete_si_le_mot_de_passe_vient_de_changer(
+    client: TestClient, engine: Engine, browser: Callable[[], TestClient], meanwhile: Meanwhile
+) -> None:
+    """`client` : quelqu'un qui a vole la session et l'ancien mot de passe."""
+    token = reset_token(engine)
+    meanwhile(users, "verify_password", lambda: _expect(reset(browser(), token), 204))
+    assert client.post("/users/me/delete", json={"current_password": PASSWORD}).status_code == 401
+    assert log_in(browser(), NEW) == 200
+
+
+def test_devenu_admin_pendant_la_suppression_de_son_compte(
+    client: TestClient, engine: Engine, browser: Callable[[], TestClient], meanwhile: Meanwhile
+) -> None:
+    def promote() -> None:
+        with Session(engine) as s:
+            s.exec(select(User).where(User.email == ALICE)).one().is_admin = True
+            s.commit()
+
+    meanwhile(users, "verify_password", promote)
+    assert client.post("/users/me/delete", json={"current_password": PASSWORD}).status_code == 409
+    assert log_in(browser(), PASSWORD) == 200
+
+
 def test_un_lien_ouvert_deux_fois_en_meme_temps_ne_sert_qu_une_fois(
     client: TestClient, engine: Engine, browser: Callable[[], TestClient], meanwhile: Meanwhile
 ) -> None:
@@ -219,3 +242,22 @@ def test_deux_actions_d_administration_sur_le_meme_compte(
         )
         assert sorted(codes[:2]) == [204, 404]
         assert set(codes[2:]) <= {200, 204, 404}
+
+
+@needs_postgres
+def test_supprimer_son_compte_deux_fois_en_meme_temps(
+    client: TestClient, engine: Engine, browser: Callable[[], TestClient]
+) -> None:
+    """Double clic, ou deux onglets : une seule suppression, et jamais d'erreur 500."""
+    tabs = [browser(), browser()]
+    assert [log_in(tab, PASSWORD) for tab in tabs] == [200, 200]
+    body = {"current_password": PASSWORD}
+    codes = together(
+        lambda: tabs[0].post("/users/me/delete", json=body).status_code,
+        lambda: tabs[1].post("/users/me/delete", json=body).status_code,
+    )
+    assert sorted(codes) == [204, 401]
+    with Session(engine) as s:
+        assert s.exec(select(User)).all() == []
+        deleted = select(AuditLog).where(AuditLog.action == "account_deleted")
+        assert len(s.exec(deleted).all()) == 1
