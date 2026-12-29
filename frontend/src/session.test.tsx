@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { apiFetch } from "./api/client";
 import App from "./App";
 import { useAuth } from "./store/useAuth";
 import { mockApi, type Route } from "./test/mockApi";
@@ -160,6 +161,37 @@ describe("session", () => {
     routes["GET /users/me"] = ended;
     await back();
     expect(await screen.findByRole("button", { name: "Se connecter" })).toBeTruthy();
+  });
+
+  it("session terminee pendant l'usage : une route refusee renvoie vers la connexion", async () => {
+    const routes: Record<string, Route> = { "GET /health/ready": healthy, "GET /users/me": connected, "GET /portfolio/account": ended };
+    mockApi(routes);
+    render(<App />);
+    await screen.findByText("alice@example.com");
+    routes["GET /users/me"] = ended;
+    await act(async () => void (await apiFetch("/portfolio/account").catch(() => undefined)));
+    expect(await screen.findByRole("button", { name: "Se connecter" })).toBeTruthy();
+    expect(screen.queryByText("alice@example.com")).toBeNull();
+  });
+
+  it("401 en retard, d'avant une reconnexion : le trader reste connecte", async () => {
+    mockApi({ "GET /health/ready": healthy, "GET /users/me": connected, "GET /portfolio/account": ended });
+    render(<App />);
+    await screen.findByText("alice@example.com");
+    await act(async () => void (await apiFetch("/portfolio/account").catch(() => undefined)));
+    expect(screen.getByText("alice@example.com")).toBeTruthy();
+  });
+
+  it("mot de passe faux, ou page de connexion : la 401 ne relance aucune verification", async () => {
+    const check = vi.fn(ended);
+    const wrong: Route = () => ({ status: 401, body: { error: { code: "unauthorized", message: "Identifiants invalides" } } });
+    mockApi({ "GET /health/ready": healthy, "GET /users/me": check, "POST /auth/login": wrong });
+    render(<App />);
+    type("Email", "alice@example.com");
+    type("Mot de passe", "x");
+    click("Se connecter");
+    await screen.findByRole("alert");
+    expect(check).toHaveBeenCalledTimes(1); // celle du chargement de la page
   });
 
   it("session refusee par le flux de prix : la connexion, sans message de panne", () => {
