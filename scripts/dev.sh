@@ -25,6 +25,9 @@ case "${1:-help}" in
     # node_modules du frontend vit dans un volume anonyme, qui masquerait les
     # dependances de la nouvelle image (npm ci) : on le jette a chaque up.
     $COMPOSE rm -fsv frontend >/dev/null 2>&1 || true
+    # Point de montage de ce volume. Absent, Docker le cree au nom de root sous Linux, et
+    # `npm ci` echoue ensuite sur le poste (EACCES).
+    mkdir -p frontend/node_modules
     # Role applicatif AVANT l'api, qui applique les migrations a son demarrage
     # avec ce role (volume cree avant le role : il est cree ici).
     db_roles >/dev/null
