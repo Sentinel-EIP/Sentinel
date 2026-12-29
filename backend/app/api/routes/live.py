@@ -9,8 +9,10 @@ Messages du client :
     {"type": "unsubscribe", "symbols": ["BTCUSDC"]}
 Messages du serveur :
     {"type": "status", "feed": "live" | "unavailable"}
-        a l'ouverture, puis a chaque changement. "unavailable" : le fournisseur
-        ou le service feed ne repond plus, les prix affiches vieillissent ;
+        a l'ouverture, a chaque changement, et repete toutes les STATUS_REPEAT s : sans
+        aucun message depuis 45 s, la connexion est morte, meme si le navigateur la croit
+        ouverte. "unavailable" : le fournisseur ou le service feed ne repond plus, les prix
+        affiches vieillissent ;
     {"type": "subscriptions", "symbols": ["BTCUSDC"]}
         apres chaque subscribe ou unsubscribe, et quand un actif est retire du suivi ou
         remis : les symboles suivis. Un symbole absent n'a plus de prix en direct ;
@@ -57,6 +59,7 @@ router = APIRouter(tags=["live"])
 CLOSE_UNAUTHORIZED = 4401  # code applicatif, comme le 401 du HTTP
 MAX_SYMBOLS = 50  # par connexion
 STATUS_EVERY = 5.0  # secondes entre deux lectures de l'etat du flux
+STATUS_REPEAT = 20.0  # secondes entre deux envois d'un etat inchange
 SESSION_EVERY = 60.0  # secondes entre deux controles de la session
 HINT = 'Attendu : {"type": "subscribe" | "unsubscribe", "symbols": ["BTCUSDC", ...]}'
 
@@ -182,15 +185,17 @@ class Connection:
                     await self.send_price(price)
 
     async def watch(self, session: Session, token: str) -> None:
-        """Etat du flux toutes les STATUS_EVERY s ; session et actifs suivis
-        toutes les SESSION_EVERY s."""
-        since_check = 0.0
+        """Etat du flux lu toutes les STATUS_EVERY s, envoye s'il change ou toutes les
+        STATUS_REPEAT s ; session et actifs suivis toutes les SESSION_EVERY s."""
+        since_check = since_status = 0.0
         while True:
             feed = "live" if await bus.feed_live(self.redis) else "unavailable"
-            if feed != self.feed:
+            if feed != self.feed or since_status >= STATUS_REPEAT:
                 self.feed = feed
+                since_status = 0.0
                 await self.send({"type": "status", "feed": feed})
             await anyio.sleep(STATUS_EVERY)
+            since_status += STATUS_EVERY
             since_check += STATUS_EVERY
             if since_check < SESSION_EVERY:
                 continue

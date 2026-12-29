@@ -123,9 +123,12 @@ Messages du serveur :
 - `subscriptions` après chaque demande, et quand un actif est retiré du suivi ou remis : les
   symboles dont les prix arrivent. Un symbole qui n'y est plus n'a plus de prix en direct ;
   remis, ses prix reprennent sans nouvelle demande.
-- `status` à l'ouverture puis à chaque changement ; `unavailable` : le flux du
-  fournisseur est coupé, les prix affichés vieillissent (afficher l'état
-  « périmé », règle produit 4).
+- `status` à l'ouverture, à chaque changement, et **répété toutes les 20 s environ** même si
+  rien ne change ; `unavailable` : le flux du fournisseur est coupé, les prix affichés
+  vieillissent (afficher l'état « périmé », règle produit 4).
+- **Aucun message depuis 45 s** : la connexion est morte, même si le navigateur la croit encore
+  ouverte (réseau changé, ordinateur sorti de veille). Afficher l'état « périmé », fermer, et
+  se reconnecter. L'absence de **prix** ne veut rien dire : un marché peut être calme.
 - À l'abonnement, le dernier prix connu arrive tout de suite, s'il existe. Ensuite, au plus
   un prix par seconde et par symbole. Garder le prix au `ts` le plus
   récent. Variation sur 24 h : `price / open_24h - 1`.
