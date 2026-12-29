@@ -63,15 +63,15 @@ français, mais ne sert pas à la logique.
 
 | Statut | `code` | Quand |
 |---|---|---|
-| 400 | `bad_request` | mot de passe actuel faux, au changement de mot de passe |
+| 400 | `bad_request` | mot de passe actuel faux, au changement de mot de passe ; unité de temps non collectée, sur `GET /alerts` |
 | 401 | `unauthorized` | pas de session, session terminée, identifiants faux |
 | 403 | `forbidden` | origine refusée, route admin sans être admin |
 | 404 | `not_found` | ressource inconnue, **ou qui appartient à un autre utilisateur** |
-| 409 | `conflict` | e-mail déjà utilisé, historique trop court pour une analyse, capital pas encore déclaré, capital changé avec une position ouverte, position déjà fermée, stop déjà touché |
+| 409 | `conflict` | e-mail déjà utilisé, invitation déjà utilisée, action d'un admin sur son propre compte, historique trop court ou périmé pour une analyse, capital pas encore déclaré, capital changé avec une position ouverte, position déjà fermée, stop déjà touché |
 | 422 | `validation_error` | paramètres invalides, avec `details` : `[{ "loc": [...], "message": "...", "type": "..." }]` |
 | 429 | — | trop de tentatives sur `/auth/*` ou sur le changement de mot de passe (10 par minute et par adresse IP, avec une marge de 10 d’un coup), réponse du proxy |
 | 409 | `risk_blocked`, `risk_warning` | refus du gilet, avec le contrôle complet dans `details` (partie 5.4) |
-| 503 | `service_unavailable` | service d'analyse injoignable |
+| 503 | `service_unavailable` | service d'analyse injoignable ou déjà occupé, base de données injoignable : réessayer plus tard |
 | 503 | `price_unavailable` | pas de prix du moment (partie 5.3) |
 | 500 | `internal_error` | erreur imprévue, sans détail interne |
 
@@ -126,7 +126,8 @@ Messages du serveur :
 - `status` à l'ouverture puis à chaque changement ; `unavailable` : le flux du
   fournisseur est coupé, les prix affichés vieillissent (afficher l'état
   « périmé », règle produit 4).
-- Au plus un prix par seconde et par symbole. Garder le prix au `ts` le plus
+- À l'abonnement, le dernier prix connu arrive tout de suite, s'il existe. Ensuite, au plus
+  un prix par seconde et par symbole. Garder le prix au `ts` le plus
   récent. Variation sur 24 h : `price / open_24h - 1`.
 - Codes d'erreur : `invalid_message`, `unknown_symbol`, `too_many_symbols`
   (50 symboles au plus par connexion).

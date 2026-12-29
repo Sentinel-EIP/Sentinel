@@ -7,7 +7,7 @@ Consignes pour Claude (et pour toute IA de code) qui travaille sur ce dépôt. C
 Sentinel est un outil d'aide à la décision pour traders particuliers : tableau de bord avec indicateurs IA, assistant qui évalue une position avant qu'elle soit prise, analyse du comportement, et « gilet pare-balles » (limites réglées par le trader, qui avertissent ou bloquent selon son choix). Sentinel ne trade jamais seul : aucun ordre ne part sans le clic du trader.
 
 - Backend : FastAPI + WebSocket, PostgreSQL, Redis, Celery, Docker
-- Front : React + Vite + TypeScript, React Router (navigation), Zustand (état), Lightweight Charts (graphiques), Vitest et React Testing Library (tests). Styles en CSS avec les variables de `token.css` : on n'utilise ni Tailwind ni Radix dans les composants. N'ajoute pas de bibliothèque d'interface sans en parler.
+- Front : React + Vite + TypeScript, React Router (navigation), Zustand (état), Lightweight Charts (graphiques), Vitest et React Testing Library (tests). Styles en CSS avec les variables de `tokens.css` : on n'utilise ni Tailwind ni Radix dans les composants. N'ajoute pas de bibliothèque d'interface sans en parler.
 - Trading réel : MetaTrader 5, via l'Expert Advisor « Sentinel Bridge »
 - Prix : API publique Binance (BTC, ETH), derrière une couche « fournisseur de données » interchangeable
 

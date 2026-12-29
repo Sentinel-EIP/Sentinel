@@ -1,12 +1,14 @@
 # Sauvegarde et restauration de la base Sentinel
 
-La base (PostgreSQL 18 + TimescaleDB) contient les comptes, les bougies et
-les resultats d'analyse. Le service `backup` de la compose la sauvegarde
-chaque nuit.
+La base (PostgreSQL 18 + TimescaleDB) contient les comptes, le capital, les
+limites et les positions des traders, les bougies et les resultats d'analyse.
+Le service `backup` de la compose la sauvegarde chaque nuit.
 
 ## Ce qui est en place
 
-- **Quand** : chaque jour a `BACKUP_HOUR` heures (03 par defaut, fuseau `TZ`).
+- **Quand** : chaque jour a `BACKUP_HOUR` heures (03 par defaut, fuseau `TZ`),
+  et avant chaque deploiement (`scripts/ci/deployer.sh`) : sans sauvegarde
+  reussie, la mise a jour ne part pas.
 - **Comment** : `pg_dump --format=custom`. Chaque fichier est relu par
   `pg_restore --list` avant d'etre garde ; un fichier `.dump` est donc
   toujours complet.

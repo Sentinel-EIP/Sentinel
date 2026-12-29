@@ -75,8 +75,10 @@
 # (CLAUDE.md). Memes proprietaires que /backend/ aujourd'hui : ces lignes
 # nomment le code sensible et le gardent a Paulo et Jerem si /backend/ change.
 # A garder apres /backend/.
-# broker : le code des ordres n'existe pas encore (#179) ; execution/ et
-# broker/ couvrent d'avance les deux noms possibles.
+# broker : le code des ordres arrive avec le pont MT5 (#179) ; execution/,
+# broker/ et les routes mt5*.py et bridge.py sont couverts d'avance.
+# risk : les regles sont dans risk/ ; ce qui les applique (gilet, blocages,
+# positions simulees, fermeture automatique) est dans les fichiers ci-dessous.
 # auth : pas de dossier. Sessions par cookie, invitations, reinitialisation du
 # mot de passe et controle d'origine sont dans les fichiers ci-dessous ; leurs
 # reglages (API_SECRET_KEY, SESSION_*, INVITATION_DAYS, APP_URL,
@@ -84,9 +86,23 @@
 # proprietaires. Un nouveau fichier d'authentification s'ajoute ici.
 /backend/app/execution/              @paulverpilleux @jeremyarmijo
 /backend/app/broker/                 @paulverpilleux @jeremyarmijo
+/backend/app/api/routes/mt5*.py      @paulverpilleux @jeremyarmijo
+/backend/app/api/routes/bridge.py    @paulverpilleux @jeremyarmijo
 /backend/app/risk/                   @paulverpilleux @jeremyarmijo
+/backend/app/api/routes/gilet.py     @paulverpilleux @jeremyarmijo
+/backend/app/api/routes/portfolio.py @paulverpilleux @jeremyarmijo
+/backend/app/services/gilet.py       @paulverpilleux @jeremyarmijo
+/backend/app/services/risk_rules.py  @paulverpilleux @jeremyarmijo
+/backend/app/services/loss_block.py  @paulverpilleux @jeremyarmijo
+/backend/app/services/loss_watch.py  @paulverpilleux @jeremyarmijo
+/backend/app/services/portfolio.py   @paulverpilleux @jeremyarmijo
+/backend/app/services/position_change.py @paulverpilleux @jeremyarmijo
+/backend/app/services/auto_close.py  @paulverpilleux @jeremyarmijo
+/backend/app/feed/position_watch.py  @paulverpilleux @jeremyarmijo
+/backend/app/models/portfolio.py     @paulverpilleux @jeremyarmijo
 /backend/app/api/routes/market_risk.py @paulverpilleux @jeremyarmijo
 /backend/app/api/routes/auth.py      @paulverpilleux @jeremyarmijo
+/backend/app/api/routes/live.py      @paulverpilleux @jeremyarmijo
 /backend/app/api/routes/admin.py     @paulverpilleux @jeremyarmijo
 /backend/app/api/deps.py             @paulverpilleux @jeremyarmijo
 /backend/app/api/routes/users.py     @paulverpilleux @jeremyarmijo
