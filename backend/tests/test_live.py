@@ -1,6 +1,7 @@
 """Prix en direct par WebSocket (/ws/prices) : session, origine, abonnements."""
 
 import json
+import time
 from collections.abc import AsyncIterator, Generator
 from datetime import UTC, datetime
 
@@ -138,6 +139,38 @@ def test_etat_du_flux(
         assert ws.receive_json() == {"type": "status", "feed": "unavailable"}
         redis.set(bus.FEED_KEY, "binance")
         assert ws.receive_json() == {"type": "status", "feed": "live"}
+
+
+def test_flux_calme_l_etat_est_repete(
+    client: TestClient,
+    alice: None,
+    redis: fakeredis.FakeRedis,
+    fast: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Aucun prix et aucun changement : sans message regulier, le navigateur ne distingue pas
+    un marche calme d'une connexion morte, et garde un vieux prix « en direct »."""
+    monkeypatch.setattr(live, "STATUS_REPEAT", 0.05)
+    with client.websocket_connect("/ws/prices", headers=APP_ORIGIN) as ws:
+        for _ in range(3):
+            assert ws.receive_json() == {"type": "status", "feed": "live"}
+        # Un changement part tout de suite, sans attendre la prochaine repetition.
+        monkeypatch.setattr(live, "STATUS_REPEAT", 3600)
+        redis.delete(bus.FEED_KEY)
+        while (status := ws.receive_json())["feed"] == "live":
+            pass  # une repetition deja partie
+        assert status == {"type": "status", "feed": "unavailable"}
+
+
+def test_l_etat_n_est_pas_repete_a_chaque_controle(
+    client: TestClient, alice: None, redis: fakeredis.FakeRedis, fast: None
+) -> None:
+    """Le flux est controle souvent, mais l'etat n'est renvoye que toutes les STATUS_REPEAT s."""
+    with client.websocket_connect("/ws/prices", headers=APP_ORIGIN) as ws:
+        assert ws.receive_json()["type"] == "status"
+        time.sleep(0.2)  # une vingtaine de controles
+        ws.send_json({"type": "unsubscribe", "symbols": ["BTCEUR"]})
+        assert ws.receive_json() == {"type": "subscriptions", "symbols": []}
 
 
 def test_session_terminee_en_cours_de_route(
