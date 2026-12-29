@@ -1,13 +1,17 @@
-# Mises a jour des dependances proposees par PR vers dev, le 1er de chaque mois.
-# Par ecosysteme : une PR groupee pour les versions mineures et correctives,
-# et une PR par version majeure (elles cassent souvent la compatibilite : on
-# les evalue une par une). Aucune PR si rien n'a bouge.
-# Les correctifs de securite (failles connues) arrivent en plus, sans attendre
-# le debut du mois.
-# Pas de `target-branch` : les PR vont deja vers dev, la branche par defaut. Avec
-# cette option, GitHub n'applique plus le reste du bloc aux PR de securite
-# (prefixe chore(deps) compris) : leur titre « Bump ... » serait refuse par
-# commitlint et la PR resterait bloquee.
+# Peu de bruit : Dependabot n'ouvre une PR vers dev que si elle est utile.
+#
+# - Python (uv) et npm : seulement les failles connues, des leur publication.
+#   Aucune PR de version, ni mineure ni majeure (open-pull-requests-limit: 0).
+#   Ces montees se font a la main (uv lock --upgrade, npm update).
+# - Images, compose, pre-commit et actions : GitHub n'y ouvre pas de PR de
+#   securite (ecosysteme non couvert, ou actions epinglees par SHA). Une PR
+#   groupee par trimestre evite qu'elles vieillissent sans que rien ne le dise.
+#   Les versions majeures se montent a la main.
+#
+# Les blocs uv et npm restent utiles sans PR de version : leur prefixe
+# chore(deps) s'applique aux PR de securite. Sans lui, leur titre « Bump ... »
+# serait refuse par commitlint. Pas de `target-branch` pour la meme raison : avec
+# cette option, GitHub n'applique plus le reste du bloc aux PR de securite.
 version: 2
 
 updates:
@@ -15,64 +19,64 @@ updates:
   - package-ecosystem: uv
     directories: ["/backend", "/ml"]
     schedule: { interval: monthly }
+    open-pull-requests-limit: 0
     commit-message: { prefix: "chore(deps)" }
-    groups:
-      python:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
 
   - package-ecosystem: npm
     directory: /frontend
     schedule: { interval: monthly }
+    open-pull-requests-limit: 0
     commit-message: { prefix: "chore(deps)" }
-    groups:
-      npm:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
 
   # Images de base des Dockerfiles (python, node, nginx). Les versions de
   # Python et de Node se changent a la main : elles touchent aussi la CI.
   - package-ecosystem: docker
     directory: /infra/docker
-    schedule: { interval: monthly }
+    schedule: { interval: quarterly }
     commit-message: { prefix: "chore(deps)" }
     groups:
       images:
         patterns: ["*"]
-        update-types: ["minor", "patch"]
     ignore:
-      - dependency-name: python
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
-      - dependency-name: node
+      - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      - dependency-name: python
+        update-types: ["version-update:semver-minor"]
 
-  # Images tierces de la compose (timescale, redis).
+  # Images tierces de la compose (timescale, redis, mailpit).
   - package-ecosystem: docker-compose
     directory: /
-    schedule: { interval: monthly }
+    schedule: { interval: quarterly }
     commit-message: { prefix: "chore(deps)" }
     groups:
       compose:
         patterns: ["*"]
-        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   # Hooks de .pre-commit-config.yaml, epingles par SHA (commentaire frozen).
-  # La version de ruff doit suivre celle des uv.lock (PR uv du meme mois).
+  # Sauf ruff : sa version doit suivre celle des uv.lock, montee a la main.
   - package-ecosystem: pre-commit
     directory: /
-    schedule: { interval: monthly }
+    schedule: { interval: quarterly }
     commit-message: { prefix: "chore(deps)" }
     groups:
       pre-commit:
         patterns: ["*"]
-        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "https://github.com/astral-sh/ruff-pre-commit"
 
   # Actions epinglees par SHA : Dependabot met a jour le SHA et le commentaire.
   - package-ecosystem: github-actions
     directory: /
-    schedule: { interval: monthly }
+    schedule: { interval: quarterly }
     commit-message: { prefix: "chore(deps)" }
     groups:
       actions:
         patterns: ["*"]
-        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
