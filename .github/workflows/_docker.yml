@@ -27,6 +27,10 @@ jobs:
         with: { persist-credentials: false }
       - name: Script de deploiement (docker simule)
         run: bash scripts/ci/test_deployer.sh
+      - name: Script de copie hors du serveur (docker simule, vrais age et rclone)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq age rclone > /dev/null
+          bash scripts/ci/test_backup_base.sh
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build des images
         uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
@@ -191,6 +195,17 @@ jobs:
           echo "$out"
           test "$rc" = 1
           grep -qF 'sauvegarde.config BACKUP_HOUR invalide (24)' <<< "$out"
+      # Vraie sauvegarde du vrai conteneur : chiffree, envoyee dans un dossier, puis
+      # dechiffree et relue par pg_restore. Les tables des comptes doivent y etre.
+      - name: Copie chiffree hors du serveur
+        run: |
+          age-keygen -o cle.txt
+          BACKUP_REMOTE=$PWD/distant AGE_RECIPIENT=$(age-keygen -y cle.txt) bash scripts/backup-base.sh
+          for f in distant/*.age; do
+            age -d -i cle.txt "$f" > relu.dump
+            docker compose exec -T backup pg_restore --list < relu.dump > contenu.txt
+            grep -q 'TABLE DATA .* users ' contenu.txt
+          done
       # Disque plein un dimanche : la copie hebdomadaire s'arrete au milieu (cp et
       # date simules). La sauvegarde doit le dire, et ne pas garder ce fichier.
       - name: Copie hebdomadaire incomplete signalee

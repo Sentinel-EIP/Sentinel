@@ -78,15 +78,69 @@ docker compose up -d
 La sauvegarde doit venir de la meme version majeure de TimescaleDB que la
 base ou on la restaure. Les images sont epinglees dans la compose.
 
-## Pas encore fait : la copie hors du serveur
+## Copie hors du serveur
 
 Une sauvegarde rangee sur la machine qu'elle protege disparait avec elle.
-Il faut donc une copie ailleurs. La piste est la meme que pour les services
-de l'equipe (`scripts/backup-cloud.sh`) : chiffrer avec `age`, puis envoyer
-avec `rclone` vers Backblaze B2. Le chiffrement est necessaire : la base
-contient des donnees personnelles.
+`scripts/backup-base.sh` en garde donc une copie ailleurs. **Il est pret, mais
+pas encore installe** : voir « Ce qu'il manque » plus bas.
 
-Ce qu'il manque pour le faire :
+- Il chiffre chaque sauvegarde de `quotidien/` avec `age`, puis l'envoie avec
+  `rclone`. Le chiffrement est necessaire : la base contient des donnees
+  personnelles.
+- Un envoi rate repart au passage suivant, pendant les 7 jours ou le serveur
+  garde le fichier.
+- Les copies de plus de 30 jours sont supprimees, seulement si celle de la nuit
+  est bien arrivee.
+- Un compte supprime reste donc jusqu'a 30 jours dans ces copies (#253 : a dire
+  aux testeurs).
+- Il s'arrete en erreur (`copie.echec`) s'il n'y a aucune sauvegarde de moins de
+  26 h, si la destination ne repond pas, ou si la configuration est incomplete.
+
+Les outils et la cle sont ceux des services de l'equipe : installation de
+`rclone` et de `age`, creation de la paire de cles et du remote B2 dans
+`docs/SAUVEGARDES.md`.
+
+### Installation sur le serveur
+
+```bash
+mkdir -p ~/backup && cp scripts/backup-base.sh ~/backup/ && chmod 700 ~/backup/backup-base.sh
+cp scripts/backup-base.env.example ~/backup/backup-base.env && chmod 600 ~/backup/backup-base.env
+nano ~/backup/backup-base.env     # BACKUP_REMOTE, AGE_RECIPIENT (cle PUBLIQUE)
+~/backup/backup-base.sh           # doit finir par « copie.ok »
+```
+
+Puis chaque nuit, par `crontab -e`, apres la sauvegarde de `BACKUP_HOUR` (03 h) :
+
+```
+30 3 * * *   $HOME/backup/backup-base.sh >> $HOME/backup/backup-base.log 2>&1
+```
+
+`BACKUP_PING_URL`, dans ce fichier, est appelee apres chaque copie reussie : un
+moniteur alerte quand elle se tait.
+
+### Restaurer depuis la copie
+
+Sur une machine qui a la cle **privee** :
+
+```bash
+rclone copy "$BACKUP_REMOTE/<fichier>.dump.age" .
+age -d -i sentinel-backup.key -o restaure.dump <fichier>.dump.age
+```
+
+Sur le serveur, hors de `quotidien/` pour ne pas etre renvoye :
+
+```bash
+docker compose cp restaure.dump backup:/sauvegardes/restaure.dump
+```
+
+Suivre ensuite la partie « Restauration » avec
+`DUMP=/sauvegardes/restaure.dump`, puis supprimer les deux fichiers en clair.
+
+Teste le 2026-12-29 avec un dossier local pour destination : fichier dechiffre
+identique a l'original, base restauree avec ses comptes. **Pas encore teste avec
+B2.**
+
+### Ce qu'il manque
 
 - le serveur de la beta (#214) ;
 - un bucket B2 et une cle limitee a ce bucket (Jules) ;

@@ -63,6 +63,7 @@ jobs:
               - .dockerignore
               - .env.example
               - scripts/ci/**   # executes par le smoke test
+              - scripts/backup-base.sh
 
   backend:
     name: Backend
